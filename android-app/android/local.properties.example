@@ -1,3 +1,3 @@
-# 复制成 android/local.properties 后使用（Android Studio 打开工程会自动生成）
-# Windows 路径里的反斜杠需要转义
-sdk.dir=C\:\\Users\\<你的用户名>\\AppData\\Local\\Android\\Sdk
+# 复制成 android/local.properties 后使用（Android Studio 打开工程会自动生成，也可以手写）
+# Windows 路径里的反斜杠要转义，或者直接用正斜杠
+sdk.dir=C\:\\Users\\你的用户名\\AppData\\Local\\Android\\Sdk

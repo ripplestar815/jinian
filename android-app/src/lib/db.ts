@@ -86,6 +86,42 @@ export async function getAll<T>(storeName: string): Promise<T[]> {
   });
 }
 
+/** 单次只读事务并行读取多张表，消除多表加载时的事务开销 */
+export async function getAllBatch<K extends string>(
+  storeNames: readonly K[],
+): Promise<Record<K, unknown[]>> {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction([...storeNames], 'readonly');
+    const out = {} as Record<K, unknown[]>;
+    let settled = false;
+
+    const fail = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+
+    tx.onerror = () => fail(tx.error);
+    tx.onabort = () => fail(tx.error ?? new Error('读取被中止'));
+
+    for (const name of storeNames) {
+      out[name] = [];
+      const req = tx.objectStore(name).getAll();
+      req.onsuccess = () => {
+        out[name] = req.result as unknown[];
+      };
+      req.onerror = () => fail(req.error);
+    }
+
+    tx.oncomplete = () => {
+      if (settled) return;
+      settled = true;
+      resolve(out);
+    };
+  });
+}
+
 /** 单条读取（回收站恢复记录时用来找它的分区） */
 export async function getRecord<T>(storeName: string, id: string): Promise<T | null> {
   const db = await openDB();
@@ -107,6 +143,15 @@ export async function putRecord<T>(storeName: string, value: T): Promise<void> {
     tx.onerror = () => reject(tx.error);
     tx.onabort = () => reject(tx.error ?? new Error('写入被中止'));
   });
+}
+
+/** 在已开启的读写事务中批量写入多条记录 */
+export function putMany<T>(tx: IDBTransaction, storeName: string, values: readonly T[]): void {
+  if (values.length === 0) return;
+  const store = tx.objectStore(storeName);
+  for (const row of values) {
+    store.put(row);
+  }
 }
 
 /** 物理删除，只给回收站「彻底删除」和自动清理用 */

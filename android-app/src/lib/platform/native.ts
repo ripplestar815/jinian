@@ -1,6 +1,6 @@
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
-import { isCapacitor, isNativePlatform, nativeBridge } from './env.ts';
+import { isCapacitor, isNativePlatform, nativeBridge, platform } from './env.ts';
 import type { QuickDoNativeBridge } from './env.ts';
 import type { ReminderPlanItem } from '../reminders.ts';
 
@@ -46,7 +46,8 @@ async function callNative(
     | 'requestNotificationPermission'
     | 'testReminder'
     | 'takeLaunchIntent'
-    | 'savePhotos',
+    | 'savePhotos'
+    | 'openNotificationSettings',
   invoke: (bridge: QuickDoNativeBridge, id: string) => void,
   options: { timeoutMs?: number; timeoutMessage: string },
 ): Promise<{ ok: boolean; message: string }> {
@@ -163,6 +164,17 @@ export async function sendNativeTestReminder(): Promise<void> {
     { timeoutMessage: '测试提醒超时' },
   );
   if (!ok) throw new Error(message || '测试提醒发送失败');
+}
+
+/** 原生端（安卓）：跳到系统里本应用的通知设置页，手动打开通知 / 检查后台与闹钟权限 */
+export async function openNativeNotificationSettings(): Promise<void> {
+  if (platform !== 'android') throw new Error('只有安卓 App 能打开系统通知设置');
+  const { ok, message } = await callNative(
+    'openNotificationSettings',
+    (bridge, id) => bridge.openNotificationSettings?.(id),
+    { timeoutMs: 10_000, timeoutMessage: '打开系统设置超时' },
+  );
+  if (!ok) throw new Error(message || '打开系统设置失败');
 }
 
 export interface LaunchIntentPayload {

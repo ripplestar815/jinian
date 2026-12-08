@@ -28,6 +28,8 @@ export interface QuickDoNativeBridge {
   takeLaunchIntent?: (callbackId: string) => void;
   /** 把照片（JSON 数组 { name, dataUrl }）存进系统相册；回调 message 为 JSON { saved } */
   savePhotos?: (itemsJson: string, callbackId: string) => void;
+  /** 打开系统里本应用的通知设置页；完成后回调 window.__qdResolve */
+  openNotificationSettings?: (callbackId: string) => void;
 }
 
 declare global {

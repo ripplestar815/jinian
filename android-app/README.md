@@ -1,6 +1,6 @@
 # 记念 · 安卓版（APK）
 
-同一份 React 前端，用 **Capacitor 9** 装进 Android WebView，打成可以直接发给同学安装的 APK。这个目录只做分发；上架版在 `../harmony-app/`。
+同一份 React 前端，用 **Capacitor 9** 装进 Android WebView，打成可以直接发给同学安装的 APK。这个目录只做分发，不上架；上架版在 `../harmony-app/`。
 
 > 两个目录的 `src/`、`public/`、`tests/`、`scripts/` 是**复制关系**：功能在一侧改完，另一侧要把同样的改动覆盖过去。两边唯一的代码差异是 `src/main.tsx`、`src/lib/platform/env.ts`、`src/lib/platform/native.ts` 里的平台适配。
 
@@ -10,7 +10,7 @@
 android-app/
 ├── src/                    前端源码（React）
 ├── public/                 PWA 图标、manifest、sw.js（套壳里不注册 SW）
-├── tests/                  纯函数测试（12 组）
+├── tests/                  纯函数测试（11 组）
 ├── assets/app-icon.png     图标源图
 ├── scripts/                shot.mjs / contrast.mjs / make-icons.py / make-android-icons.py
 ├── android/                Capacitor 生成的 Android 工程（Gradle）
@@ -21,19 +21,20 @@ android-app/
 └── README.md               本文件
 ```
 
-## 产物
+## 当前 APK
 
-- APK 不进仓库，发布版放在 **GitHub Releases** 里（`jinian-android-v<版本>.apk`）。
-- `applicationId com.jinian.app`，`versionCode 1304` / `versionName 1.3.4`，minSdk 26（Android 8.0+）/ targetSdk 37。
+- `release/jinian-android-v1.3.4.apk`（约 5.0 MB，**发布证书签名**，可覆盖安装后续版本）
+- `applicationId com.jinian.app`，`versionCode 1304` / `versionName 1.3.4`，minSdk 26（Android 8.0+）/ targetSdk 37
+- 给同学的安装步骤写在 `release/安装说明.md`
 
 ## 签名
 
-- 密钥库：自己在 `android/app/` 下生成/放置（`jinian-release.jks`），别名 `jinian`；**不要提交**。
-- 密码写在 `android/gradle.properties` 的 `JINIAN_STORE_PASSWORD` / `JINIAN_KEY_PASSWORD`，文件从 `gradle.properties.example` 复制，已被 .gitignore 忽略。
-- **keystore 和密码丢了就再也不能覆盖安装新版本**，换机器时一起带走。
-- 同一套签名才能覆盖升级并保留数据；换了签名必须先卸载（数据会丢，先导出备份）。
+- 密钥库：`android/app/jinian-release.jks`，别名 `jinian`
+- 密码：`android/gradle.properties` 里的 `JINIAN_STORE_PASSWORD` / `JINIAN_KEY_PASSWORD`（该文件已被 .gitignore 忽略，不进仓库也不进分享包）
+- 备份：`D:\QuickDO\signing\android-backup\` 下的 `signing-backup-jinian-release.jks`、`signing-backup-gradle.properties`（全部签名材料统一放在 `D:\QuickDO\signing\`）
+- **这两个文件丢了就再也不能覆盖安装新版本**，换机器时一起带走。
 
-发布证书 SHA-256 指纹：`42:27:E1:2C:78:7D:07:73:8B:CD:75:7F:31:A9:CF:7C:18:EB:FA:AF:CE:4F:05:42:9C:EF:D2:C0:AE:C5:D2:14`
+指纹（SHA-256）：`42:27:E1:2C:78:7D:07:73:8B:CD:75:7F:31:A9:CF:7C:18:EB:FA:AF:CE:4F:05:42:9C:EF:D2:C0:AE:C5:D2:14`
 
 ## 安卓侧自己实现的原生能力
 
@@ -55,7 +56,7 @@ android-app/
 ```bash
 npm install
 npm run dev            # 浏览器里开发，和网页版一致
-npm test               # 12 组纯函数测试
+npm test               # 11 组纯函数测试
 npm run android:sync   # 构建 dist 并同步进 android/
 npm run android:apk    # sync + assembleDebug（调试用）
 cd android && gradlew.bat assembleRelease   # 出签名版 APK（build/outputs/apk/release/）
