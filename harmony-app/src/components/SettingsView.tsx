@@ -11,6 +11,8 @@ import { useTheme } from '../lib/theme';
 import type { ThemePreference } from '../lib/theme';
 import { MomentsIcon } from './Icons';
 import { ThemeToggle } from './ThemeToggle';
+import { platform } from '../lib/platform/env';
+import { openNativeNotificationSettings } from '../lib/platform/native';
 
 interface ReminderSyncView {
   published: number;
@@ -37,8 +39,6 @@ interface Props {
   reminderNative: boolean;
   reminders: ReminderSyncView | null;
   onRequestNotification: () => Promise<boolean>;
-  /** 授权弹窗被拒后，打开系统「通知设置」让用户手动开 */
-  onOpenNotificationSettings: () => Promise<boolean>;
   onTestReminder: () => Promise<void>;
 }
 
@@ -57,7 +57,6 @@ export function SettingsView({
   reminderNative,
   reminders,
   onRequestNotification,
-  onOpenNotificationSettings,
   onTestReminder,
 }: Props) {
   const { preference, setPreference } = useTheme();
@@ -112,21 +111,6 @@ export function SettingsView({
     }
   }
 
-  async function handleOpenNotificationSettings() {
-    setReminderBusy(true);
-    setReminderError(null);
-    setReminderOk(null);
-    try {
-      const allowed = await onOpenNotificationSettings();
-      if (allowed) setReminderOk('通知权限已开启');
-      else setReminderError('还没打开。可以再去系统设置 → 通知和状态栏 → 记念 里开');
-    } catch (e) {
-      setReminderError(e instanceof Error ? e.message : '打开通知设置失败');
-    } finally {
-      setReminderBusy(false);
-    }
-  }
-
   async function handleTestReminder() {
     setReminderBusy(true);
     setReminderError(null);
@@ -138,6 +122,17 @@ export function SettingsView({
       setReminderError(e instanceof Error ? e.message : '测试提醒发送失败');
     } finally {
       setReminderBusy(false);
+    }
+  }
+
+  /** 跳到系统里本应用的通知设置，手动开通知 / 检查后台与闹钟权限 */
+  async function handleOpenNotificationSettings() {
+    setReminderError(null);
+    setReminderOk(null);
+    try {
+      await openNativeNotificationSettings();
+    } catch (e) {
+      setReminderError(e instanceof Error ? e.message : '打开系统设置失败');
     }
   }
 
@@ -407,14 +402,14 @@ export function SettingsView({
                     开启通知
                   </button>
                 ) : null}
-                {reminders && !reminders.allowed ? (
+                {platform !== 'web' && reminders && !reminders.allowed ? (
                   <button
                     type="button"
                     className="btn-ghost"
                     disabled={reminderBusy}
                     onClick={() => void handleOpenNotificationSettings()}
                   >
-                    打开通知设置
+                    去系统设置检查通知权限
                   </button>
                 ) : null}
                 {debugMode ? (
@@ -468,7 +463,7 @@ export function SettingsView({
             onClick={handleVersionTap}
           >
             <span>版本</span>
-            <span className="settings-value">1.3.4 · 单机版</span>
+            <span className="settings-value">1.4.0 · 单机版</span>
           </div>
           <div className="settings-row">
             <span>存储</span>

@@ -1,4 +1,4 @@
-import { parseScheduleInput } from '../src/lib/parse.ts';
+import { extractTimeOfDay, parseScheduleInput } from '../src/lib/parse.ts';
 import { addDays, endDateOf, formatRange } from '../src/lib/date.ts';
 
 const BASE = '2026-12-06'; // 周日
@@ -101,6 +101,39 @@ check('22 本周一', parse('本周一').startDate, '2026-11-30');
 r = parse('明天开始复习三天');
 check('23 中文时长', [r.startDate, r.durationDays], ['2026-12-07', 3]);
 
-// 24 到 12 月 27 日（单端）
+// 24 标准时刻 14:30
+check('24 extract 14:30', extractTimeOfDay('14:30 交材料'), '14:30');
+check('24 reminderTime 14:30', parse('14:30 交材料').reminderTime, '14:30');
+
+// 25 下午三点半
+check('25 extract 下午三点半', extractTimeOfDay('下午三点半开会'), '15:30');
+check('25 reminderTime', parse('下午三点半开会').reminderTime, '15:30');
+
+// 26 明早 8 点
+check('26 extract 明早8点', extractTimeOfDay('明早8点出发'), '08:00');
+r = parse('明早8点出发');
+check('26 开始日', r.startDate, '2026-12-07');
+check('26 reminderTime', r.reminderTime, '08:00');
+
+// 27 今晚九点十五
+check('27 extract 今晚九点十五', extractTimeOfDay('今晚九点十五散步'), '21:15');
+r = parse('今晚九点十五散步');
+check('27 开始日', r.startDate, '2026-12-06');
+check('27 reminderTime', r.reminderTime, '21:15');
+
+// 28 中午 12 点
+check('28 extract 中午12点', extractTimeOfDay('中午12点吃饭'), '12:00');
+check('28 reminderTime', parse('中午12点吃饭').reminderTime, '12:00');
+
+// 29 下午三点：标题与开始日保持原样
+r = parse('下午三点开会');
+check('29 标题', r.title, '下午三点开会');
+check('29 开始日', r.startDate, null);
+check('29 reminderTime', r.reminderTime, '15:00');
+
+// 30 裸星期顺延 / 显式周前缀不顺延
+check('30 裸周三顺延', parse('周三开会').startDate, '2026-12-09');
+check('30 本周三不顺延', parse('本周三开会').startDate, '2026-12-02');
+
 console.log(failed === 0 ? '\n全部通过' : `\n${failed} 项失败`);
 if (failed > 0) throw new Error(`${failed} 项未通过`);

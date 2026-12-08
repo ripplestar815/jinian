@@ -1,4 +1,4 @@
-import { addDays, endDateOf, formatRange, toISO } from './date.ts';
+import { addDays, endDateOf, formatMD, formatRange, toISO } from './date.ts';
 import type { ReminderTiming, Schedule } from '../types.ts';
 
 /**
@@ -69,10 +69,15 @@ function partsOf(iso: string): { year: number; month: number; day: number } {
 }
 
 function contentOf(schedule: Schedule): string {
-  const range = formatRange(schedule.startDate, schedule.durationDays);
   const details = (schedule.details ?? '').trim();
-  const tail = schedule.completionMode === 'daily' ? '每天打卡' : range;
-  return details ? `${tail} · ${details.slice(0, 40)}` : tail;
+  if (schedule.completionMode === 'daily') {
+    return details ? `每天打卡 · ${details.slice(0, 40)}` : '每天打卡';
+  }
+  const range = formatRange(schedule.startDate, schedule.durationDays);
+  if (!details) return range;
+  // 单日且有详情时省略「· 1 天」，避免提醒正文重复
+  const head = schedule.durationDays === 1 ? formatMD(schedule.startDate) : range;
+  return `${head} · ${details.slice(0, 40)}`;
 }
 
 /** 单条日程 → 一条提醒；不需要提醒时返回 null */
@@ -139,6 +144,26 @@ export function buildReminderPlan(
   slots.sort((a, b) => a.at - b.at || a.scheduleId.localeCompare(b.scheduleId));
   const limit = Math.max(1, Math.trunc(options.limit ?? MAX_REMINDERS));
   return slots.slice(0, limit);
+}
+
+/**
+ * 提取发往原生侧的有效载荷签名（已排序且截断至 MAX_REMINDERS），
+ * 并带上 today 标识：跨天时即便条目属性未变也放行重排，同一天内只有提醒条目实质变动才触发原生重排。
+ */
+export function reminderPlanSignature(plan: readonly ReminderPlanItem[], today: string): string {
+  const items = plan.map((item) => ({
+    id: item.id,
+    title: item.title,
+    content: item.content,
+    year: item.year,
+    month: item.month,
+    day: item.day,
+    hour: item.hour,
+    minute: item.minute,
+    daily: item.daily,
+    until: item.until,
+  }));
+  return `${today}|${JSON.stringify(items)}`;
 }
 
 /** 界面文案：今天 09:00 / 12 月 9 日 09:00（每天） */

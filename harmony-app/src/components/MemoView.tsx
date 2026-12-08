@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { formatMD, toISO } from '../lib/date';
 import { memoDisplayTitle, memoExcerpt } from '../lib/sort';
 import { ClearCompleted } from './ClearCompleted';
@@ -34,6 +35,16 @@ export function MemoView({
   loading,
 }: Props) {
   const visibleCount = tab === 'open' ? openMemos.length : completedMemos.length;
+
+  const [query, setQuery] = useState('');
+  const keyword = query.trim().toLowerCase();
+  const filtering = keyword.length > 0;
+  const matchMemo = (m: Memo) =>
+    m.title.toLowerCase().includes(keyword) || m.body.toLowerCase().includes(keyword);
+  const filteredOpen = filtering ? openMemos.filter(matchMemo) : openMemos;
+  const filteredCompleted = filtering ? completedMemos.filter(matchMemo) : completedMemos;
+  const hasAny = openMemos.length + completedMemos.length > 0;
+  const searchEmptyText = `没有找到包含「${query.trim()}」的备忘`;
 
   const renderOpen = (memo: Memo) => (
     <ListRow
@@ -104,8 +115,38 @@ export function MemoView({
         </button>
       </div>
 
+      {hasAny ? (
+        <div className="search-bar">
+          <input
+            type="search"
+            className="text-input search-input"
+            placeholder="搜索备忘内容…"
+            aria-label="搜索备忘"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          {query ? (
+            <button
+              type="button"
+              className="search-clear"
+              aria-label="清空搜索"
+              onClick={() => setQuery('')}
+            >
+              ✕
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
       {tab === 'open' ? (
-        !loading && openMemos.length === 0 ? (
+        filtering && filteredOpen.length === 0 ? (
+          <div className="empty">
+            <p className="empty-text">{searchEmptyText}</p>
+            <button type="button" className="btn-ghost" onClick={() => setQuery('')}>
+              清空搜索
+            </button>
+          </div>
+        ) : !loading && openMemos.length === 0 ? (
           <div className="empty">
             <p className="empty-text">
               {completedMemos.length > 0 ? '待办都完成了' : '还没有备忘'}
@@ -120,9 +161,16 @@ export function MemoView({
               <span className="zone-name">待办备忘</span>
               <span className="zone-note">按最近修改排序</span>
             </div>
-            <div className="list">{openMemos.map(renderOpen)}</div>
+            <div className="list">{filteredOpen.map(renderOpen)}</div>
           </section>
         )
+      ) : filtering && filteredCompleted.length === 0 ? (
+        <div className="empty">
+          <p className="empty-text">{searchEmptyText}</p>
+          <button type="button" className="btn-ghost" onClick={() => setQuery('')}>
+            清空搜索
+          </button>
+        </div>
       ) : !loading && completedMemos.length === 0 ? (
         <div className="empty">
           <p className="empty-text">还没有已完成的备忘</p>
@@ -133,10 +181,10 @@ export function MemoView({
             <span className="zone-name">已完成</span>
             <div className="zone-head-tools">
               <span className="zone-note">按完成时间排序</span>
-              <ClearCompleted count={completedMemos.length} onConfirm={onClearCompleted} />
+              <ClearCompleted count={filteredCompleted.length} onConfirm={onClearCompleted} />
             </div>
           </div>
-          <div className="list">{completedMemos.map(renderCompleted)}</div>
+          <div className="list">{filteredCompleted.map(renderCompleted)}</div>
         </section>
       )}
     </>
