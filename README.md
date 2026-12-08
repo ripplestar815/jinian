@@ -19,6 +19,12 @@
 | ![今天](docs/screenshots/01-今日.png) | ![全部](docs/screenshots/02-全部.png) | ![备忘](docs/screenshots/03-备忘.png) |
 | ![随感](docs/screenshots/04-随感.png) | ![记录](docs/screenshots/05-记录.png) | ![背景裁剪](docs/screenshots/背景裁剪.png) |
 
+## 下载
+
+- **安卓**：见 [Releases](../../releases) 里的 `jinian-android-v1.3.4.apk`（发布证书签名，可覆盖安装；升级前建议先导出备份）。
+- **鸿蒙**：需要 DevEco Studio + 自己的签名证书自行构建（见下文「鸿蒙」一节）；发布版 HAP 依赖签名，不随仓库分发。
+- **iOS**：暂未适配。
+
 ## 架构
 
 ```
