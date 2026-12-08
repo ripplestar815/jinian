@@ -1,0 +1,50 @@
+name: Path Guard
+
+# 分工护栏：安卓端开发者（@fangx0226-hub）的 PR 只允许改 android-app/**，
+# 改了其它目录（鸿蒙端、文档、CI）就让这个检查失败，PR 合不进去。
+# 仓库所有者不受限制。
+on:
+  pull_request:
+    branches: [main]
+
+jobs:
+  path-guard:
+    name: path-guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 检查改动范围
+        env:
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          set -e
+          echo "PR 作者：$AUTHOR"
+
+          # 只约束安卓端开发者；仓库所有者和其他人不受限
+          if [ "$AUTHOR" != "fangx0226-hub" ]; then
+            echo "非安卓端开发者，跳过路径限制。"
+            exit 0
+          fi
+
+          BASE="origin/$BASE_REF"
+          CHANGED=$(git diff --name-only "$BASE...HEAD")
+          echo "改动文件："
+          echo "$CHANGED"
+
+          # 允许：android-app/ 下任意文件
+          OUTSIDE=$(echo "$CHANGED" | grep -v '^android-app/' | grep -v '^$' || true)
+
+          if [ -n "$OUTSIDE" ]; then
+            echo "::error::你的分工是 android-app/，这个 PR 还改了范围外的文件："
+            echo "$OUTSIDE"
+            echo ""
+            echo "鸿蒙端（harmony-app/）、文档（docs/）和 CI（.github/）请交给 @ripplestar815。"
+            echo "如果确实需要改共享前端逻辑，请开 issue 或在 PR 里说明，由她统一改 harmony-app 再同步到 android-app。"
+            exit 1
+          fi
+
+          echo "✅ 改动都在 android-app/ 之内，符合分工。"
