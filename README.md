@@ -112,7 +112,7 @@ CI 在 `.github/workflows/ci.yml`，推上去会自动跑两个工程的类型�
 - **安卓端**（`android-app/`，Capacitor + Java 原生桥）：@fangx0226-hub
 - **鸿蒙端**（`harmony-app/`，ArkTS + ArkWeb 壳）：@ripplestar815
 
-`main` 分支受保护：不接受直接 push，改动要走 PR，且 `harmony-app` / `android-app` / `path-guard` 三个检查都通过才能合并。
+`main` 分支受保护：不接受直接 push，改动要走 PR；PR 需要**至少 1 人批准**（新提交会作废旧批准），并且 `harmony-app` / `android-app` / `path-guard` 三个检查全绿才能合并。
 
 **改动范围由 CI 强制**（`.github/workflows/path-guard.yml`）：安卓端开发者的 PR 只能改 `android-app/`，碰到 `harmony-app/`、`docs/`、`.github/` 会直接让检查失败；仓库所有者不受限制。
 
