@@ -1,5 +1,7 @@
 # 记念 · Jinian
 
+[![CI](https://github.com/ripplestar815/jinian/actions/workflows/ci.yml/badge.svg)](https://github.com/ripplestar815/jinian/actions/workflows/ci.yml)
+
 一个纯本地离线的「日程 / 备忘 / 随感 / 记录」手机应用。
 
 同一份 React 前端，两个原生壳：**HarmonyOS（ArkWeb）** 与 **Android（Capacitor）**。不联网、不需要账号、没有后端，所有数据只存在你自己的手机上（IndexedDB）。
