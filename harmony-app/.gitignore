@@ -1,0 +1,30 @@
+# 依赖与构建产物
+node_modules
+dist
+dist-native
+.shots
+*.local
+.DS_Store
+
+# 本地导出的安装包（体积大，按需重建）
+release
+
+# 鸿蒙工程构建缓存（rawfile 要保留）
+harmony/.hvigor
+harmony/.idea
+harmony/oh_modules
+harmony/build
+harmony/entry/build
+harmony/entry/oh_modules
+harmony/local.properties
+harmony/entry/.preview
+
+# 签名配置：只在本机生效，换了机器要重新签名，绝不能提交
+harmony/.sign
+*.p12
+*.cer
+*.p7b
+
+# 打包产物
+*.hap
+*.zip

@@ -1,0 +1,40 @@
+# 依赖与构建产物
+node_modules/
+dist/
+dist-native/
+build/
+.gradle/
+oh_modules/
+.hvigor/
+.idea/
+*.iml
+*.tsbuildinfo
+
+# 签名与机密（绝对不要提交）
+.sign/
+*.jks
+*.keystore
+*.p12
+*.p7b
+*.cer
+*.pem
+local.properties
+gradle.properties
+*.kdbx
+
+# 发布产物（用 GitHub Releases 分发）
+release/
+archive/
+share/
+*.hap
+*.apk
+*.aab
+*.app
+*.zip
+
+# 系统与日志
+.DS_Store
+Thumbs.db
+*.log
+npm-debug.log*
+dev.log

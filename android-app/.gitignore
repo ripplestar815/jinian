@@ -1,0 +1,33 @@
+# 依赖与构建产物
+node_modules
+dist
+.shots
+*.local
+.DS_Store
+
+# Android 构建产物与本地配置
+android/.gradle
+android/build
+android/app/build
+android/local.properties
+android/capacitor-cordova-android-plugins/build
+android/app/src/main/assets/public
+android/app/src/main/assets/capacitor.config.json
+android/app/src/main/assets/capacitor.plugins.json
+
+# 本地打出的 APK
+release
+*.apk
+*.jks
+*.keystore
+
+# 发布签名的密码：只在本地，绝不提交（同学用 debug 包调试即可）
+android/gradle.properties
+signing-backup-gradle.properties
+signing-backup-*.jks
+
+# 日志
+*.log
+
+# 打包产物
+*.zip

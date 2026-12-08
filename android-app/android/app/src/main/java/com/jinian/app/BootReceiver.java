@@ -1,0 +1,24 @@
+package com.jinian.app;
+
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+
+/**
+ * 手机重启、应用被更新之后，系统的闹钟会全部清掉。
+ * 拿上次推上来的计划补排一遍，用户不开应用也能继续收到提醒。
+ */
+public class BootReceiver extends BroadcastReceiver {
+
+    @Override
+    public void onReceive(Context context, Intent intent) {
+        if (context == null || intent == null) return;
+        String action = intent.getAction();
+        if (Intent.ACTION_BOOT_COMPLETED.equals(action)
+                || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)
+                || Intent.ACTION_TIME_CHANGED.equals(action)
+                || Intent.ACTION_TIMEZONE_CHANGED.equals(action)) {
+            ReminderScheduler.rearmFromCache(context);
+        }
+    }
+}

@@ -1,0 +1,493 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { ChangeEvent } from 'react';
+import {
+  MAX_BG_BLUR,
+  MAX_BG_VEIL,
+  useBackground,
+} from '../lib/background';
+import { BackgroundCropper } from './BackgroundCropper';
+import { POLICY_LEAD, POLICY_META, POLICY_SECTIONS, POLICY_TITLE, STORE_CONTACT } from '../lib/privacy';
+import { useTheme } from '../lib/theme';
+import type { ThemePreference } from '../lib/theme';
+import { MomentsIcon } from './Icons';
+import { ThemeToggle } from './ThemeToggle';
+
+interface ReminderSyncView {
+  published: number;
+  confirmed: number;
+  allowed: boolean;
+  agentBlocked: boolean;
+  local: number;
+  error: string | null;
+}
+
+interface Props {
+  counts: {
+    schedules: number;
+    memos: number;
+    moments: number;
+    sections: number;
+    entries: number;
+  };
+  trashCount: number;
+  onExport: () => void;
+  onRestoreFiles: (files: File[]) => void;
+  onOpenTrash: () => void;
+  /** 当前环境是否支持系统提醒（只有 App 里有） */
+  reminderNative: boolean;
+  reminders: ReminderSyncView | null;
+  onRequestNotification: () => Promise<boolean>;
+  onTestReminder: () => Promise<void>;
+}
+
+const THEME_OPTIONS: Array<{ value: ThemePreference; label: string }> = [
+  { value: 'system', label: '跟随系统' },
+  { value: 'light', label: '浅色' },
+  { value: 'dark', label: '深色' },
+];
+
+export function SettingsView({
+  counts,
+  trashCount,
+  onExport,
+  onRestoreFiles,
+  onOpenTrash,
+  reminderNative,
+  reminders,
+  onRequestNotification,
+  onTestReminder,
+}: Props) {
+  const { preference, setPreference } = useTheme();
+  const { image, blur, veil, chooseImage, removeImage, setBlur, setVeil } = useBackground();
+  const bgFileRef = useRef<HTMLInputElement | null>(null);
+  const restoreRef = useRef<HTMLInputElement | null>(null);
+  /** 选完图先进裁剪界面（object URL），确认后才写进背景 */
+  const [bgCropSrc, setBgCropSrc] = useState<string | null>(null);
+  const [bgError, setBgError] = useState<string | null>(null);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
+  const [reminderBusy, setReminderBusy] = useState(false);
+  const [reminderError, setReminderError] = useState<string | null>(null);
+  const [reminderOk, setReminderOk] = useState<string | null>(null);
+  const [policyOpen, setPolicyOpen] = useState(false);
+
+  // 裁剪用的 object URL 在离开页面时要释放
+  const cropSrcRef = useRef<string | null>(null);
+  useEffect(() => {
+    cropSrcRef.current = bgCropSrc;
+  }, [bgCropSrc]);
+  useEffect(
+    () => () => {
+      if (cropSrcRef.current) URL.revokeObjectURL(cropSrcRef.current);
+    },
+    [],
+  );
+  /** 连点版本号 7 次才露出调试用的「发测试提醒」，正常界面/截图里看不到 */
+  const versionTaps = useRef(0);
+  const [debugMode, setDebugMode] = useState(false);
+
+  function handleVersionTap() {
+    if (debugMode) return;
+    versionTaps.current += 1;
+    if (versionTaps.current >= 7) {
+      versionTaps.current = 0;
+      setDebugMode(true);
+    }
+  }
+
+  async function handleRequestNotification() {
+    setReminderBusy(true);
+    setReminderError(null);
+    setReminderOk(null);
+    try {
+      const allowed = await onRequestNotification();
+      if (allowed) setReminderOk('通知权限已开启');
+      else setReminderError('系统里没打开通知权限，去「设置 → 通知和状态栏 → 记念」手动打开');
+    } catch (e) {
+      setReminderError(e instanceof Error ? e.message : '申请通知权限失败');
+    } finally {
+      setReminderBusy(false);
+    }
+  }
+
+  async function handleTestReminder() {
+    setReminderBusy(true);
+    setReminderError(null);
+    setReminderOk(null);
+    try {
+      await onTestReminder();
+      setReminderOk('测试提醒已排队，约 1 分钟后弹出（可先熄屏试试）');
+    } catch (e) {
+      setReminderError(e instanceof Error ? e.message : '测试提醒发送失败');
+    } finally {
+      setReminderBusy(false);
+    }
+  }
+
+  async function handleRestoreFiles(event: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = '';
+    if (files.length === 0) return;
+    setRestoreError(null);
+    try {
+      onRestoreFiles(files);
+    } catch (e) {
+      setRestoreError(e instanceof Error ? e.message : '读取备份文件失败');
+    }
+  }
+
+  /** 选完图先进裁剪界面，确认后才写进背景 */
+  function handleBackgroundFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setBgError(null);
+    if (file.type && !file.type.startsWith('image/')) {
+      setBgError('请选择图片文件');
+      return;
+    }
+    closeCrop();
+    setBgCropSrc(URL.createObjectURL(file));
+  }
+
+  function closeCrop() {
+    setBgCropSrc((current) => {
+      if (current) URL.revokeObjectURL(current);
+      return null;
+    });
+  }
+
+  /** 裁剪界面确认：写存储可能因为配额失败，会从裁剪界面降档重试一次 */
+  async function saveCrop(dataUrl: string) {
+    chooseImage(dataUrl);
+    closeCrop();
+  }
+
+  function resetBackground() {
+    try {
+      removeImage();
+      setBgError(null);
+    } catch (e) {
+      setBgError(e instanceof Error ? e.message : '恢复默认背景失败');
+    }
+  }
+
+  return (
+    <>
+      <header className="head">
+        <div className="head-top">
+          <span className="kicker">设置 · Settings</span>
+          <div className="head-tools">
+            <ThemeToggle />
+          </div>
+        </div>
+        <h1 className="head-title">设置</h1>
+        <div className="head-rule" />
+      </header>
+
+      <section className="zone">
+        <div className="zone-head">
+          <span className="zone-name">外观</span>
+          <span className="zone-note">纸 / 黑板</span>
+        </div>
+        <div className="settings-block">
+          <div className="settings-chips" role="group" aria-label="主题">
+            {THEME_OPTIONS.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                className="chip"
+                aria-pressed={preference === option.value}
+                onClick={() => setPreference(option.value)}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+          <p className="settings-hint">
+            手动选过后不再跟随系统。
+          </p>
+        </div>
+      </section>
+
+      <section className="zone">
+        <div className="zone-head">
+          <span className="zone-name">背景</span>
+          <span className="zone-note">{image ? '自定义图片' : '默认点阵纸'}</span>
+        </div>
+        <div className="settings-block">
+          {image ? (
+            <>
+              <div className="bg-preview">
+                <img src={image} alt="当前背景预览" />
+                <span className="bg-preview-veil" aria-hidden="true" />
+              </div>
+              <div className="settings-actions">
+                <button
+                  type="button"
+                  className="chip"
+                  onClick={() => bgFileRef.current?.click()}
+                >
+                  更换图片
+                </button>
+                <button type="button" className="btn-plain" onClick={resetBackground}>
+                  恢复默认
+                </button>
+              </div>
+              <label className="settings-slider">
+                <span>
+                  虚化 <b>{blur}px</b>
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={MAX_BG_BLUR}
+                  step={1}
+                  value={blur}
+                  onChange={(event) => setBlur(Number(event.target.value))}
+                />
+              </label>
+              <label className="settings-slider">
+                <span>
+                  遮罩 <b>{veil}%</b>
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={MAX_BG_VEIL}
+                  step={2}
+                  value={veil}
+                  onChange={(event) => setVeil(Number(event.target.value))}
+                />
+              </label>
+              <p className="settings-hint">
+                图片只存本机，不进备份。
+              </p>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="photo-pick bg-pick"
+                onClick={() => bgFileRef.current?.click()}
+              >
+                <MomentsIcon className="photo-pick-icon" />
+                <span>从相册选择背景图</span>
+              </button>
+              <p className="settings-hint">
+                不选就是默认点阵纸。
+              </p>
+            </>
+          )}
+          <input
+            ref={bgFileRef}
+            className="bg-file-input"
+            type="file"
+            accept="image/*"
+            hidden
+            onChange={handleBackgroundFile}
+          />
+          {bgError ? (
+            <p className="err" role="alert">
+              {bgError}
+            </p>
+          ) : null}
+        </div>
+      </section>
+
+      <section className="zone">
+        <div className="zone-head">
+          <span className="zone-name">数据</span>
+          <span className="zone-note">只保存在本机</span>
+        </div>
+        <div className="settings-block">
+          <div className="settings-row">
+            <span>日程</span>
+            <span className="settings-value">{counts.schedules} 条</span>
+          </div>
+          <div className="settings-row">
+            <span>备忘</span>
+            <span className="settings-value">{counts.memos} 条</span>
+          </div>
+          <div className="settings-row">
+            <span>随感</span>
+            <span className="settings-value">{counts.moments} 张</span>
+          </div>
+          <div className="settings-row">
+            <span>记录分区</span>
+            <span className="settings-value">{counts.sections} 个</span>
+          </div>
+          <div className="settings-row">
+            <span>记录</span>
+            <span className="settings-value">{counts.entries} 条</span>
+          </div>
+          <button type="button" className="btn-ghost" onClick={onExport}>
+            导出备份
+          </button>
+          <div className="settings-actions">
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={() => restoreRef.current?.click()}
+            >
+              从备份恢复
+            </button>
+            <button type="button" className="btn-ghost" onClick={onOpenTrash}>
+              回收站（{trashCount}）
+            </button>
+          </div>
+          <input
+            ref={restoreRef}
+            type="file"
+            accept="application/json,.json"
+            multiple
+            hidden
+            onChange={handleRestoreFiles}
+          />
+          {restoreError ? (
+            <p className="err" role="alert">
+              {restoreError}
+            </p>
+          ) : null}
+          <p className="settings-hint">
+            备份按年份分成多个文件，恢复时一次勾选全部。
+          </p>
+        </div>
+      </section>
+
+      <section className="zone">
+        <div className="zone-head">
+          <span className="zone-name">提醒</span>
+          <span className="zone-note">{reminderNative ? '系统通知' : '仅 App 内'}</span>
+        </div>
+        <div className="settings-block">
+          {reminderNative ? (
+            <>
+              <div className="settings-row">
+                <span>已排提醒</span>
+                <span className="settings-value">
+                  {reminders === null
+                    ? '同步中…'
+                    : reminders.error && reminders.confirmed === 0 && !reminders.agentBlocked
+                      ? '同步失败'
+                      : `${reminders.confirmed} 条${reminders.agentBlocked ? '（系统定时）' : ''}`}
+                </span>
+              </div>
+              <div className="settings-row">
+                <span>通知权限</span>
+                <span className="settings-value">
+                  {reminders === null ? '—' : reminders.allowed ? '已开启' : '未开启'}
+                </span>
+              </div>
+              <div className="settings-actions">
+                {reminders && !reminders.allowed ? (
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    disabled={reminderBusy}
+                    onClick={() => void handleRequestNotification()}
+                  >
+                    开启通知
+                  </button>
+                ) : null}
+                {debugMode ? (
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    disabled={reminderBusy}
+                    onClick={() => void handleTestReminder()}
+                  >
+                    {reminderBusy ? '处理中…' : '发测试提醒'}
+                  </button>
+                ) : null}
+              </div>
+              {reminderError ? (
+                <p className="err" role="alert">
+                  {reminderError}
+                </p>
+              ) : null}
+              {reminders?.agentBlocked ? (
+                <p className="settings-hint">
+                  「后台代理提醒」尚未开通，现用<strong>系统定时通知</strong>：24 小时内、App 不在也能弹。
+                </p>
+              ) : null}
+              {reminders?.error && !reminders.agentBlocked ? (
+                <p className="err" role="alert">
+                  提醒登记失败：{reminders.error}
+                </p>
+              ) : null}
+              {reminderOk ? <p className="settings-hint">{reminderOk}</p> : null}
+              <p className="settings-hint">改完日程会自动重排。</p>
+            </>
+          ) : (
+            <p className="settings-hint">
+              网页版没有系统通知。
+            </p>
+          )}
+        </div>
+      </section>
+
+      <section className="zone">
+        <div className="zone-head">
+          <span className="zone-name">关于</span>
+          <span className="zone-note">记念</span>
+        </div>
+        <div className="settings-block">
+          <div
+            className="settings-row settings-row-tap"
+            role="button"
+            tabIndex={0}
+            aria-label="版本号"
+            onClick={handleVersionTap}
+          >
+            <span>版本</span>
+            <span className="settings-value">1.3.4 · 单机版</span>
+          </div>
+          <div className="settings-row">
+            <span>存储</span>
+            <span className="settings-value">IndexedDB · schema v4</span>
+          </div>
+          <div className="settings-row">
+            <span>同步</span>
+            <span className="settings-value">单机 · 不联网</span>
+          </div>
+          <button
+            type="button"
+            className="btn-ghost"
+            aria-expanded={policyOpen}
+            onClick={() => setPolicyOpen((open) => !open)}
+          >
+            {policyOpen ? '收起隐私政策' : '隐私政策'}
+          </button>
+          {policyOpen ? (
+            <div className="policy-box">
+              <h3 className="policy-title">{POLICY_TITLE}</h3>
+              <p className="policy-meta">{POLICY_META}</p>
+              <p className="policy-lead">{POLICY_LEAD}</p>
+              {POLICY_SECTIONS.map((section) => (
+                <div key={section.heading}>
+                  <h4 className="policy-heading">{section.heading}</h4>
+                  {section.paragraphs.map((line) => (
+                    <p key={line} className="policy-line">
+                      {line}
+                    </p>
+                  ))}
+                </div>
+              ))}
+              <p className="policy-meta">联系邮箱：{STORE_CONTACT}</p>
+            </div>
+          ) : null}
+          <p className="settings-hint">
+            数据只在本机，换机前先导出备份。
+          </p>
+          {debugMode ? (
+            <p className="settings-hint">调试入口已开启（重新打开应用后隐藏）。</p>
+          ) : null}
+        </div>
+      </section>
+
+      {bgCropSrc ? (
+        <BackgroundCropper src={bgCropSrc} onPick={saveCrop} onCancel={closeCrop} />
+      ) : null}
+    </>
+  );
+}

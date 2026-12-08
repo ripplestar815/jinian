@@ -1,0 +1,210 @@
+import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
+import { isCapacitor, isNativePlatform, nativeBridge } from './env.ts';
+import type { QuickDoNativeBridge } from './env.ts';
+import type { ReminderPlanItem } from '../reminders.ts';
+
+/**
+ * 原生能力桥。
+ *
+ * - 安卓（Capacitor）：文件导出写缓存目录再唤起「分享 / 保存到文件」；
+ *   提醒 / 通知走 MainActivity 注入的 window.QuickDoNative（AlarmManager + 通知）。
+ * - 鸿蒙：全部走 ArkWeb 的 javaScriptProxy。
+ *
+ * javaScriptProxy / addJavascriptInterface 都只能同步返回简单值，异步结果由原生侧回灌
+ * window.__qdResolve(id, ok, message)。这里把它包成 Promise。
+ */
+
+let seq = 0;
+const pending = new Map<string, (result: { ok: boolean; message: string }) => void>();
+
+function ensureResolver(): void {
+  if (typeof window === 'undefined' || window.__qdResolve) return;
+  window.__qdResolve = (id: string, ok: boolean, message?: string) => {
+    const resolve = pending.get(id);
+    if (!resolve) return;
+    pending.delete(id);
+    resolve({ ok, message: message ?? '' });
+  };
+}
+
+function waitFor(id: string, timeoutMs: number, timeoutMessage: string): Promise<{ ok: boolean; message: string }> {
+  return new Promise((resolve) => {
+    pending.set(id, resolve);
+    window.setTimeout(() => {
+      if (!pending.has(id)) return;
+      pending.delete(id);
+      resolve({ ok: false, message: timeoutMessage });
+    }, timeoutMs);
+  });
+}
+
+/** 统一的原生调用：拿 Promise，并带超时兜底 */
+async function callNative(
+  method:
+    | 'setReminders'
+    | 'requestNotificationPermission'
+    | 'testReminder'
+    | 'takeLaunchIntent'
+    | 'savePhotos',
+  invoke: (bridge: QuickDoNativeBridge, id: string) => void,
+  options: { timeoutMs?: number; timeoutMessage: string },
+): Promise<{ ok: boolean; message: string }> {
+  if (!isNativePlatform()) throw new Error('当前不是 App 环境');
+  const bridge = nativeBridge();
+  const available = bridge
+    ? typeof (bridge as unknown as Record<string, unknown>)[method] === 'function'
+    : false;
+  if (!bridge || !available) throw new Error('当前版本还不支持该功能');
+
+  ensureResolver();
+  const id = String(++seq);
+  const result = waitFor(id, options.timeoutMs ?? 15_000, options.timeoutMessage);
+  invoke(bridge, id);
+  return result;
+}
+
+function parseJson<T>(message: string, fallback: T): T {
+  try {
+    return JSON.parse(message) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+/** 安卓：缓存目录写文件 + 系统分享面板（可存到「文件」、发微信、发邮件） */
+async function saveWithCapacitor(name: string, content: string): Promise<void> {
+  const file = await Filesystem.writeFile({
+    path: name,
+    data: content,
+    directory: Directory.Cache,
+    encoding: Encoding.UTF8,
+    recursive: true,
+  });
+  await Share.share({
+    title: name,
+    url: file.uri,
+    dialogTitle: '保存或分享备份',
+  });
+}
+
+/** 原生端：把文本交给系统文件选择器保存 */
+export async function saveTextFile(name: string, content: string): Promise<void> {
+  if (isCapacitor()) {
+    await saveWithCapacitor(name, content);
+    return;
+  }
+  if (!isNativePlatform()) throw new Error('当前不是 App 环境');
+  const bridge = nativeBridge();
+  if (!bridge?.saveTextFile) throw new Error('当前版本还不支持保存文件');
+
+  ensureResolver();
+  const id = String(++seq);
+  const result = waitFor(id, 60_000, '保存超时，请重试');
+  bridge.saveTextFile(name, content, id);
+  const { ok, message } = await result;
+  if (!ok) throw new Error(message || '保存失败');
+}
+
+/** 原生端：状态栏与容器底色跟随纸 / 黑板（安卓目前由 CSS 主题控制，这里只对鸿蒙生效） */
+export function setNativeThemeMode(mode: 'light' | 'dark'): void {
+  nativeBridge()?.setThemeMode?.(mode);
+}
+
+export interface ReminderSyncResult {
+  /** 本次成功登记的提醒条数 */
+  published: number;
+  /** 生效的提醒条数 */
+  confirmed: number;
+  /** 通知权限是否已开 */
+  allowed: boolean;
+  /** 系统是否拒绝了「后台代理提醒」能力（受限能力未开通时降级） */
+  agentBlocked?: boolean;
+  /** 降级后由本地通知负责的条数 */
+  local?: number;
+  /** 原生侧登记失败时的第一条错误，排查用 */
+  error?: string;
+}
+
+/**
+ * 原生端：把提醒计划交给原生重排。
+ * 安卓用 AlarmManager 精确闹钟 + 通知；鸿蒙先试代理提醒、失败降级系统定时通知。
+ */
+export async function syncNativeReminders(items: ReminderPlanItem[]): Promise<ReminderSyncResult> {
+  const { ok, message } = await callNative(
+    'setReminders',
+    (bridge, id) => bridge.setReminders?.(JSON.stringify(items), id),
+    { timeoutMs: 30_000, timeoutMessage: '提醒同步超时，请重开应用后重试' },
+  );
+  if (!ok) throw new Error(message || '提醒同步失败');
+  return parseJson<ReminderSyncResult>(message, {
+    published: items.length,
+    confirmed: items.length,
+    allowed: true,
+  });
+}
+
+/** 原生端：申请通知权限 */
+export async function requestNativeNotificationPermission(): Promise<boolean> {
+  const { ok, message } = await callNative(
+    'requestNotificationPermission',
+    (bridge, id) => bridge.requestNotificationPermission?.(id),
+    { timeoutMs: 60_000, timeoutMessage: '申请通知权限超时' },
+  );
+  if (!ok) return false;
+  return parseJson<{ allowed: boolean }>(message, { allowed: false }).allowed === true;
+}
+
+/** 原生端：发一条 1 分钟后的测试提醒，用来确认通知真的能弹出来 */
+export async function sendNativeTestReminder(): Promise<void> {
+  const { ok, message } = await callNative(
+    'testReminder',
+    (bridge, id) => bridge.testReminder?.(id),
+    { timeoutMessage: '测试提醒超时' },
+  );
+  if (!ok) throw new Error(message || '测试提醒发送失败');
+}
+
+export interface LaunchIntentPayload {
+  scheduleId: string;
+  date?: string;
+}
+
+/**
+ * 原生端：把照片写进系统相册（MediaStore，Pictures/记念）。
+ * 回调 message 是 JSON { saved }。
+ */
+export async function saveNativePhotos(items: Array<{ name: string; dataUrl: string }>): Promise<{
+  saved: number;
+  canceled: boolean;
+}> {
+  const { ok, message } = await callNative(
+    'savePhotos',
+    (bridge, id) => bridge.savePhotos?.(JSON.stringify(items), id),
+    { timeoutMs: 120_000, timeoutMessage: '保存超时，请重试' },
+  );
+  if (!ok) throw new Error(message || '保存失败，请重试');
+  const parsed = parseJson<{ saved?: number }>(message, {});
+  const saved = typeof parsed.saved === 'number' ? parsed.saved : 0;
+  return { saved, canceled: saved === 0 };
+}
+
+/**
+ * 原生端：取出「点通知进来要看的日程」。
+ * 冷启动时原生侧会先存着，这里取走一次就清空；没有就返回 null。
+ */
+export async function takeNativeLaunchIntent(): Promise<LaunchIntentPayload | null> {
+  if (!isNativePlatform()) return null;
+  try {
+    const { ok, message } = await callNative(
+      'takeLaunchIntent',
+      (bridge, id) => bridge.takeLaunchIntent?.(id),
+      { timeoutMs: 3000, timeoutMessage: '' },
+    );
+    if (!ok || !message) return null;
+    const data = JSON.parse(message) as LaunchIntentPayload;
+    return typeof data.scheduleId === 'string' && data.scheduleId.length > 0 ? data : null;
+  } catch {
+    return null;
+  }
+}

@@ -1,0 +1,149 @@
+/*
+ * Quick DO · 设计令牌
+ *
+ * 手绘风格：点阵纸面、铅笔墨线、马克笔色块。
+ * 直角保留，线条靠 SVG 位移滤镜抖出手抖感，不靠圆角。
+ * 只有这一套主题，浅色是纸，深色是黑板；深浅由 <html data-theme> 决定。
+ *
+ * 紧急程度 10 级色阶是语义色：越紧急越鲜艳、越靠后越柔和，任何风格调整都不改这个顺序。
+ */
+
+:root {
+  color-scheme: light;
+
+  /* 纸与墨 */
+  --paper: #fbf6ea;
+  --paper-card: #fffdf6;
+  --paper-line: rgba(92, 104, 128, 0.16);
+  --ink: #2b2927;
+  --ink-soft: #5f5a53;
+  --pencil: #6f695f;
+  --rule: #d9cfbb;
+
+  /* 马克笔点缀色：实色，用作按钮与 chip 的底 */
+  --marker-yellow: #ffe07a;
+  --marker-pink: #ffc4d6;
+  --marker-mint: #b9ecd2;
+  --marker-blue: #c3dcff;
+  --marker-peach: #ffd2b0;
+  --marker-lilac: #dccdff;
+  /* 压在马克笔底色上的文字：浅深两套都用深墨 */
+  --on-marker: #2b2927;
+  /* 垫在文字下面的荧光笔带：浅色是实色，深色改成半透明，深色字才压得住 */
+  --band-yellow: #ffe07a;
+  --band-pink: #ffc4d6;
+  --band-peach: #ffd2b0;
+  --band-mint: #b9ecd2;
+  --band-blue: #c3dcff;
+
+  /* 交互 */
+  /* 占位文字也按正文要求 ≥4.5:1（2.5:1 的浅灰不够） */
+  --placeholder: #787064;
+  --focus-color: #4a6fb5;
+  --err-color: #b3382a;
+  --btn: #ffe07a;
+  --btn-text: #2b2927;
+  --btn-active: #ffd24d;
+  --on-ink: #fbf6ea;
+  --toast-bg: #2b2927;
+  --toast-fg: #fbf6ea;
+  --toast-action: #ffe07a;
+  --scrim: rgba(43, 41, 39, 0.35);
+  --desk-bg: #f1e9d8;
+
+  /* 线条与错位重描 */
+  --stroke: 2px;
+  --shadow-card: 3px 4px 0 rgba(43, 41, 39, 0.13);
+  --shadow-pop: 2px 3px 0 rgba(43, 41, 39, 0.22);
+
+  /* 手绘感的边角：四角各自不同，但整体仍是方的 */
+  --r-frame: 7px 3px 8px 4px / 4px 8px 3px 7px;
+  --r-ctl: 6px 3px 7px 4px / 4px 7px 3px 6px;
+  --r-chip: 5px 2px 6px 3px / 3px 6px 2px 5px;
+
+  /* 间距 */
+  --pad: 24px;
+  --card-pad: 16px;
+  --row-pad: 18px;
+
+  /* 动效 */
+  --transition: 180ms;
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+  --dur-slow: 300ms;
+  --ease-out: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --ease-emphasis: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* 字体：手写体优先，中文回退到楷体 */
+  --font-hand: 'Ink Free', 'Segoe Print', 'Bradley Hand', 'KaiTi', 'STKaiti', 'Kaiti SC',
+    'KaiTi_GB2312', cursive;
+  --font-body: 'KaiTi', 'STKaiti', 'Kaiti SC', 'KaiTi_GB2312', 'PingFang SC', 'Microsoft YaHei',
+    sans-serif;
+
+  /* 紧急程度 10 级：越靠前越鲜艳 */
+  --lv-10: #c22250;
+  --lv-9: #b8461c;
+  --lv-8: #9a4d0c;
+  --lv-7: #855f00;
+  --lv-6: #646d05;
+  --lv-5: #1f7038;
+  --lv-4: #0a6f62;
+  --lv-3: #13637d;
+  --lv-2: #4e5a94;
+  --lv-1: #6f6474;
+  --on-lv: #fffdf6;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* 黑板 */
+  --paper: #23211f;
+  --paper-card: #2c2926;
+  --paper-line: rgba(243, 237, 224, 0.11);
+  --ink: #f3ede0;
+  --ink-soft: #c2b9a8;
+  --pencil: #9a9184;
+  --rule: #443f38;
+
+  --marker-yellow: #ffe07a;
+  --marker-pink: #ffc4d6;
+  --marker-mint: #b9ecd2;
+  --marker-blue: #c3dcff;
+  --marker-peach: #ffd2b0;
+  --marker-lilac: #dccdff;
+  --on-marker: #23211f;
+  --band-yellow: rgba(255, 224, 122, 0.32);
+  --band-pink: rgba(255, 196, 214, 0.32);
+  --band-peach: rgba(255, 210, 176, 0.32);
+  --band-mint: rgba(185, 236, 210, 0.32);
+  --band-blue: rgba(195, 220, 255, 0.32);
+
+  --placeholder: #9a9184;
+  --focus-color: #9fc2ff;
+  --err-color: #f0836f;
+  --btn: #ffe07a;
+  --btn-text: #23211f;
+  --btn-active: #ffd24d;
+  --on-ink: #23211f;
+  --toast-bg: #f3ede0;
+  --toast-fg: #23211f;
+  --toast-action: #b3382a;
+  --scrim: rgba(0, 0, 0, 0.55);
+  --desk-bg: #1b1917;
+
+  --shadow-card: 3px 4px 0 rgba(0, 0, 0, 0.38);
+  --shadow-pop: 2px 3px 0 rgba(0, 0, 0, 0.5);
+
+  --lv-10: #ff7a93;
+  --lv-9: #ff8a5c;
+  --lv-8: #ffa23e;
+  --lv-7: #e8c24a;
+  --lv-6: #b5d24a;
+  --lv-5: #7cd06a;
+  --lv-4: #4fd1ac;
+  --lv-3: #46bcd6;
+  --lv-2: #93a6e0;
+  --lv-1: #a79eb0;
+  --on-lv: #1b1a18;
+}
