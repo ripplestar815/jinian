@@ -22,6 +22,10 @@ local.properties
 gradle.properties
 *.kdbx
 
+# 前端构建产物：npm run harmony:sync / cap sync 生成，不入库
+harmony-app/harmony/entry/src/main/resources/rawfile/
+android-app/android/app/src/main/assets/public/
+
 # 发布产物（用 GitHub Releases 分发）
 release/
 archive/
