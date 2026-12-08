@@ -1,0 +1,13 @@
+# 代码归属：PR 里改了这些目录时，GitHub 会自动把对应的人加为 reviewer。
+# 规则从上到下匹配，最后一条命中为止（GitHub 以文件位置最近的规则为准）。
+
+# 安卓端：Capacitor 壳 + 安卓前端
+/android-app/            @fangx0226-hub
+
+# 鸿蒙端：ArkTS + ArkWeb 壳 + 鸿蒙前端
+/harmony-app/            @ripplestar815
+
+# 文档、工程脚本、CI 配置
+/docs/                   @ripplestar815
+/scripts/                @ripplestar815
+/.github/                @ripplestar815

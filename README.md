@@ -107,6 +107,15 @@ CI 在 `.github/workflows/ci.yml`，推上去会自动跑两个工程的类型�
 - 鸿蒙的「后台代理提醒」是受限能力，未开通时自动降级为 App 运行时的本地通知。
 - iOS 暂未适配。前端可直接套 Capacitor iOS 壳，提醒改用 `UNUserNotificationCenter` 即可（本地通知上限 64 条，够用），但编译需要 macOS。
 
+## 协作与分工
+
+- **安卓端**（`android-app/`，Capacitor + Java 原生桥）：@fangx0226-hub
+- **鸿蒙端**（`harmony-app/`，ArkTS + ArkWeb 壳）：@ripplestar815
+
+`main` 分支受保护：不接受直接 push，改动要走 PR，且 `harmony-app` / `android-app` 两个 CI 检查都通过才能合并。
+
+两份前端是复制关系，共享文件（`src/lib`、`src/components`、`styles.css` 等）**以 `harmony-app` 为准**：改完通用逻辑后同步到 `android-app`，并在 PR 说明里写一句"已同步两侧"。
+
 ## 许可
 
 [MIT](LICENSE)
