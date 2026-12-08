@@ -1,0 +1,44 @@
+{
+  "module": {
+    "name": "entry",
+    "type": "entry",
+    "description": "$string:module_desc",
+    "mainElement": "EntryAbility",
+    "deviceTypes": [
+      "phone",
+      "tablet"
+    ],
+    "deliveryWithInstall": true,
+    "installationFree": false,
+    "pages": "$profile:main_pages",
+    "abilities": [
+      {
+        "name": "EntryAbility",
+        "srcEntry": "./ets/entryability/EntryAbility.ets",
+        "description": "$string:EntryAbility_desc",
+        "icon": "$media:icon",
+        "label": "$string:EntryAbility_label",
+        "startWindowIcon": "$media:startIcon",
+        "startWindowBackground": "$color:start_window_background",
+        "exported": true,
+        "skills": [
+          {
+            "entities": [
+              "entity.system.home"
+            ],
+            "actions": [
+              "action.system.home"
+            ]
+          }
+        ]
+      }
+    ],
+    // 受限权限 ohos.permission.PUBLISH_AGENT_REMINDER 暂时摘掉：
+    // 代理提醒能力（reminder_capability）还在审核，Profile 里无法授予这个 ACL 权限，
+    // 声明了但 Profile 没授予会导致安装失败（9568289 grant request permissions failed）。
+    // 现阶段提醒走「系统定时通知」，不需要任何权限；能力批下来后再把这行加回：
+    //   { "name": "ohos.permission.PUBLISH_AGENT_REMINDER",
+    //     "usedScene": { "abilities": ["EntryAbility"], "when": "always" } }
+    "requestPermissions": []
+  }
+}

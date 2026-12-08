@@ -1,0 +1,194 @@
+package com.jinian.app;
+
+import android.app.Activity;
+import android.content.ContentValues;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
+import android.provider.MediaStore;
+import android.util.Base64;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebView;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.OutputStream;
+
+/**
+ * 注入到网页的 window.QuickDoNative。
+ *
+ * Capacitor 自带的插件管不到「到点提醒 / 通知点击回到哪条日程」，这两件事由这里转给
+ * ReminderScheduler。异步结果统一回灌 window.__qdResolve(id, ok, message)，跟鸿蒙侧一致。
+ */
+final class QuickDoJsBridge {
+
+    private final Activity activity;
+    private final WebView webView;
+    private volatile String pendingPermissionCallback;
+
+    QuickDoJsBridge(Activity activity, WebView webView) {
+        this.activity = activity;
+        this.webView = webView;
+    }
+
+    /** 网页调用：QuickDoNative.setReminders(planJson, callbackId) */
+    @JavascriptInterface
+    public void setReminders(String planJson, String callbackId) {
+        new Thread(() -> {
+            int count = 0;
+            try {
+                count = ReminderScheduler.reschedule(activity, planJson);
+            } catch (Exception ignored) {
+            }
+            boolean allowed = ReminderScheduler.areNotificationsEnabled(activity);
+            try {
+                JSONObject result = new JSONObject();
+                result.put("published", count);
+                result.put("confirmed", count);
+                result.put("allowed", allowed);
+                result.put("agentBlocked", false);
+                result.put("local", count);
+                result.put("error", "");
+                resolve(callbackId, true, result.toString());
+            } catch (Exception e) {
+                resolve(callbackId, false, "提醒同步失败");
+            }
+        }).start();
+    }
+
+    /** 网页调用：QuickDoNative.testReminder(callbackId) */
+    @JavascriptInterface
+    public void testReminder(String callbackId) {
+        boolean ok = ReminderScheduler.scheduleTest(activity);
+        resolve(callbackId, ok, ok ? "" : "测试提醒排程失败");
+    }
+
+    /** 网页调用：QuickDoNative.requestNotificationPermission(callbackId) */
+    @JavascriptInterface
+    public void requestNotificationPermission(String callbackId) {
+        if (ReminderScheduler.areNotificationsEnabled(activity)) {
+            resolve(callbackId, true, "{\"allowed\":true}");
+            return;
+        }
+        if (Build.VERSION.SDK_INT < 33) {
+            // 13 以下没有运行时通知权限，只能去系统设置里开
+            resolve(callbackId, true, "{\"allowed\":false}");
+            return;
+        }
+        pendingPermissionCallback = callbackId;
+        if (activity instanceof MainActivity) {
+            ((MainActivity) activity).requestNotificationPermissionInternal();
+        }
+    }
+
+    /** 网页调用：QuickDoNative.takeLaunchIntent(callbackId) */
+    @JavascriptInterface
+    public void takeLaunchIntent(String callbackId) {
+        resolve(callbackId, true, MainActivity.takePendingLaunch());
+    }
+
+    /** 网页调用：QuickDoNative.savePhotos(itemsJson, callbackId) —— 存进系统相册 */
+    @JavascriptInterface
+    public void savePhotos(String itemsJson, String callbackId) {
+        new Thread(() -> {
+            int saved = 0;
+            try {
+                JSONArray items = new JSONArray(itemsJson);
+                for (int i = 0; i < items.length(); i++) {
+                    JSONObject item = items.optJSONObject(i);
+                    if (item == null) continue;
+                    String dataUrl = item.optString("dataUrl", "");
+                    String name = item.optString("name", "");
+                    int comma = dataUrl.indexOf(',');
+                    if (comma < 0) continue;
+                    byte[] bytes;
+                    try {
+                        bytes = Base64.decode(dataUrl.substring(comma + 1), Base64.DEFAULT);
+                    } catch (Exception e) {
+                        continue;
+                    }
+                    if (bytes.length == 0) continue;
+                    if (name.isEmpty()) {
+                        name = "jinian-" + System.currentTimeMillis() + ".jpg";
+                    }
+                    if (savePhotoBytes(bytes, name)) saved += 1;
+                }
+                JSONObject result = new JSONObject();
+                result.put("saved", saved);
+                resolve(callbackId, true, result.toString());
+            } catch (Exception e) {
+                resolve(callbackId, false, "保存失败，请重试");
+            }
+        }).start();
+    }
+
+    /** 写进 MediaStore：Android 10+ 落在「图片/记念」，更老的系统需要存储权限 */
+    private boolean savePhotoBytes(byte[] bytes, String name) {
+        Uri uri = null;
+        try {
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.Images.Media.DISPLAY_NAME, name);
+            values.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+            if (Build.VERSION.SDK_INT >= 29) {
+                values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/记念");
+                values.put(MediaStore.Images.Media.IS_PENDING, 1);
+            }
+            uri = activity.getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+            if (uri == null) return false;
+            OutputStream out = activity.getContentResolver().openOutputStream(uri);
+            if (out == null) return false;
+            out.write(bytes);
+            out.flush();
+            out.close();
+            if (Build.VERSION.SDK_INT >= 29) {
+                ContentValues done = new ContentValues();
+                done.put(MediaStore.Images.Media.IS_PENDING, 0);
+                activity.getContentResolver().update(uri, done, null, null);
+            }
+            return true;
+        } catch (Exception e) {
+            // 权限不足 / 磁盘满：把半成品删掉，别在相册里留个空图
+            if (uri != null) {
+                try {
+                    activity.getContentResolver().delete(uri, null, null);
+                } catch (Exception ignored) {
+                }
+            }
+            return false;
+        }
+    }
+
+    void onPermissionResult(boolean granted) {
+        String callbackId = pendingPermissionCallback;
+        pendingPermissionCallback = null;
+        if (callbackId != null) {
+            resolve(callbackId, true, "{\"allowed\":" + granted + "}");
+        }
+    }
+
+    /** 热启动：把「点通知要看的日程」推给已经加载好的页面 */
+    void pushLaunch(String payloadJson) {
+        String script = "window.__qdLaunch&&window.__qdLaunch(" + JSONObject.quote(payloadJson) + ")";
+        evaluate(script);
+    }
+
+    private void resolve(String callbackId, boolean ok, String message) {
+        String script = "window.__qdResolve&&window.__qdResolve("
+                + JSONObject.quote(callbackId == null ? "" : callbackId)
+                + "," + ok
+                + "," + JSONObject.quote(message == null ? "" : message)
+                + ")";
+        evaluate(script);
+    }
+
+    private void evaluate(String script) {
+        if (webView == null) return;
+        webView.post(() -> {
+            try {
+                webView.evaluateJavascript(script, null);
+            } catch (Exception ignored) {
+            }
+        });
+    }
+}

@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "记念 · 日程、备忘与随感"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "记念"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "记念"
+    }
+  ]
+}

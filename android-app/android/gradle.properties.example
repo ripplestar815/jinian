@@ -1,0 +1,11 @@
+# 复制成 android/gradle.properties 再构建（该文件已被 .gitignore 忽略）
+# Project-wide Gradle settings.
+org.gradle.jvmargs=-Xmx1536m
+
+# Capacitor / AndroidX 必需
+android.useAndroidX=true
+
+# 发布签名（只有要出 release APK 时才填，调试包不需要）
+# JINIAN_STORE_PASSWORD=
+# JINIAN_KEY_ALIAS=jinian
+# JINIAN_KEY_PASSWORD=

@@ -1,0 +1,67 @@
+import type { ComponentType } from 'react';
+import {
+  AllIcon,
+  MemoIcon,
+  MomentsIcon,
+  PlusIcon,
+  RecordsIcon,
+  SettingsIcon,
+  TodayIcon,
+} from './Icons';
+
+export type View = 'today' | 'all' | 'moments' | 'memo' | 'records' | 'settings';
+
+interface Props {
+  view: View;
+  onChange: (view: View) => void;
+  onNew: () => void;
+}
+
+const TABS: Array<{ key: View; label: string; icon: ComponentType<{ className?: string }> }> = [
+  { key: 'today', label: '今天', icon: TodayIcon },
+  { key: 'all', label: '全部', icon: AllIcon },
+  { key: 'moments', label: '随感', icon: MomentsIcon },
+  { key: 'memo', label: '备忘', icon: MemoIcon },
+  { key: 'records', label: '记录', icon: RecordsIcon },
+  { key: 'settings', label: '设置', icon: SettingsIcon },
+];
+
+function Tab({
+  tab,
+  active,
+  onClick,
+}: {
+  tab: (typeof TABS)[number];
+  active: boolean;
+  onClick: () => void;
+}) {
+  const Icon = tab.icon;
+  return (
+    <button
+      type="button"
+      className={`nav-tab${active ? ' active' : ''}`}
+      aria-current={active ? 'page' : undefined}
+      onClick={onClick}
+    >
+      <Icon className="nav-tab-icon" />
+      <span className="nav-tab-label">{tab.label}</span>
+    </button>
+  );
+}
+
+export function BottomNav({ view, onChange, onNew }: Props) {
+  return (
+    <nav className="nav">
+      {TABS.slice(0, 3).map((tab) => (
+        <Tab key={tab.key} tab={tab} active={view === tab.key} onClick={() => onChange(tab.key)} />
+      ))}
+      <button type="button" className="nav-new" onClick={onNew} aria-label="新建日程、备忘或随感">
+        <PlusIcon className="nav-new-icon" />
+        <span className="nav-new-label">新建</span>
+      </button>
+      {TABS.slice(3).map((tab) => (
+        <Tab key={tab.key} tab={tab} active={view === tab.key} onClick={() => onChange(tab.key)} />
+      ))}
+    </nav>
+  );
+}

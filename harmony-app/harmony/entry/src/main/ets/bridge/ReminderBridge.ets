@@ -1,0 +1,425 @@
+import { common, wantAgent } from '@kit.AbilityKit';
+import { reminderAgentManager } from '@kit.BackgroundTasksKit';
+import { notificationManager } from '@kit.NotificationKit';
+import { BusinessError } from '@kit.BasicServicesKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+
+const LOG_DOMAIN: number = 0x0000;
+const LOG_TAG: string = 'QuickDOReminder';
+
+/**
+ * 到点提醒。
+ *
+ * 首选系统「后台代理提醒」（reminderAgentManager）：提醒登记在系统里，App 被杀、手机重启后依然会响。
+ * 但它属于 HarmonyOS NEXT 的**受限开放能力**（reminder_capability）：需要华为侧给应用开通，
+ * 调试签名 / 未开通的包调用 publishReminder 会被云侧校验拒绝（日志里是
+ * "VerifyCloudCapability failed ... capability = reminder_capability"，对外报 1700002）。
+ *
+ * 所以这里做了两级：
+ * 1) 先尝试代理提醒；一旦被拒就记下 agentBlocked，之后不再重复尝试；
+ * 2) 降级成都本地定时器 + notificationManager 本地通知：App 进程活着（前台或刚切后台）时准点弹。
+ *    这条路径不需要任何受限能力，只要用户开了通知权限。
+ *
+ * 网页每改一次日程都会推全量计划上来，原生侧「清空旧的 → 重新登记 / 重排定时器」。
+ */
+
+interface PlanDate {
+  year: number;
+  month: number;
+  day: number;
+}
+
+/** 网页侧 ReminderPlanItem 的对应结构 */
+interface PlanItem {
+  id: string;
+  title: string;
+  content: string;
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  daily: boolean;
+  until: PlanDate | null;
+}
+
+export interface ReminderSyncResult {
+  /** 本次成功登记的代理提醒条数 */
+  published: number;
+  /** 生效的提醒条数（代理提醒被拒时 = 本地定时器数量） */
+  confirmed: number;
+  /** 通知权限是否已开 */
+  allowed: boolean;
+  /** 系统是否拒绝了「后台代理提醒」能力（受限能力未开通） */
+  agentBlocked: boolean;
+  /** 降级后由本地定时器负责的提醒条数 */
+  local: number;
+  /** 登记失败时的第一条错误（code: message），供界面排查 */
+  error: string;
+}
+
+export interface PermissionResult {
+  allowed: boolean;
+}
+
+const BUNDLE: string = 'com.jinian.app';
+const ABILITY: string = 'EntryAbility';
+/** 本地定时器最长排这么久之后的提醒（更远的等下次打开 App 再排） */
+const LOCAL_MAX_AHEAD_MS: number = 24 * 60 * 60 * 1000;
+
+function toDateTime(date: PlanDate, hour: number, minute: number): reminderAgentManager.LocalDateTime {
+  const value: reminderAgentManager.LocalDateTime = {
+    year: date.year,
+    month: date.month,
+    day: date.day,
+    hour: hour,
+    minute: minute,
+    second: 0
+  };
+  return value;
+}
+
+function atOf(item: PlanItem): number {
+  return new Date(item.year, item.month - 1, item.day, item.hour, item.minute, 0, 0).getTime();
+}
+
+export class ReminderBridge {
+  private static notificationSeq: number = 1;
+  /** WantAgent 的 requestCode 要各不相同，否则系统会复用同一份参数 */
+  private static requestSeq: number = 1;
+  /** 系统拒绝过「后台代理提醒」后置为 true，之后只走本地通知 */
+  private static agentBlocked: boolean = false;
+  private static scheduledIds: number[] = [];
+
+  /** 通知权限是否已开（只读，不弹窗） */
+  static async allowed(): Promise<boolean> {
+    try {
+      return await notificationManager.isNotificationEnabled();
+    } catch (error) {
+      return false;
+    }
+  }
+
+  /** 申请通知权限；用户之前拒绝过就只能去系统设置里手动开 */
+  static async requestAllow(context: common.UIAbilityContext): Promise<boolean> {
+    try {
+      const enabled: boolean = await notificationManager.isNotificationEnabled();
+      if (enabled) {
+        return true;
+      }
+      // 首次调用才会弹系统授权框；被拒之后再调不会弹第二次
+      await notificationManager.requestEnableNotification(context);
+      return await notificationManager.isNotificationEnabled();
+    } catch (error) {
+      return false;
+    }
+  }
+
+  /**
+   * 引导用户去「通知设置」半模态窗口（API 13+）。
+   * 授权弹窗只有一次机会，用户拒绝过之后只能靠这个入口把开关打开，
+   * 不然用户得自己翻 设置 → 通知和状态栏 → 记念。
+   */
+  static async openSettings(context: common.UIAbilityContext): Promise<boolean> {
+    try {
+      if (!canIUse('SystemCapability.Notification.NotificationSettings')) {
+        return false;
+      }
+      await notificationManager.openNotificationSettings(context);
+      return await notificationManager.isNotificationEnabled();
+    } catch (error) {
+      return false;
+    }
+  }
+
+  /** 全量重排：先清空旧的代理提醒 + 本地定时器，再按最新计划重排 */
+  static async sync(payload: string, allowed: boolean): Promise<ReminderSyncResult> {
+    let items: PlanItem[] = [];
+    try {
+      items = JSON.parse(payload) as PlanItem[];
+    } catch (error) {
+      items = [];
+    }
+
+    await ReminderBridge.cancelScheduled();
+    if (!ReminderBridge.agentBlocked) {
+      try {
+        await reminderAgentManager.cancelAllReminders();
+      } catch (error) {
+        // 没有历史提醒时也可能抛错，忽略
+      }
+    }
+
+    // 没有需要提醒的日程：清空即可，不算失败
+    if (items.length === 0) {
+      const empty: ReminderSyncResult = {
+        published: 0,
+        confirmed: 0,
+        allowed: allowed,
+        agentBlocked: ReminderBridge.agentBlocked,
+        local: 0,
+        error: ''
+      };
+      return empty;
+    }
+
+    let published: number = 0;
+    let failure: string = '';
+    if (!ReminderBridge.agentBlocked) {
+      for (const item of items) {
+        try {
+          await reminderAgentManager.publishReminder(ReminderBridge.toRequest(item));
+          published += 1;
+        } catch (error) {
+          const err = error as BusinessError;
+          const code: number = err.code === undefined ? 0 : err.code;
+          if (failure.length === 0) {
+            failure = `${code}: ${err.message === undefined ? '登记失败' : err.message}`;
+          }
+          // 1700002：能力未开通 / 超出限额；1700003：参数不合法；
+          // 201：受限权限没授予（上架包里暂时摘掉了 ACL 权限），同样直接降级
+          if (code === 1700002 || code === 1700003 || code === 201) {
+            ReminderBridge.agentBlocked = true;
+            break;
+          }
+        }
+      }
+      if (!ReminderBridge.agentBlocked && published === items.length && items.length > 0) {
+        const result: ReminderSyncResult = {
+          published: published,
+          confirmed: await ReminderBridge.systemCount(published),
+          allowed: allowed,
+          agentBlocked: false,
+          local: 0,
+          error: ''
+        };
+        return result;
+      }
+    }
+
+    // 走到这里说明代理提醒用不了（或一条都没登记成功）：改用本地定时通知兜底
+    const local: number = await ReminderBridge.publishScheduledItems(items);
+    const result: ReminderSyncResult = {
+      published: published,
+      confirmed: local,
+      allowed: allowed,
+      agentBlocked: ReminderBridge.agentBlocked,
+      local: local,
+      error: ReminderBridge.agentBlocked ? '系统未开放「后台代理提醒」能力，已降级为系统定时通知' : failure
+    };
+    return result;
+  }
+
+  /** 设置页的「发测试提醒」：1 分钟后弹一条（代理提醒不可用时走本地通知） */
+  static async publishTest(): Promise<boolean> {
+    const at: Date = new Date(Date.now() + 60 * 1000);
+    if (!ReminderBridge.agentBlocked) {
+      try {
+        await reminderAgentManager.publishReminder(ReminderBridge.buildTestRequest(at));
+        return true;
+      } catch (error) {
+        const err = error as BusinessError;
+        const code: number = err.code === undefined ? 0 : err.code;
+        if (code === 1700002 || code === 1700003 || code === 201) {
+          ReminderBridge.agentBlocked = true;
+        } else {
+          return false;
+        }
+      }
+    }
+    // 交给系统定时通知：到点由通知服务发，App 被清理也能弹
+    return await ReminderBridge.publishAt('记念 · 测试提醒', '看到这条说明到点提醒已经通了。', '', Date.now() + 60 * 1000);
+  }
+
+  /** 当前生效的提醒条数（给界面显示） */
+  static localCount(): number {
+    return ReminderBridge.scheduledIds.length;
+  }
+
+  private static async systemCount(fallback: number): Promise<number> {
+    try {
+      const valid: Array<reminderAgentManager.ReminderRequest> =
+        await reminderAgentManager.getValidReminders();
+      return valid.length;
+    } catch (error) {
+      return fallback;
+    }
+  }
+
+  /** 代理提醒不可用时的兜底：把 24 小时内的提醒交给系统定时通知 */
+  private static async publishScheduledItems(items: PlanItem[]): Promise<number> {
+    await ReminderBridge.cancelScheduled();
+    const now: number = Date.now();
+    let count: number = 0;
+    for (const item of items) {
+      const at: number = atOf(item);
+      const delay: number = at - now;
+      if (delay <= 0 || delay > LOCAL_MAX_AHEAD_MS) {
+        continue;
+      }
+      const ok: boolean = await ReminderBridge.publishAt(item.title, item.content, item.id, at);
+      if (ok) {
+        count += 1;
+      }
+    }
+    hilog.info(LOG_DOMAIN, LOG_TAG, 'scheduled notifications: %{public}d', count);
+    return count;
+  }
+
+  /**
+   * 到点由系统发的定时通知：把 deliveryTime 交给通知服务，App 被清理/被冻结也能弹。
+   * 这是没有「后台代理提醒」能力时最可靠的兜底（setTimeout 在后台会被冻结，不能依赖）。
+   */
+  private static async publishAt(
+    title: string,
+    content: string,
+    scheduleId: string,
+    at: number
+  ): Promise<boolean> {
+    try {
+      const normal: notificationManager.NotificationBasicContent = {
+        title: title,
+        text: content
+      };
+      const notificationContent: notificationManager.NotificationContent = {
+        notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
+        normal: normal
+      };
+      const id: number = ReminderBridge.nextNotificationId();
+      const request: notificationManager.NotificationRequest = {
+        id: id,
+        content: notificationContent,
+        deliveryTime: at
+      };
+      const agent: object | undefined = await ReminderBridge.wantAgentOf(scheduleId);
+      if (agent !== undefined) {
+        request.wantAgent = agent;
+      }
+      await notificationManager.publish(request);
+      ReminderBridge.scheduledIds.push(id);
+      hilog.info(LOG_DOMAIN, LOG_TAG, 'scheduled notification %{public}d at %{public}d', id, at);
+      return true;
+    } catch (error) {
+      const err = error as BusinessError;
+      hilog.error(
+        LOG_DOMAIN,
+        LOG_TAG,
+        'schedule notification failed: %{public}s %{public}s',
+        `${err.code}`,
+        `${err.message}`
+      );
+      return false;
+    }
+  }
+
+  /** 重排前撤掉上一次排的定时通知，避免同一条弹两次 */
+  private static async cancelScheduled(): Promise<void> {
+    const ids: number[] = ReminderBridge.scheduledIds;
+    ReminderBridge.scheduledIds = [];
+    for (const id of ids) {
+      try {
+        await notificationManager.cancel(id);
+      } catch (error) {
+        // 已经弹过或已被系统清掉，忽略
+      }
+    }
+  }
+
+  /**
+   * 通知里带一个 WantAgent：用户点通知时由系统代拉起 EntryAbility。
+   * 不带的话点通知只会把通知划掉（这正是「能看到提醒但点不进应用」的原因）。
+   */
+  private static async wantAgentOf(scheduleId: string): Promise<object | undefined> {
+    try {
+      const params: Record<string, Object> = {};
+      if (scheduleId.length > 0) {
+        params['qdScheduleId'] = scheduleId;
+      }
+      const info: wantAgent.WantAgentInfo = {
+        wants: [
+          {
+            bundleName: BUNDLE,
+            abilityName: ABILITY,
+            parameters: params
+          }
+        ],
+        actionType: wantAgent.OperationType.START_ABILITY,
+        requestCode: ReminderBridge.nextRequestCode(),
+        actionFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG]
+      };
+      const agent: object = await wantAgent.getWantAgent(info);
+      return agent;
+    } catch (error) {
+      const err = error as BusinessError;
+      hilog.error(
+        LOG_DOMAIN,
+        LOG_TAG,
+        'getWantAgent failed: %{public}s %{public}s',
+        `${err.code}`,
+        `${err.message}`
+      );
+      return undefined;
+    }
+  }
+
+  private static toRequest(item: PlanItem): reminderAgentManager.ReminderRequestCalendar {
+    const date: PlanDate = { year: item.year, month: item.month, day: item.day };
+    const req: reminderAgentManager.ReminderRequestCalendar = {
+      reminderType: reminderAgentManager.ReminderType.REMINDER_TYPE_CALENDAR,
+      dateTime: toDateTime(date, item.hour, item.minute),
+      title: item.title,
+      content: item.content,
+      expiredContent: `已过期 · ${item.title}`,
+      notificationId: ReminderBridge.nextNotificationId(),
+      ringDuration: 5,
+      snoozeTimes: 2,
+      timeInterval: 300,
+      wantAgent: {
+        pkgName: BUNDLE,
+        abilityName: ABILITY,
+        parameters: { 'qdScheduleId': item.id }
+      }
+    };
+    if (item.daily) {
+      // 每天打卡：一条提醒每天重复，到结束日为止
+      req.daysOfWeek = [1, 2, 3, 4, 5, 6, 7];
+      if (item.until !== null) {
+        req.endDateTime = toDateTime(item.until, item.hour, item.minute);
+      }
+    }
+    return req;
+  }
+
+  private static buildTestRequest(at: Date): reminderAgentManager.ReminderRequestCalendar {
+    const req: reminderAgentManager.ReminderRequestCalendar = {
+      reminderType: reminderAgentManager.ReminderType.REMINDER_TYPE_CALENDAR,
+      dateTime: {
+        year: at.getFullYear(),
+        month: at.getMonth() + 1,
+        day: at.getDate(),
+        hour: at.getHours(),
+        minute: at.getMinutes(),
+        second: 0
+      },
+      title: '记念 · 测试提醒',
+      content: '看到这条说明到点提醒已经通了。',
+      expiredContent: '记念 · 测试提醒已过期',
+      notificationId: ReminderBridge.nextNotificationId(),
+      ringDuration: 5,
+      snoozeTimes: 1,
+      timeInterval: 300,
+      wantAgent: { pkgName: BUNDLE, abilityName: ABILITY }
+    };
+    return req;
+  }
+
+  private static nextRequestCode(): number {
+    ReminderBridge.requestSeq = (ReminderBridge.requestSeq % 100000) + 1;
+    return ReminderBridge.requestSeq;
+  }
+
+  private static nextNotificationId(): number {
+    ReminderBridge.notificationSeq = (ReminderBridge.notificationSeq % 100000) + 1;
+    return 100000 + ReminderBridge.notificationSeq;
+  }
+}

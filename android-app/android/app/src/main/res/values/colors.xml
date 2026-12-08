@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Quick DO 纸墨配色：只影响原生启动屏与系统栏，页面内颜色仍由 tokens.css 控制 -->
+    <color name="colorPrimary">#2B2927</color>
+    <color name="colorPrimaryDark">#23211F</color>
+    <color name="colorAccent">#FFE07A</color>
+</resources>

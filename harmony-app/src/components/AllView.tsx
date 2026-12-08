@@ -1,0 +1,257 @@
+import { useEffect } from 'react';
+import {
+  WEEKDAY_CN,
+  addDays,
+  formatFull,
+  formatMD,
+  formatRange,
+  isActiveOn,
+  toISO,
+  weekdayIdx,
+} from '../lib/date';
+import { dailyDoneCount, dailyDoneDays, plannedDays } from '../lib/completion';
+import { PRIORITY_LABEL } from '../lib/priority';
+import { BandGroups } from './Bands';
+import { ClearCompleted } from './ClearCompleted';
+import { ListRow, withReminder } from './ListRow';
+import { ThemeToggle } from './ThemeToggle';
+import type { Schedule } from '../types';
+
+interface Props {
+  today: string;
+  upcoming: Schedule[];
+  expired: Schedule[];
+  completed: Schedule[];
+  tab: 'open' | 'completed';
+  onTab: (tab: 'open' | 'completed') => void;
+  onOpen: (schedule: Schedule) => void;
+  onToggleOpen: (schedule: Schedule) => void;
+  onToggleCompleted: (schedule: Schedule) => void;
+  /** 一次清空所有已完成的日程（整批进回收站） */
+  onClearCompleted: () => Promise<void> | void;
+  onNew: () => void;
+  loading: boolean;
+  /** 从通知点进来时要高亮的那条日程 */
+  flashId?: string | null;
+}
+
+function dateBlock(startDate: string) {
+  return {
+    top: startDate.slice(8),
+    bottom: `${Number(startDate.slice(5, 7))} 月`,
+  };
+}
+
+function singleDayLabel(startDate: string, today: string): string {
+  if (startDate === today) return '今天';
+  if (startDate === addDays(today, 1)) return '明天';
+  return WEEKDAY_CN[weekdayIdx(startDate)];
+}
+
+export function AllView({
+  today,
+  upcoming,
+  expired,
+  completed,
+  tab,
+  onTab,
+  onOpen,
+  onToggleOpen,
+  onToggleCompleted,
+  onClearCompleted,
+  onNew,
+  loading,
+  flashId,
+}: Props) {
+  // 从通知进来：把高亮的那一行滚到屏幕中间
+  useEffect(() => {
+    if (!flashId) return;
+    const timer = window.setTimeout(() => {
+      document
+        .querySelector<HTMLElement>('.row-flash')
+        ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [flashId]);
+  const openTotal = upcoming.length + expired.length;
+  const visibleCount = tab === 'open' ? openTotal : completed.length;
+
+  const renderOpenRow = (s: Schedule) => {
+    const isDaily = s.completionMode === 'daily';
+    const done = dailyDoneCount(s);
+    const total = plannedDays(s);
+    const base = isDaily
+      ? `每天打卡 · ${done}/${total} 天`
+      : s.durationDays > 1
+        ? formatRange(s.startDate, s.durationDays)
+        : `${singleDayLabel(s.startDate, today)} · 1 天`;
+    const meta = isDaily ? base : withReminder(base, s.reminder);
+    const hasDetails = s.details.trim().length > 0;
+    const todayChecked = isDaily && dailyDoneDays(s).includes(today);
+    const canToggle = !isDaily || isActiveOn(s.startDate, s.durationDays, today);
+    const range = formatRange(s.startDate, s.durationDays);
+    // 左侧日期块对读屏是隐藏的，单日日程必须在这里补上完整日期
+    const label = [
+      s.title,
+      isDaily ? `${range}，每天打卡，已打卡 ${done}/${total} 天` : s.durationDays > 1 ? base : `${formatFull(s.startDate)}，1 天`,
+      !isDaily ? withReminder('', s.reminder) : '',
+      hasDetails ? '含详细说明' : '',
+      `紧急程度 ${s.priority} 级，${PRIORITY_LABEL[s.priority]}`,
+    ]
+      .filter(Boolean)
+      .join('，');
+    return (
+      <ListRow
+        key={s.id}
+        title={s.title}
+        label={label}
+        meta={meta}
+        priority={s.priority}
+        hasDetails={hasDetails}
+        date={dateBlock(s.startDate)}
+        completed={false}
+        checked={todayChecked}
+        flash={flashId === s.id}
+        onToggleComplete={canToggle ? () => onToggleOpen(s) : undefined}
+        keepFocusOnToggle={isDaily}
+        toggleLabel={
+          isDaily
+            ? (checked) =>
+                checked ? `取消今天的打卡「${s.title}」` : `今天打卡「${s.title}」`
+            : undefined
+        }
+        onClick={() => onOpen(s)}
+      />
+    );
+  };
+
+  const renderCompletedRow = (s: Schedule) => {
+    const isDaily = s.completionMode === 'daily';
+    const done = dailyDoneCount(s);
+    const total = plannedDays(s);
+    const doneAt = s.completedAt ? formatMD(toISO(new Date(s.completedAt))) : '未知时间';
+    const meta = isDaily ? `已结束 · ${done}/${total} 天` : `完成于 ${doneAt}`;
+    const hasDetails = s.details.trim().length > 0;
+    const label = isDaily
+      ? [
+          s.title,
+          formatRange(s.startDate, s.durationDays),
+          `已结束，打卡 ${done}/${total} 天`,
+          hasDetails ? '含详细说明' : '',
+          `紧急程度 ${s.priority} 级，${PRIORITY_LABEL[s.priority]}`,
+        ]
+          .filter(Boolean)
+          .join('，')
+      : [
+          s.title,
+          s.durationDays > 1
+            ? formatRange(s.startDate, s.durationDays)
+            : `${formatFull(s.startDate)}，1 天`,
+          `已完成，完成于 ${doneAt}`,
+          hasDetails ? '含详细说明' : '',
+          `紧急程度 ${s.priority} 级，${PRIORITY_LABEL[s.priority]}`,
+        ]
+          .filter(Boolean)
+          .join('，');
+    return (
+      <ListRow
+        key={s.id}
+        title={s.title}
+        label={label}
+        meta={meta}
+        priority={s.priority}
+        hasDetails={hasDetails}
+        date={dateBlock(s.startDate)}
+        completed={isDaily ? done >= total : true}
+        checked={isDaily ? undefined : true}
+        onToggleComplete={isDaily ? undefined : () => onToggleCompleted(s)}
+        onClick={() => onOpen(s)}
+      />
+    );
+  };
+
+  return (
+    <>
+      <header className="head">
+        <div className="head-top">
+          <span className="kicker">全部 · All</span>
+          <div className="head-tools">
+            <span className="kicker num">
+              {loading ? '——' : `${String(visibleCount).padStart(2, '0')} 条`}
+            </span>
+            <ThemeToggle />
+          </div>
+        </div>
+        <h1 className="head-title">全部日程</h1>
+        <div className="head-sub">
+          待办 {openTotal} 条 · 已完成 {completed.length} 条
+        </div>
+        <div className="head-rule" />
+      </header>
+
+      <div className="tabs" role="tablist">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'open'}
+          className={`tab${tab === 'open' ? ' active' : ''}`}
+          onClick={() => onTab('open')}
+        >
+          待办
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'completed'}
+          className={`tab${tab === 'completed' ? ' active' : ''}`}
+          onClick={() => onTab('completed')}
+        >
+          已完成
+        </button>
+      </div>
+
+      {tab === 'open' ? (
+        !loading && openTotal === 0 ? (
+          <div className="empty">
+            <p className="empty-text">还没有待办日程</p>
+            <button type="button" className="btn-ghost" onClick={onNew}>
+              新建日程
+            </button>
+          </div>
+        ) : (
+          <section className="zone">
+            <div className="zone-head">
+              <span className="zone-name">待办</span>
+              <span className="zone-note">按紧急程度排序</span>
+            </div>
+            <BandGroups items={upcoming} renderRow={renderOpenRow} />
+            {expired.length > 0 ? (
+              <section className="group">
+                <header className="group-head" data-band="expired">
+                  <span className="group-name">已过期</span>
+                  <span className="group-count">{expired.length} 条</span>
+                </header>
+                <div className="group-body">{expired.map(renderOpenRow)}</div>
+              </section>
+            ) : null}
+          </section>
+        )
+      ) : !loading && completed.length === 0 ? (
+        <div className="empty">
+          <p className="empty-text">还没有已完成的日程</p>
+        </div>
+      ) : (
+        <section className="zone">
+          <div className="zone-head">
+            <span className="zone-name">已完成</span>
+            <div className="zone-head-tools">
+              <span className="zone-note">按完成时间排序</span>
+              <ClearCompleted count={completed.length} onConfirm={onClearCompleted} />
+            </div>
+          </div>
+          <div className="list">{completed.map(renderCompletedRow)}</div>
+        </section>
+      )}
+    </>
+  );
+}

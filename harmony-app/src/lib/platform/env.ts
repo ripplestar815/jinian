@@ -1,0 +1,52 @@
+/**
+ * 运行环境识别。
+ *
+ * 鸿蒙壳通过 ArkWeb 的 javaScriptProxy 注入 window.QuickDoNative，
+ * 同时在 UA 里带 ArkWeb 标识；两个条件任一命中都按原生端处理。
+ * 网页端不受影响。
+ */
+
+export type Platform = 'web' | 'harmony';
+
+export interface QuickDoNativeBridge {
+  /** 弹出系统文件保存器，把文本写入用户选的位置；完成后回调 window.__qdResolve */
+  saveTextFile?: (name: string, content: string, callbackId: string) => void;
+  /** 让原生侧同步状态栏 / 容器背景色 */
+  setThemeMode?: (mode: string) => void;
+  /** 把提醒计划（JSON 数组）交给系统代理提醒；回调 message 为 JSON 结果 */
+  setReminders?: (planJson: string, callbackId: string) => void;
+  /** 申请通知权限；回调 message 为 JSON { allowed } */
+  requestNotificationPermission?: (callbackId: string) => void;
+  /** 打开系统的「通知设置」半模态窗口（授权弹窗被拒后用）；回调 message 为 JSON { allowed } */
+  openNotificationSetting?: (callbackId: string) => void;
+  /** 发一条 1 分钟后的测试提醒 */
+  testReminder?: (callbackId: string) => void;
+  /** 取「从通知点进来要看哪条日程」；回调 message 为 JSON（{ scheduleId, date }），没有则空串 */
+  takeLaunchIntent?: (callbackId: string) => void;
+  /** 把随感照片（JSON 数组 { name, dataUrl }）批量存进系统相册；回调 message 为 JSON { saved } */
+  savePhotos?: (itemsJson: string, callbackId: string) => void;
+}
+
+declare global {
+  interface Window {
+    QuickDoNative?: QuickDoNativeBridge;
+    __qdResolve?: (id: string, ok: boolean, message?: string) => void;
+    /** 原生侧热启动时调用：点通知进来时把要看的日程推给页面 */
+    __qdLaunch?: (payloadJson: string) => void;
+    /** 原生侧按下返回 / 侧滑时调用：返回 'exit' 才真的退出 App */
+    __qdBack?: () => string;
+  }
+}
+
+export function nativeBridge(): QuickDoNativeBridge | null {
+  if (typeof window === 'undefined') return null;
+  return window.QuickDoNative ?? null;
+}
+
+export function isNativePlatform(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (nativeBridge()) return true;
+  return typeof navigator !== 'undefined' && /ArkWeb/i.test(navigator.userAgent);
+}
+
+export const platform: Platform = isNativePlatform() ? 'harmony' : 'web';
