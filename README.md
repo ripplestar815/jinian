@@ -118,6 +118,8 @@ CI 在 `.github/workflows/ci.yml`，推上去会自动跑两个工程的类型�
 
 两份前端是复制关系，共享文件（`src/lib`、`src/components`、`styles.css` 等）**以 `harmony-app` 为准**：共享逻辑由鸿蒙端负责人修改，然后同步到 `android-app`，并在 PR 说明里写一句"已同步两侧"。
 
+PR 的检查项：`harmony-app`、`android-app`、`path-guard`，三个都绿才能合并。
+
 ## 许可
 
 [MIT](LICENSE)
