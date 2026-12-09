@@ -9,6 +9,8 @@ import { BackgroundCropper } from './BackgroundCropper';
 import { POLICY_LEAD, POLICY_META, POLICY_SECTIONS, POLICY_TITLE, STORE_CONTACT } from '../lib/privacy';
 import { useTheme } from '../lib/theme';
 import type { ThemePreference } from '../lib/theme';
+import { useFontScale } from '../lib/font-scale';
+import type { FontScale } from '../lib/font-scale';
 import { MomentsIcon } from './Icons';
 import { ThemeToggle } from './ThemeToggle';
 import { platform } from '../lib/platform/env';
@@ -48,6 +50,12 @@ const THEME_OPTIONS: Array<{ value: ThemePreference; label: string }> = [
   { value: 'dark', label: '深色' },
 ];
 
+const FONT_OPTIONS: Array<{ value: FontScale; label: string }> = [
+  { value: 'normal', label: '标准' },
+  { value: 'large', label: '偏大' },
+  { value: 'xlarge', label: '特大' },
+];
+
 export function SettingsView({
   counts,
   trashCount,
@@ -60,6 +68,7 @@ export function SettingsView({
   onTestReminder,
 }: Props) {
   const { preference, setPreference } = useTheme();
+  const { scale: fontScale, setScale: setFontScale } = useFontScale();
   const { image, blur, veil, chooseImage, removeImage, setBlur, setVeil } = useBackground();
   const bgFileRef = useRef<HTMLInputElement | null>(null);
   const restoreRef = useRef<HTMLInputElement | null>(null);
@@ -219,6 +228,20 @@ export function SettingsView({
           <p className="settings-hint">
             手动选过后不再跟随系统。
           </p>
+          <div className="settings-chips" role="group" aria-label="字体大小">
+            {FONT_OPTIONS.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                className="chip"
+                aria-pressed={fontScale === option.value}
+                onClick={() => setFontScale(option.value)}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+          <p className="settings-hint">字体大小即时生效，重启后保持。</p>
         </div>
       </section>
 

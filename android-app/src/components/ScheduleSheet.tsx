@@ -16,6 +16,7 @@ import type { CompletionMode, Priority, Schedule } from '../types';
 import { newId } from '../lib/id';
 import { isNativePlatform } from '../lib/platform/env';
 import { describeReminder, reminderSlotOf } from '../lib/reminders';
+import { TimePicker } from './TimePicker';
 
 interface Draft {
   id: string | null;
@@ -124,6 +125,8 @@ export function ScheduleSheet({
   });
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  /** 新建直接进编辑；查看已有日程先只读，点「编辑」才渲染输入框 */
+  const [isEditing, setIsEditing] = useState(!initial);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [showTitleError, setShowTitleError] = useState(false);
   const [permissionBusy, setPermissionBusy] = useState(false);
@@ -140,7 +143,14 @@ export function ScheduleSheet({
     DRAFTS.set(key, draft);
   }, [key, draft]);
 
-  useDialogFocus(sheetRef, isCreate ? rawRef : titleRef);
+  useDialogFocus(sheetRef, isCreate ? rawRef : titleRef, isCreate || isEditing);
+
+  // 查看模式点「编辑」后，把焦点交给标题，但不主动弹软键盘以外的字段
+  useEffect(() => {
+    if (isCreate || !isEditing) return;
+    const timer = window.setTimeout(() => titleRef.current?.focus(), 60);
+    return () => window.clearTimeout(timer);
+  }, [isCreate, isEditing]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -350,7 +360,9 @@ export function ScheduleSheet({
         aria-label={isCreate ? '新建日程' : '编辑日程'}
       >
         <div className="sheet-head">
-          <span className="sheet-title">{isCreate ? '新建日程' : '编辑日程'}</span>
+          <span className="sheet-title">
+            {isCreate ? '新建日程' : isEditing ? '编辑日程' : '查看日程'}
+          </span>
           <div className="sheet-head-actions">
             {isCreate ? (
               <button
@@ -367,6 +379,11 @@ export function ScheduleSheet({
                 改为备忘
               </button>
             ) : null}
+            {!isCreate && !isEditing ? (
+              <button type="button" className="chip" onClick={() => setIsEditing(true)}>
+                编辑
+              </button>
+            ) : null}
             <button type="button" className="sheet-close" onClick={onClose} aria-label="关闭">
               ✕
             </button>
@@ -374,6 +391,8 @@ export function ScheduleSheet({
         </div>
 
         <div className="sheet-body">
+        {isEditing ? (
+        <>
         <section className="sheet-section">
           <h2 className="sec-head">
             <span className="sec-num">01</span>
@@ -670,14 +689,9 @@ export function ScheduleSheet({
                           {time}
                         </button>
                       ))}
-                      <input
-                        type="time"
-                        className="date-native"
+                      <TimePicker
                         value={draft.reminder.time}
-                        aria-label="提醒时间"
-                        onChange={(e) => {
-                          if (e.target.value) setReminder({ time: e.target.value });
-                        }}
+                        onChange={(time) => setReminder({ time })}
                       />
                     </div>
                   </div>
@@ -703,8 +717,39 @@ export function ScheduleSheet({
             </p>
           )}
         </section>
+        </>
+        ) : (
+          <section className="sheet-section sheet-read">
+            <h2 className="sec-head">
+              <span className="sec-num">01</span>
+              <span className="sec-name">日程</span>
+            </h2>
+            <p className="read-title">{draft.title.trim() || '未命名日程'}</p>
+            <div className="read-tags">
+              <span className="chip flat">{preview}</span>
+              <span className="chip flat">
+                {draft.priority} 级 · {PRIORITY_LABEL[draft.priority]}
+              </span>
+              <span className="chip flat">
+                {draft.completionMode === 'daily' ? '每天打卡' : '整体完成'}
+              </span>
+              <span className="chip flat">
+                {draft.reminder.enabled
+                  ? `提醒 ${draft.reminder.timing === 'prev-day' ? '提前一天' : '当天'} ${draft.reminder.time}`
+                  : '未开启提醒'}
+              </span>
+            </div>
+            {draft.details.trim() ? (
+              <p className="read-body">{draft.details.trim()}</p>
+            ) : (
+              <p className="read-body muted">没有详细说明</p>
+            )}
+            <p className="hint">点右上角「编辑」才能修改并保存。</p>
+          </section>
+        )}
         </div>
 
+        {isEditing ? (
         <div className="save-bar">
           <div className="preview">{preview}</div>
           <button type="button" className="btn-primary" disabled={saving} onClick={handleSave}>
@@ -724,6 +769,7 @@ export function ScheduleSheet({
             </div>
           ) : null}
         </div>
+        ) : null}
       </section>
     </>
   );

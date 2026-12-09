@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useDialogFocus } from '../hooks/useDialogFocus';
+import { formatMD, toISO } from '../lib/date';
 import { newId } from '../lib/id';
 import type { Memo } from '../types';
 
@@ -39,6 +40,8 @@ export function MemoSheet({ initial, prefill, onClose, onSaved, onDelete, onSwit
     );
   });
   const [saving, setSaving] = useState(false);
+  /** 新建直接进编辑；查看已有备忘先只读，点「编辑」才渲染输入框 */
+  const [isEditing, setIsEditing] = useState(!initial);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [showError, setShowError] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -51,7 +54,14 @@ export function MemoSheet({ initial, prefill, onClose, onSaved, onDelete, onSwit
     DRAFTS.set(key, draft);
   }, [key, draft]);
 
-  useDialogFocus(sheetRef, isCreate ? bodyRef : titleRef);
+  useDialogFocus(sheetRef, isCreate ? bodyRef : titleRef, isCreate || isEditing);
+
+  // 查看模式点「编辑」后才把焦点交给标题
+  useEffect(() => {
+    if (isCreate || !isEditing) return;
+    const timer = window.setTimeout(() => titleRef.current?.focus(), 60);
+    return () => window.clearTimeout(timer);
+  }, [isCreate, isEditing]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -125,7 +135,9 @@ export function MemoSheet({ initial, prefill, onClose, onSaved, onDelete, onSwit
         aria-label={isCreate ? '新建备忘' : '编辑备忘'}
       >
         <div className="sheet-head">
-          <span className="sheet-title">{isCreate ? '新建备忘' : '编辑备忘'}</span>
+          <span className="sheet-title">
+            {isCreate ? '新建备忘' : isEditing ? '编辑备忘' : '查看备忘'}
+          </span>
           <div className="sheet-head-actions">
             {isCreate ? (
               <button
@@ -136,6 +148,11 @@ export function MemoSheet({ initial, prefill, onClose, onSaved, onDelete, onSwit
                 改为日程
               </button>
             ) : null}
+            {!isCreate && !isEditing ? (
+              <button type="button" className="chip" onClick={() => setIsEditing(true)}>
+                编辑
+              </button>
+            ) : null}
             <button type="button" className="sheet-close" onClick={onClose} aria-label="关闭">
               ✕
             </button>
@@ -143,6 +160,8 @@ export function MemoSheet({ initial, prefill, onClose, onSaved, onDelete, onSwit
         </div>
 
         <div className="sheet-body">
+        {isEditing ? (
+        <>
         <section className="sheet-section">
           <h2 className="sec-head">
             <span className="sec-num">01</span>
@@ -187,8 +206,28 @@ export function MemoSheet({ initial, prefill, onClose, onSaved, onDelete, onSwit
             <p className="hint">备忘里的日期只是正文，不会变成日程。</p>
           </div>
         </section>
+        </>
+        ) : (
+          <section className="sheet-section sheet-read">
+            <h2 className="sec-head">
+              <span className="sec-num">01</span>
+              <span className="sec-name">备忘</span>
+            </h2>
+            <p className="read-title">{draft.title.trim() || '无标题备忘'}</p>
+            {initial ? (
+              <p className="read-meta">更新于 {formatMD(toISO(new Date(initial.updatedAt)))}</p>
+            ) : null}
+            {draft.body.trim() ? (
+              <p className="read-body">{draft.body}</p>
+            ) : (
+              <p className="read-body muted">正文为空</p>
+            )}
+            <p className="hint">点右上角「编辑」才能修改并保存。</p>
+          </section>
+        )}
         </div>
 
+        {isEditing ? (
         <div className="save-bar">
           <button type="button" className="btn-primary" disabled={saving} onClick={handleSave}>
             {saving ? '保存中…' : '保存'}
@@ -207,6 +246,7 @@ export function MemoSheet({ initial, prefill, onClose, onSaved, onDelete, onSwit
             </div>
           ) : null}
         </div>
+        ) : null}
       </section>
     </>
   );

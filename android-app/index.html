@@ -19,6 +19,11 @@
           var meta = document.querySelector('meta[name="theme-color"]');
           if (meta) meta.content = mode === 'dark' ? '#23211F' : '#FBF6EA';
 
+          // 字体档位也赶在首屏前挂上，避免先按标准字号画一帧再跳大
+          var fontScale = localStorage.getItem('quick-do-font-scale');
+          document.documentElement.dataset.fontScale =
+            fontScale === 'large' || fontScale === 'xlarge' ? fontScale : 'normal';
+
           // 自定义背景也赶在首屏前挂上，避免先闪一下默认纸面
           var bgImage = localStorage.getItem('quick-do-bg-image');
           if (bgImage) {
