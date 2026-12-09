@@ -1,0 +1,152 @@
+name: Android Release
+
+# 发布方式：推一个 android-v* tag（或在 Actions 里手动指定已存在的 tag）。
+# 所需仓库 secrets（Settings -> Secrets and variables -> Actions）：
+#   ANDROID_KEYSTORE_BASE64  jinian-release.jks 的 base64
+#   JINIAN_STORE_PASSWORD    keystore 口令
+#   JINIAN_KEY_ALIAS         key 别名（默认 jinian）
+#   JINIAN_KEY_PASSWORD      key 口令
+# 建议把 secrets 放在 release environment，并给该 environment 加 required reviewer。
+on:
+  push:
+    tags:
+      - 'android-v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '已存在的发布 tag（如 android-v1.4.1）'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build signed APK
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: android-app
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Resolve release tag
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "RELEASE_TAG=${{ inputs.tag }}" >> "$GITHUB_ENV"
+          else
+            echo "RELEASE_TAG=${{ github.ref_name }}" >> "$GITHUB_ENV"
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: android-app/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK platform 37
+        run: sdkmanager --install "platforms;android-37" "build-tools;37.0.0"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type check and unit tests
+        run: npm test
+
+      - name: Build web assets and sync Capacitor
+        run: npm run android:sync
+
+      - name: Prepare signing
+        working-directory: android-app/android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          JINIAN_STORE_PASSWORD: ${{ secrets.JINIAN_STORE_PASSWORD }}
+          JINIAN_KEY_ALIAS: ${{ secrets.JINIAN_KEY_ALIAS }}
+          JINIAN_KEY_PASSWORD: ${{ secrets.JINIAN_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "::error::缺少 secret ANDROID_KEYSTORE_BASE64"
+            exit 1
+          fi
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > app/jinian-release.jks
+          test -s app/jinian-release.jks
+          cp -n gradle.properties.example gradle.properties
+          mkdir -p "$HOME/.gradle"
+          {
+            echo "JINIAN_STORE_PASSWORD=${JINIAN_STORE_PASSWORD}"
+            echo "JINIAN_KEY_ALIAS=${JINIAN_KEY_ALIAS:-jinian}"
+            echo "JINIAN_KEY_PASSWORD=${JINIAN_KEY_PASSWORD}"
+          } > "$HOME/.gradle/gradle.properties"
+          chmod 600 "$HOME/.gradle/gradle.properties"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Assemble release APK
+        working-directory: android-app/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Verify signature and resolve version
+        working-directory: android-app
+        run: |
+          set -euo pipefail
+          APK=$(find android/app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -n1)
+          test -n "$APK"
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          APKSIGNER=$(find "$SDK/build-tools" -type f -name apksigner | sort -V | tail -n1)
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+
+          VN=$(grep -oP 'versionName\s+"\K[^"]+' android/app/build.gradle)
+          VC=$(grep -oP 'versionCode\s+\K[0-9]+' android/app/build.gradle)
+          OUT="jinian-android-v${VN}.apk"
+          cp "$APK" "$OUT"
+          echo "APP_VERSION_NAME=$VN" >> "$GITHUB_ENV"
+          echo "APP_VERSION_CODE=$VC" >> "$GITHUB_ENV"
+          echo "APK_SHA256=$(sha256sum "$OUT" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+
+      - name: Check tag matches version
+        run: |
+          if [ "$RELEASE_TAG" != "android-v${APP_VERSION_NAME}" ]; then
+            echo "::error::tag $RELEASE_TAG 与 versionName $APP_VERSION_NAME 不一致"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jinian-android-${{ env.APP_VERSION_NAME }}
+          path: android-app/jinian-android-v${{ env.APP_VERSION_NAME }}.apk
+          if-no-files-found: error
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: 记念 Android v${{ env.APP_VERSION_NAME }}
+          files: android-app/jinian-android-v${{ env.APP_VERSION_NAME }}.apk
+          fail_on_unmatched_files: true
+          body: |
+            versionCode:${{ env.APP_VERSION_CODE }}
+            SHA-256:`${{ env.APK_SHA256 }}`
+
+            升级前请先在「设置 → 导出备份」留一份备份；卸载会清空本机数据。
