@@ -64,3 +64,24 @@ export function damp(raw: number, max: number = OVERSCROLL_MAX): number {
   const eased = 1 - 1 / ((distance / max) * 0.48 + 1);
   return Math.sign(raw) * eased * max;
 }
+/** 一条正在回弹的动画及其目标元素：中断时靠 target 把内联 translate 归零。 */
+export interface SettlingItem {
+  animation: Pick<Animation, 'cancel' | 'onfinish' | 'effect'>;
+  target: HTMLElement;
+}
+
+/**
+ * 中断回弹并立即归位。
+ *
+ * 不能只依赖 `animation.onfinish` 清理内联 translate：用户在中途再次触摸时，
+ * `clearSettle()` 会先置空 onfinish 再 cancel，动画不会触发 finish，元素就会
+ * 停在拖动偏移处。所以取消动画后必须直接清掉目标元素的内联 translate。
+ */
+export function releaseSettlings(items: SettlingItem[]): void {
+  for (const item of items) {
+    item.animation.onfinish = null;
+    item.animation.cancel();
+    item.target.style.removeProperty('translate');
+  }
+  items.length = 0;
+}

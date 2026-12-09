@@ -9,8 +9,9 @@ import {
   damp,
   edgeFor,
   notScrollable,
+  releaseSettlings,
 } from '../lib/overscroll.ts';
-import type { Edge, ScrollMetrics } from '../lib/overscroll.ts';
+import type { Edge, ScrollMetrics, SettlingItem } from '../lib/overscroll.ts';
 
 const SELECTOR = '.main, .sheet-body, .policy-box';
 
@@ -44,15 +45,12 @@ interface Drag {
 export function useOverscroll() {
   useEffect(() => {
     let drag: Drag | null = null;
-    let settling: Animation[] = [];
+    let settling: SettlingItem[] = [];
     let dragFrame = 0;
 
     const clearSettle = () => {
-      for (const animation of settling) {
-        animation.onfinish = null;
-        animation.cancel();
-      }
-      settling = [];
+      // 中断回弹也要立即归位：cancel 不会触发 onfinish，必须主动清内联 translate
+      releaseSettlings(settling);
     };
 
     const clearDrag = (preserveTranslate = false) => {
@@ -73,14 +71,14 @@ export function useOverscroll() {
       ) {
         const translate = `0 ${finished.offset}px`;
         settling = finished.content.map((child) => {
-          const anim = child.animate(
+          const animation = child.animate(
             [{ translate }, { translate: '0 0px' }],
             { duration: OVERSCROLL_SETTLE_MS, easing: 'cubic-bezier(0.333, 1, 0.667, 1)' },
           );
-          anim.onfinish = () => {
+          animation.onfinish = () => {
             child.style.removeProperty('translate');
           };
-          return anim;
+          return { animation, target: child };
         });
         clearDrag(true);
         return;
