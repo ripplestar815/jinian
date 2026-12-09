@@ -164,8 +164,7 @@ check('详情结束日', detail.endText, '2026 年 12 月 9 日 周三');
 check('详情时长', detail.durationText, '3 天');
 check('详情完成方式', detail.modeText, '整体完成');
 check('整体完成没有打卡进度', detail.progress, null);
-check('详情创建时间', detail.createdAtText, '2026 年 12 月 1 日 08:30');
-check('详情修改时间', detail.updatedAtText, '2026 年 12 月 2 日 19:00');
+check('详情落款', detail.footText, '创建于 12 月 1 日 08:30 · 最后修改 12 月 2 日 19:00');
 
 const single = buildScheduleDetail(make({}), '2026-12-07');
 check('单日不显示结束日', single.endText, null);

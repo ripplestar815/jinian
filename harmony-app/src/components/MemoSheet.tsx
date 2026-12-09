@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { newId } from '../lib/id';
+import { buildMemoDetail } from '../lib/memo-detail';
 import type { Memo } from '../types';
 
 interface Draft {
@@ -45,13 +46,22 @@ export function MemoSheet({ initial, prefill, onClose, onSaved, onDelete, onSwit
   const sheetRef = useRef<HTMLElement | null>(null);
   const titleRef = useRef<HTMLInputElement | null>(null);
   const bodyRef = useRef<HTMLTextAreaElement | null>(null);
+  const editButtonRef = useRef<HTMLButtonElement | null>(null);
   const isCreate = !initial;
+  /** 点开已有的备忘先看详情，点「编辑」才进表单（和随感预览、日程详情一致） */
+  const [mode, setMode] = useState<'view' | 'edit'>(() => (initial ? 'view' : 'edit'));
+  const viewing = !isCreate && mode === 'view';
+  const detail = useMemo(
+    () => (viewing && initial ? buildMemoDetail(initial) : null),
+    [viewing, initial],
+  );
 
   useEffect(() => {
-    DRAFTS.set(key, draft);
-  }, [key, draft]);
+    // 只看详情不往草稿缓存里写，免得把打开时的快照留成后续「编辑」的旧值
+    if (!viewing) DRAFTS.set(key, draft);
+  }, [key, draft, viewing]);
 
-  useDialogFocus(sheetRef, isCreate ? bodyRef : titleRef);
+  useDialogFocus(sheetRef, viewing ? editButtonRef : isCreate ? bodyRef : titleRef);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -112,6 +122,79 @@ export function MemoSheet({ initial, prefill, onClose, onSaved, onDelete, onSwit
       setSaving(false);
       setConfirmDelete(false);
     }
+  }
+
+  // 详情：只读。要改再点「编辑」进编辑表单，避免点开一条备忘就被塞进输入态
+  if (viewing && initial && detail) {
+    return (
+      <>
+        <div className="backdrop" onClick={onClose} />
+        <section
+          ref={sheetRef}
+          className="sheet memo-view"
+          role="dialog"
+          aria-modal="true"
+          aria-label="查看备忘"
+        >
+          <div className="sheet-head">
+            <span className="sheet-title">备忘详情</span>
+            <div className="sheet-head-actions">
+              <button type="button" className="sheet-close" onClick={onClose} aria-label="关闭">
+                ✕
+              </button>
+            </div>
+          </div>
+
+          <div className="sheet-body detail-view-body">
+            <div className="detail-hero">
+              <h2 className="detail-title">{detail.title}</h2>
+              <p className="detail-status" data-tone={detail.status.tone}>
+                <span className="detail-status-mark" aria-hidden="true" />
+                <span className="detail-status-label">{detail.status.label}</span>
+                {detail.status.detail ? (
+                  <span className="detail-status-detail">{detail.status.detail}</span>
+                ) : null}
+              </p>
+            </div>
+
+            <section className="detail-block">
+              <h3 className="detail-head">正文</h3>
+              {detail.body ? (
+                <p className="detail-text">{detail.body}</p>
+              ) : (
+                <p className="detail-text is-empty">
+                  {detail.titleFromBody ? '这条备忘只有一行。' : '这条备忘没有写正文。'}
+                </p>
+              )}
+            </section>
+
+            <p className="detail-foot">{detail.footText}</p>
+          </div>
+
+          <div className="save-bar detail-view-bar">
+            <button
+              ref={editButtonRef}
+              type="button"
+              className="btn-primary"
+              onClick={() => setMode('edit')}
+            >
+              编辑
+            </button>
+            {saveError ? <p className="err">{saveError}</p> : null}
+            <div className="sheet-actions">
+              <button type="button" className="btn-danger" onClick={handleDelete} disabled={saving}>
+                {confirmDelete ? '再次点击确认删除' : '删除这条备忘'}
+              </button>
+              {confirmDelete ? (
+                <button type="button" className="btn-plain" onClick={() => setConfirmDelete(false)}>
+                  取消
+                </button>
+              ) : null}
+            </div>
+          </div>
+        </section>
+      </>
+    );
   }
 
   return (
