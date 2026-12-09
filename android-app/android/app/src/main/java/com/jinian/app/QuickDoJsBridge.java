@@ -2,10 +2,12 @@ package com.jinian.app;
 
 import android.app.Activity;
 import android.content.ContentValues;
+import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
@@ -79,6 +81,34 @@ final class QuickDoJsBridge {
         pendingPermissionCallback = callbackId;
         if (activity instanceof MainActivity) {
             ((MainActivity) activity).requestNotificationPermissionInternal();
+        }
+    }
+
+    /** 网页调用：QuickDoNative.openNotificationSettings(callbackId) —— 跳到本应用通知设置 */
+    @JavascriptInterface
+    public void openNotificationSettings(String callbackId) {
+        String pkg = activity.getPackageName();
+        try {
+            Intent intent;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, pkg);
+            } else {
+                intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                        .setData(Uri.fromParts("package", pkg, null));
+            }
+            activity.startActivity(intent);
+            resolve(callbackId, true, "");
+        } catch (Exception e) {
+            // 个别定制系统没有通知设置页，降级到应用详情
+            try {
+                Intent fallback = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                        .setData(Uri.fromParts("package", pkg, null));
+                activity.startActivity(fallback);
+                resolve(callbackId, true, "");
+            } catch (Exception ignored) {
+                resolve(callbackId, false, "打不开系统通知设置");
+            }
         }
     }
 

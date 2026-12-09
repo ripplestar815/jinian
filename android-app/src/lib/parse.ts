@@ -21,6 +21,8 @@ export interface ParseResult {
   hasTimeFragment: boolean;
   /** 月日表达式省略了年份，按当年解释 */
   yearInferred: boolean;
+  /** 从一句话里识别出的时刻（24 小时制 HH:MM）；没识别到为 null */
+  reminderTime: string | null;
 }
 
 const NUM = String.raw`(?:\d{1,4}|[零〇一二两三四五六七八九十]{1,3})`;
@@ -77,10 +79,60 @@ function cleanTitle(input: string): string {
   return t.trim();
 }
 
+const PERIOD = '凌晨|早上|早晨|上午|中午|下午|傍晚|晚上|夜里|早|晚';
+const CN_CLOCK = '[零〇一二两三四五六七八九十]{1,3}';
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+/**
+ * 从一句话里提取时刻，返回补零后的 24 小时制 'HH:MM'；识别不到返回 null。
+ * 只取第一个匹配。`下午三点` / `晚 9 点` / `9:30` / `晚上九点十五` 都支持。
+ */
+export function extractTimeOfDay(text: string): string | null {
+  const t = normalizeDigits(text).replace(/：/g, ':');
+
+  // 1) 标准 HH:MM / H:MM（前后不能紧挨数字）
+  const colon = /(^|[^\d])(\d{1,2}):(\d{2})(?!\d)/.exec(t);
+  if (colon) {
+    const hour = Number(colon[2]);
+    const minute = Number(colon[3]);
+    if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
+      return `${pad2(hour)}:${pad2(minute)}`;
+    }
+  }
+
+  // 2) 中文时段 + 点钟：下午三点半 / 晚上九点十五 / 中午12点 / 8时30分
+  const clockRe = new RegExp(
+    String.raw`(?<period>${PERIOD})?\s*(?<h>\d{1,2}|${CN_CLOCK})\s*(?:点|时(?!小))\s*(?:(?<half>半)|(?<m>\d{1,2}|${CN_CLOCK})\s*分?)?`,
+  );
+  const m = clockRe.exec(t);
+  if (!m?.groups) return null;
+
+  let hour = m.groups.h ? toNumber(m.groups.h) : null;
+  const minute = m.groups.half ? 30 : m.groups.m ? toNumber(m.groups.m) : 0;
+  if (hour === null || minute === null) return null;
+
+  const period = m.groups.period ?? '';
+  if (/(下午|傍晚|晚上|晚|夜里)/.test(period) && hour >= 1 && hour <= 11) {
+    hour += 12;
+  } else if (period === '中午' && hour >= 1 && hour <= 5) {
+    hour += 12;
+  } else if (/(凌晨|早上|早晨|早|上午)/.test(period) && hour === 12) {
+    hour = 0;
+  }
+  if (hour === 24) hour = 0; // 24 点归一化为 00:00
+
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+  return `${pad2(hour)}:${pad2(minute)}`;
+}
+
 const WEEK_OFFSET: Record<string, number> = { 上: -1, 下下: 2, 下: 1, 本: 0, 这: 0 };
 
 export function parseScheduleInput(raw: string, todayISO: string): ParseResult {
   const text = normalizeDigits(raw);
+  const reminderTime = extractTimeOfDay(raw);
   const today = todayISO;
   const currentYear = fromISO(today).getFullYear();
   const weekMon = startOfWeek(today);
@@ -204,11 +256,15 @@ export function parseScheduleInput(raw: string, todayISO: string): ParseResult {
     const a = m.index ?? 0;
     const b = a + m[0].length;
     if (isConsumed(a, b)) continue;
-    const offset = m.groups?.w ? WEEK_OFFSET[m.groups.w] ?? 0 : 0;
+    const explicitWeek = !!m.groups?.w;
+    const offset = explicitWeek ? WEEK_OFFSET[m.groups!.w] ?? 0 : 0;
     const day = DAY_IDX[m.groups!.d];
     const shift = day === 0 ? 6 : day - 1;
+    let resolved = addDays(weekMon, offset * 7 + shift);
+    // 裸星期（如「周三」）且本周那天已经过去时，顺延到下周三
+    if (!explicitWeek && resolved < today) resolved = addDays(resolved, 7);
     claim(a, b);
-    setStart(addDays(weekMon, offset * 7 + shift));
+    setStart(resolved);
   }
 
   // 5) 本周 / 下周（整周）
@@ -244,10 +300,12 @@ export function parseScheduleInput(raw: string, todayISO: string): ParseResult {
     setStart(iso);
   }
 
-  // 7) 今天 / 明天 / 后天
-  const relativeRe = /(?<rel>大后天|后天|明天|明日|今天|今日|昨天|昨日)/g;
+  // 7) 今天 / 明天 / 后天（含明早 / 明晚 / 今早 / 今晚）
+  const relativeRe = /(?<rel>大后天|后天|明早|明晚|明天|明日|今天|今日|今早|今晚|昨天|昨日)/g;
   const REL_OFFSET: Record<string, number> = {
-    今天: 0, 今日: 0, 明天: 1, 明日: 1, 后天: 2, 大后天: 3, 昨天: -1, 昨日: -1,
+    今天: 0, 今日: 0, 今早: 0, 今晚: 0,
+    明天: 1, 明日: 1, 明早: 1, 明晚: 1,
+    后天: 2, 大后天: 3, 昨天: -1, 昨日: -1,
   };
   for (const m of text.matchAll(relativeRe)) {
     const a = m.index ?? 0;
@@ -298,6 +356,7 @@ export function parseScheduleInput(raw: string, todayISO: string): ParseResult {
     error,
     hasTimeFragment,
     yearInferred,
+    reminderTime,
   };
 }
 

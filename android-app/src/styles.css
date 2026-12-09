@@ -655,6 +655,42 @@ html[data-bg='custom'] .app::after {
   }
 }
 
+/* ---------- 搜索栏 ---------- */
+
+.search-bar {
+  position: relative;
+  margin-top: 12px;
+}
+
+.search-input {
+  margin-top: 0;
+  min-height: 44px;
+  padding-right: 52px;
+  background: var(--paper-card);
+}
+
+.search-input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.search-clear {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  border: var(--stroke) solid var(--ink);
+  border-radius: var(--r-ctl);
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-hand);
+  font-size: 16px;
+  line-height: 1;
+  filter: url(#rough-sm);
+}
+
 /* ---------- 空状态 ---------- */
 
 .empty {
