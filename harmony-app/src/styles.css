@@ -2937,3 +2937,159 @@ details.reminder > summary::-webkit-details-marker {
 .zone-action:active {
   transform: translate(1px, 2px);
 }
+/* ================= 首启隐私门禁 ================= */
+/*
+ * 未同意当前版本政策前，整屏只显示提示，不进入应用（华为《审核指南》7.5）。
+ * 版式沿用应用外壳：纸张底 + 手绘线，避免出现一套和产品无关的系统弹窗。
+ */
+
+.privacy-gate {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 480px;
+  margin: 0 auto;
+  padding: calc(env(safe-area-inset-top) + 26px) var(--pad) calc(env(safe-area-inset-bottom) + 16px);
+  background-color: var(--paper);
+  background-image: radial-gradient(var(--paper-line) 1.1px, transparent 1.3px);
+  background-size: 20px 20px;
+  color: var(--ink);
+}
+
+.privacy-gate-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.privacy-gate-title {
+  margin: 0 0 6px;
+  font-family: var(--font-hand);
+  font-size: 26px;
+  line-height: 1.25;
+  color: var(--ink);
+}
+
+.privacy-gate-meta {
+  margin: 0 0 14px;
+  font-size: 12px;
+  color: var(--pencil);
+}
+
+.privacy-gate-lead {
+  margin: 0 0 14px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.7;
+}
+
+.privacy-gate-points {
+  margin: 0 0 14px;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--ink-soft);
+}
+
+.privacy-gate-points li {
+  position: relative;
+  padding-left: 17px;
+}
+
+/* 手绘风小方块，代替系统圆点 */
+.privacy-gate-points li::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 8px;
+  width: 6px;
+  height: 6px;
+  border: 1.5px solid var(--ink);
+  background: var(--marker-yellow);
+}
+
+.privacy-gate-read {
+  align-self: flex-start;
+}
+
+.privacy-gate-hint {
+  margin: 10px 0 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--pencil);
+}
+
+.privacy-gate-error {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--err-color);
+}
+
+.privacy-gate-actions {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 14px;
+}
+
+.privacy-gate-actions .btn-primary {
+  width: 100%;
+}
+
+/* 退出是次要动作：不加底色，但保留 44px 最小点击区 */
+.privacy-gate-exit {
+  min-height: 44px;
+  justify-content: center;
+  color: var(--ink-soft);
+}
+
+/* ---------- 隐私政策全文页 ---------- */
+
+.privacy-gate--full {
+  padding-top: calc(env(safe-area-inset-top) + 10px);
+}
+
+.privacy-gate-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 8px;
+}
+
+.privacy-gate-step {
+  font-size: 12px;
+  color: var(--pencil);
+}
+
+.privacy-gate-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* 全文页要能一路滚到底，去掉设置页那种 48vh 高度上限 */
+.privacy-gate-policy {
+  max-height: none;
+  overflow: visible;
+}
+
+.privacy-gate-foot {
+  margin: 12px 0 0;
+  padding-bottom: 8px;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--pencil);
+  text-align: center;
+}

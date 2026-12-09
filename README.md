@@ -51,7 +51,7 @@ android-app/   安卓版前端 + android/（Capacitor + Gradle 工程）
 docs/          隐私政策和应用截图
 ```
 
-两份前端按「每个发行工程自带一份」组织：`harmony-app` 是主工程，改完手工同步到 `android-app`。平台无关的文件逐字一致，平台差异集中在 `src/lib/platform/`、`main.tsx` 和个别组件里。
+两份前端按「每个发行工程自带一份」组织，各自维护：`harmony-app` 由鸿蒙端负责，`android-app` 由安卓端负责。平台差异集中在 `src/lib/platform/`、`main.tsx` 和个别组件里；共享逻辑的移植由安卓端自己完成（见「协作与分工」）。
 
 ## 本地运行
 
@@ -116,7 +116,9 @@ CI 在 `.github/workflows/ci.yml`，推上去会自动跑两个工程的类型�
 
 **改动范围由 CI 强制**（`.github/workflows/path-guard.yml`）：安卓端开发者的 PR 只能改 `android-app/`，碰到 `harmony-app/`、`docs/`、`.github/` 会直接让检查失败；仓库所有者不受限制。
 
-两份前端是复制关系，共享文件（`src/lib`、`src/components`、`styles.css` 等）**以 `harmony-app` 为准**：共享逻辑由鸿蒙端负责人修改，然后同步到 `android-app`，并在 PR 说明里写一句"已同步两侧"。
+两份前端是复制关系。**分工调整（2026-12-09 起）：鸿蒙端只维护 `harmony-app/`，不再回灌 `android-app/`。** 安卓端共享文件的移植、对齐由安卓端负责人自行完成；鸿蒙端的 PR 只应包含 `harmony-app/`（涉及文档时另算），保持改动面干净，方便 review 和归因。
+
+如果鸿蒙端的改动确实需要安卓侧跟进，在 PR 描述里写清楚「安卓侧待移植：<文件清单>」，不要直接改 `android-app/`。
 
 PR 的检查项：`harmony-app`、`android-app`、`path-guard`，三个都绿才能合并。
 

@@ -85,6 +85,21 @@ export function setNativeThemeMode(mode: 'light' | 'dark'): void {
   nativeBridge()?.setThemeMode?.(mode);
 }
 
+/**
+ * 原生端：结束应用（首启隐私提示里「不同意并退出」用）。
+ * 返回 false 表示当前环境没法主动退出（网页版 / 旧版壳），由调用方给出提示。
+ */
+export function exitApp(): boolean {
+  const bridge = nativeBridge();
+  if (!bridge || typeof bridge.exitApp !== 'function') return false;
+  try {
+    bridge.exitApp();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export interface ReminderSyncResult {
   /** 本次成功登记的代理提醒条数 */
   published: number;

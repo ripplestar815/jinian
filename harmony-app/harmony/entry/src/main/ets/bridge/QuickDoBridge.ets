@@ -64,6 +64,23 @@ export class QuickDoBridge {
     this.applySystemBar(context, mode);
   }
 
+  /**
+   * 网页调用：QuickDoNative.exitApp()
+   * 首启隐私提示里的「不同意并退出」用：用户不同意政策时不进主界面，直接结束应用。
+   * 调用失败不抛错，由网页侧降级成「请按系统返回键退出」的提示。
+   */
+  exitApp(): void {
+    const context = this.context;
+    if (context === null) {
+      return;
+    }
+    try {
+      context.terminateSelf();
+    } catch (error) {
+      // 退不掉就交给系统返回键兜底，不阻断网页流程
+    }
+  }
+
   /** 网页调用：QuickDoNative.setReminders(planJson, callbackId) */
   setReminders(planJson: string, callbackId: string): void {
     if (this.context === null) {

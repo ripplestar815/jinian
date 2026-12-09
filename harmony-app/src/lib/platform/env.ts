@@ -25,6 +25,8 @@ export interface QuickDoNativeBridge {
   takeLaunchIntent?: (callbackId: string) => void;
   /** 把随感照片（JSON 数组 { name, dataUrl }）批量存进系统相册；回调 message 为 JSON { saved } */
   savePhotos?: (itemsJson: string, callbackId: string) => void;
+  /** 结束应用进程（首启隐私提示里「不同意并退出」用）；无回调 */
+  exitApp?: () => void;
 }
 
 declare global {
