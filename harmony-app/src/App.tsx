@@ -17,6 +17,7 @@ import { TrashSheet } from './components/TrashSheet';
 import { RestoreSheet } from './components/RestoreSheet';
 import { RestoreMultiSheet } from './components/RestoreMultiSheet';
 import { useAppData, useToday } from './hooks/useStore';
+import { useOverscroll } from './hooks/useOverscroll';
 import {
   dailyDoneDays,
   isArchivedOn,
@@ -144,6 +145,8 @@ export default function App() {
   const prevReminderSigRef = useRef<string | null>(null);
 
   const mainRef = useRef<HTMLElement | null>(null);
+  /** 越界缓冲：到顶 / 到底继续滑能拖出一小段，松手回弹（走事件委托，见 hook 注释） */
+  useOverscroll();
   const scrolls = useRef<Record<View, number>>({
     today: 0,
     all: 0,
