@@ -1,6 +1,7 @@
 import {
   deleteRecord,
   getAll,
+  getAllBatch,
   getRecord,
   putRecord,
   runTx,
@@ -22,6 +23,14 @@ import type { Memo, Moment, RecordEntry, RecordSection, Schedule } from '../type
 
 /** 回收站保留天数 */
 export const TRASH_TTL_DAYS = 30;
+
+const TRASH_STORES = [
+  STORE_SCHEDULES,
+  STORE_MEMOS,
+  STORE_MOMENTS,
+  STORE_RECORD_SECTIONS,
+  STORE_RECORD_ENTRIES,
+] as const;
 
 export type TrashKind = 'schedule' | 'memo' | 'moment' | 'record-section' | 'record-entry';
 
@@ -109,21 +118,15 @@ function describe(
 }
 
 /**
- * 读取回收站（按删除时间倒序，新的在前）。
- * 记录条目需要分区名和单位，先把分区表读一遍当上下文。
+ * 单次只读事务读取回收站（按删除时间倒序，新的在前）。
+ * 消除原先 5 个并发独立事务对首屏重载与恢复流程的拖累。
  */
 export async function loadTrash(): Promise<TrashEntry[]> {
-  const [scheduleRows, memoRows, momentRows, sectionRows, entryRows] = await Promise.all([
-    getAll<unknown>(STORE_SCHEDULES),
-    getAll<unknown>(STORE_MEMOS),
-    getAll<unknown>(STORE_MOMENTS),
-    getAll<unknown>(STORE_RECORD_SECTIONS),
-    getAll<unknown>(STORE_RECORD_ENTRIES),
-  ]);
+  const raw = await getAllBatch(TRASH_STORES);
 
-  const sections = sectionRows.map(normalizeRecordSection);
+  const sections = raw[STORE_RECORD_SECTIONS].map(normalizeRecordSection);
   const sectionById = new Map(sections.map((section) => [section.id, section]));
-  const entries = entryRows.map(normalizeRecordEntry);
+  const entries = raw[STORE_RECORD_ENTRIES].map(normalizeRecordEntry);
   const entryCount = new Map<string, number>();
   for (const entry of entries) {
     entryCount.set(entry.sectionId, (entryCount.get(entry.sectionId) ?? 0) + 1);
@@ -133,9 +136,10 @@ export async function loadTrash(): Promise<TrashEntry[]> {
 
   const push = (kind: TrashKind, record: { id: string; deletedAt: number | null }) => {
     if (record.deletedAt === null) return;
-    const section = kind === 'record-entry'
-      ? sectionById.get((record as RecordEntry).sectionId)
-      : undefined;
+    const section =
+      kind === 'record-entry'
+        ? sectionById.get((record as RecordEntry).sectionId)
+        : undefined;
     const { title, subtitle } = describe(record as TrashRecord, kind, {
       sectionTitle: section?.title ?? '',
       sectionUnit: section?.unit ?? '',
@@ -151,9 +155,9 @@ export async function loadTrash(): Promise<TrashEntry[]> {
     });
   };
 
-  for (const row of scheduleRows.map(normalizeSchedule)) push('schedule', row);
-  for (const row of memoRows.map(normalizeMemo)) push('memo', row);
-  for (const row of momentRows.map(normalizeMoment)) push('moment', row);
+  for (const row of raw[STORE_SCHEDULES].map(normalizeSchedule)) push('schedule', row);
+  for (const row of raw[STORE_MEMOS].map(normalizeMemo)) push('memo', row);
+  for (const row of raw[STORE_MOMENTS].map(normalizeMoment)) push('moment', row);
   for (const row of sections) push('record-section', row);
   for (const row of entries) push('record-entry', row);
 
@@ -204,9 +208,6 @@ export async function restoreEntry(entry: TrashEntry): Promise<void> {
 
 /**
  * 删除记录分区：分区和它下面的记录**在同一个事务里**一起进回收站。
- * 以前是先写分区、再逐条写记录（N+1 次事务），中途被杀/崩溃会留下
- * 「分区没了、记录还在」的半删状态：记录既不在分区里、也不在回收站里，
- * 之后恢复分区时还会只回来一部分。
  */
 export async function trashSectionWithEntries(
   section: RecordSection,
@@ -242,24 +243,55 @@ export async function purgeEntry(entry: TrashEntry): Promise<void> {
 export async function emptyTrash(): Promise<number> {
   const entries = await loadTrash();
   if (entries.length === 0) return 0;
-  // 删分区时它的记录也在列表里（删除分区会一起打上 deletedAt），逐条删即可
-  await runTx(
-    [STORE_SCHEDULES, STORE_MEMOS, STORE_MOMENTS, STORE_RECORD_SECTIONS, STORE_RECORD_ENTRIES],
-    (tx) => {
-      for (const entry of entries) tx.objectStore(storeOf(entry.kind)).delete(entry.id);
-    },
-  );
+  await runTx([...TRASH_STORES], (tx) => {
+    for (const entry of entries) tx.objectStore(storeOf(entry.kind)).delete(entry.id);
+  });
   return entries.length;
 }
 
-/** 自动清理超过保留期的条目，返回清掉的条数 */
+/** 自动清理超过保留期的条目（单次批量读 + 单次跨表写事务完成物理清理），返回清掉的条数 */
 export async function purgeExpired(days: number = TRASH_TTL_DAYS): Promise<number> {
   const cutoff = Date.now() - days * 86_400_000;
-  const entries = await loadTrash();
-  const expired = entries.filter((entry) => entry.deletedAt < cutoff);
-  if (expired.length === 0) return 0;
-  await Promise.all(expired.map((entry) => purgeEntry(entry)));
-  return expired.length;
+  const raw = await getAllBatch(TRASH_STORES);
+
+  const expiredSchedules = raw[STORE_SCHEDULES]
+    .map(normalizeSchedule)
+    .filter((row) => row.deletedAt !== null && row.deletedAt < cutoff);
+  const expiredMemos = raw[STORE_MEMOS]
+    .map(normalizeMemo)
+    .filter((row) => row.deletedAt !== null && row.deletedAt < cutoff);
+  const expiredMoments = raw[STORE_MOMENTS]
+    .map(normalizeMoment)
+    .filter((row) => row.deletedAt !== null && row.deletedAt < cutoff);
+  const expiredSections = raw[STORE_RECORD_SECTIONS]
+    .map(normalizeRecordSection)
+    .filter((row) => row.deletedAt !== null && row.deletedAt < cutoff);
+  const expiredSectionIds = new Set(expiredSections.map((s) => s.id));
+  const expiredEntries = raw[STORE_RECORD_ENTRIES]
+    .map(normalizeRecordEntry)
+    .filter(
+      (row) =>
+        (row.deletedAt !== null && row.deletedAt < cutoff) || expiredSectionIds.has(row.sectionId),
+    );
+
+  const count =
+    expiredSchedules.length +
+    expiredMemos.length +
+    expiredMoments.length +
+    expiredSections.length +
+    expiredEntries.length;
+
+  if (count === 0) return 0;
+
+  await runTx([...TRASH_STORES], (tx) => {
+    for (const row of expiredSchedules) tx.objectStore(STORE_SCHEDULES).delete(row.id);
+    for (const row of expiredMemos) tx.objectStore(STORE_MEMOS).delete(row.id);
+    for (const row of expiredMoments) tx.objectStore(STORE_MOMENTS).delete(row.id);
+    for (const row of expiredSections) tx.objectStore(STORE_RECORD_SECTIONS).delete(row.id);
+    for (const row of expiredEntries) tx.objectStore(STORE_RECORD_ENTRIES).delete(row.id);
+  });
+
+  return count;
 }
 
 /** 剩余保留天数（0 表示今天到期） */

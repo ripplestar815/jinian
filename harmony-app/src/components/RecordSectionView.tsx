@@ -35,7 +35,20 @@ export function RecordSectionView({
   onOpenEntry,
   onEditSection,
 }: Props) {
-  const groups = useMemo(() => groupByMonth(entries), [entries]);
+  const [query, setQuery] = useState('');
+  const keyword = query.trim().toLowerCase();
+  const filtering = keyword.length > 0;
+  /** 文字、带单位的数值、日期文本任一命中即可 */
+  const filteredEntries = useMemo(() => {
+    if (!filtering) return entries;
+    return entries.filter(
+      (entry) =>
+        entry.text.toLowerCase().includes(keyword) ||
+        formatValue(entry, section.unit).toLowerCase().includes(keyword) ||
+        formatMD(entry.date).toLowerCase().includes(keyword),
+    );
+  }, [entries, filtering, keyword, section.unit]);
+  const groups = useMemo(() => groupByMonth(filteredEntries), [filteredEntries]);
   const latest = useMemo(() => latestEntry(entries), [entries]);
   const delta = useMemo(() => valueDelta(entries), [entries]);
   /** 点开时间线里的照片全屏看 */
@@ -73,12 +86,42 @@ export function RecordSectionView({
         <div className="head-rule" />
       </header>
 
-      {!loading && groups.length === 0 ? (
+      {!loading && entries.length > 0 ? (
+        <div className="search-bar">
+          <input
+            type="search"
+            className="text-input search-input"
+            placeholder="搜索记录文字或数值…"
+            aria-label="搜索记录"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          {query ? (
+            <button
+              type="button"
+              className="search-clear"
+              aria-label="清空搜索"
+              onClick={() => setQuery('')}
+            >
+              ✕
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {!loading && entries.length === 0 ? (
         <div className="empty">
           <RecordsIcon className="record-empty-icon" />
           <p className="empty-text">这个分区还是空的。拍张照片、量个数字，第一笔就从今天开始。</p>
           <button type="button" className="btn-ghost" onClick={onNewEntry}>
             记第一笔
+          </button>
+        </div>
+      ) : filtering && filteredEntries.length === 0 ? (
+        <div className="empty">
+          <p className="empty-text">没有找到包含「{query.trim()}」的记录</p>
+          <button type="button" className="btn-ghost" onClick={() => setQuery('')}>
+            清空搜索
           </button>
         </div>
       ) : null}

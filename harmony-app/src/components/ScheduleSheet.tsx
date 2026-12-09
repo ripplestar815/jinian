@@ -30,6 +30,8 @@ interface Draft {
   startDirty: boolean;
   durationDirty: boolean;
   reminder: Schedule['reminder'];
+  /** 用户是否手动改过提醒；手动改过后不再跟随一句话里的时刻自动联动 */
+  reminderDirty: boolean;
   parseError: ParseError;
   yearInferred: boolean;
 }
@@ -57,6 +59,9 @@ interface Props {
 
 function createDraft(today: string, raw = ''): Draft {
   const parsed = raw ? parseScheduleInput(raw, today) : null;
+  const reminder = parsed?.reminderTime
+    ? { ...defaultReminder(), enabled: true, status: 'pending' as const, time: parsed.reminderTime }
+    : defaultReminder();
   return {
     id: null,
     raw,
@@ -69,7 +74,8 @@ function createDraft(today: string, raw = ''): Draft {
     titleDirty: false,
     startDirty: false,
     durationDirty: false,
-    reminder: defaultReminder(),
+    reminder,
+    reminderDirty: false,
     parseError: parsed?.error ?? null,
     yearInferred: parsed?.yearInferred ?? false,
   };
@@ -89,6 +95,7 @@ function fromSchedule(s: Schedule): Draft {
     startDirty: true,
     durationDirty: true,
     reminder: { ...s.reminder },
+    reminderDirty: true,
     parseError: null,
     yearInferred: false,
   };
@@ -167,21 +174,30 @@ export function ScheduleSheet({
 
   function handleRaw(value: string) {
     const result = parseScheduleInput(value, today);
-    setDraft((d) => ({
-      ...d,
-      raw: value,
-      title: d.titleDirty ? d.title : result.title,
-      // 只保留「用户手动选过」的日期/天数；把带日期的句子改成不带日期的句子时，
-      // 自动解析出来的旧日期要回到今天，而不是留在草稿里
-      startDate: d.startDirty ? d.startDate : (result.startDate ?? today),
-      durationText: d.durationDirty
-        ? d.durationText
-        : result.durationDays
-          ? String(result.durationDays)
-          : '1',
-      parseError: result.error,
-      yearInferred: result.yearInferred,
-    }));
+    setDraft((d) => {
+      const next: Draft = {
+        ...d,
+        raw: value,
+        title: d.titleDirty ? d.title : result.title,
+        // 只保留「用户手动选过」的日期/天数；把带日期的句子改成不带日期的句子时，
+        // 自动解析出来的旧日期要回到今天，而不是留在草稿里
+        startDate: d.startDirty ? d.startDate : (result.startDate ?? today),
+        durationText: d.durationDirty
+          ? d.durationText
+          : result.durationDays
+            ? String(result.durationDays)
+            : '1',
+        parseError: result.error,
+        yearInferred: result.yearInferred,
+      };
+      // 提醒没被手动改过时，跟随一句话里的时刻开关
+      if (!d.reminderDirty) {
+        next.reminder = result.reminderTime
+          ? { ...d.reminder, enabled: true, status: 'pending', time: result.reminderTime }
+          : defaultReminder();
+      }
+      return next;
+    });
   }
 
   function pickStart(iso: string) {
@@ -193,7 +209,11 @@ export function ScheduleSheet({
   }
 
   function setReminder(patch: Partial<Schedule['reminder']>) {
-    setDraft((d) => ({ ...d, reminder: { ...d.reminder, ...patch } }));
+    setDraft((d) => ({
+      ...d,
+      reminderDirty: true,
+      reminder: { ...d.reminder, ...patch },
+    }));
   }
 
   /** 开启提醒时顺手申请一次通知权限；关掉时清掉提示 */

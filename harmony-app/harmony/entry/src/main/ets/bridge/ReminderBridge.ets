@@ -1,6 +1,7 @@
 import { common, wantAgent } from '@kit.AbilityKit';
 import { reminderAgentManager } from '@kit.BackgroundTasksKit';
 import { notificationManager } from '@kit.NotificationKit';
+import { preferences } from '@kit.ArkData';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 
@@ -66,6 +67,9 @@ const BUNDLE: string = 'com.jinian.app';
 const ABILITY: string = 'EntryAbility';
 /** 本地定时器最长排这么久之后的提醒（更远的等下次打开 App 再排） */
 const LOCAL_MAX_AHEAD_MS: number = 24 * 60 * 60 * 1000;
+/** 定时通知 id 的持久化位置：跨进程存活，重启后才有得撤 */
+const PREFS_NAME: string = 'quick-do-reminders';
+const SCHEDULED_IDS_KEY: string = 'scheduledNotificationIds';
 
 function toDateTime(date: PlanDate, hour: number, minute: number): reminderAgentManager.LocalDateTime {
   const value: reminderAgentManager.LocalDateTime = {
@@ -90,6 +94,41 @@ export class ReminderBridge {
   /** 系统拒绝过「后台代理提醒」后置为 true，之后只走本地通知 */
   private static agentBlocked: boolean = false;
   private static scheduledIds: number[] = [];
+  /** 通知槽是否已确保创建；同一进程只做一次 */
+  private static slotReady: boolean = false;
+  /** 应用上下文，用来开偏好存储；由 QuickDoBridge.bind 注入，没绑上时持久化降级为纯内存 */
+  private static appContext: common.Context | null = null;
+
+  /** 绑定上下文：偏好存储需要它；不绑也不崩，只是通知 id 不跨进程持久化 */
+  static bindContext(context: common.Context): void {
+    ReminderBridge.appContext = context;
+  }
+
+  /**
+   * 确保提醒用的通知槽存在。
+   *
+   * 不建槽的话系统会在首次发通知时自动建一个，槽类型由通知内容推断，
+   * 等级可能落到 LEVEL_MIN（无图标、无横幅、无声音）—— 到点提醒就变成静默的。
+   * 这里显式建成 SERVICE_INFORMATION（对应 LEVEL_HIGH：状态栏图标 + 横幅 + 声音），
+   * 与安卓端 `ensureChannel` 的 `IMPORTANCE_HIGH` 对齐。
+   *
+   * 注意：SDK 的 addSlot 只接受 SlotType，不能传自定义等级 / 震动 / 声音字段；
+   * 这些由槽类型的默认等级决定，用户可在系统通知设置里再调。
+   * 槽同类型唯一且只能建一次，重复调用会被系统忽略，所以用 slotReady 记住。
+   */
+  private static async ensureSlot(): Promise<void> {
+    if (ReminderBridge.slotReady) {
+      return;
+    }
+    try {
+      await notificationManager.addSlot(notificationManager.SlotType.SERVICE_INFORMATION);
+      ReminderBridge.slotReady = true;
+    } catch (error) {
+      // 1600003（连不上服务）等情况下建槽失败：不影响发通知，系统会自己兜一个槽
+      const err = error as BusinessError;
+      hilog.warn(LOG_DOMAIN, LOG_TAG, 'addSlot failed: %{public}s %{public}s', `${err.code}`, `${err.message}`);
+    }
+  }
 
   /** 通知权限是否已开（只读，不弹窗） */
   static async allowed(): Promise<boolean> {
@@ -148,6 +187,11 @@ export class ReminderBridge {
       } catch (error) {
         // 没有历史提醒时也可能抛错，忽略
       }
+    }
+
+    // 有日程要提醒才建槽；空计划不必碰通知槽
+    if (items.length > 0) {
+      await ReminderBridge.ensureSlot();
     }
 
     // 没有需要提醒的日程：清空即可，不算失败
@@ -262,6 +306,8 @@ export class ReminderBridge {
         count += 1;
       }
     }
+    // 落盘：App 重启后 cancelScheduled 才知道要撤哪些
+    await ReminderBridge.saveScheduledIds(ReminderBridge.scheduledIds);
     hilog.info(LOG_DOMAIN, LOG_TAG, 'scheduled notifications: %{public}d', count);
     return count;
   }
@@ -289,7 +335,13 @@ export class ReminderBridge {
       const request: notificationManager.NotificationRequest = {
         id: id,
         content: notificationContent,
-        deliveryTime: at
+        deliveryTime: at,
+        // 显式指定槽类型：否则系统会按内容推断一个槽，等级可能落到 LEVEL_MIN（静默）。
+        // 与 ensureSlot 建的 SERVICE_INFORMATION（LEVEL_HIGH）对应。
+        // 用 notificationSlotType（since 11）而不是已废弃的 slotType。
+        notificationSlotType: notificationManager.SlotType.SERVICE_INFORMATION,
+        // 到点自动清掉，不留在通知栏里堆积
+        tapDismissed: true
       };
       const agent: object | undefined = await ReminderBridge.wantAgentOf(scheduleId);
       if (agent !== undefined) {
@@ -312,16 +364,75 @@ export class ReminderBridge {
     }
   }
 
-  /** 重排前撤掉上一次排的定时通知，避免同一条弹两次 */
+  /**
+   * 重排前撤掉上一次排的定时通知，避免同一条弹两次。
+   *
+   * 通知 id 必须跨进程持久化：只放在内存数组里的话，App 重启后数组空了，
+   * 上一次排的定时通知还挂在系统里撤不掉 —— 用户改一次日程就会收到重复提醒。
+   * 安卓端 PR #2 也是把 id 存进 prefs 来解决同一个问题，这里用 preferences 对齐。
+   */
   private static async cancelScheduled(): Promise<void> {
-    const ids: number[] = ReminderBridge.scheduledIds;
+    const memoryIds: number[] = ReminderBridge.scheduledIds;
     ReminderBridge.scheduledIds = [];
+
+    // 内存里的 + 持久化的都要撤：前者是本次进程排的，后者是上次进程排的
+    const storedIds: number[] = await ReminderBridge.loadScheduledIds();
+    const ids: number[] = memoryIds.concat(storedIds.filter((id: number) => !memoryIds.includes(id)));
+
     for (const id of ids) {
       try {
         await notificationManager.cancel(id);
       } catch (error) {
         // 已经弹过或已被系统清掉，忽略
       }
+    }
+    await ReminderBridge.saveScheduledIds([]);
+  }
+
+  /** 读出上次进程排的定时通知 id；读不到就当没有 */
+  private static async loadScheduledIds(): Promise<number[]> {
+    try {
+      const store = await ReminderBridge.prefs();
+      if (store === null) {
+        return [];
+      }
+      const raw: preferences.ValueType = await store.get(SCHEDULED_IDS_KEY, '');
+      if (typeof raw !== 'string' || raw.length === 0) {
+        return [];
+      }
+      const parsed: number[] = JSON.parse(raw) as number[];
+      return Array.isArray(parsed) ? parsed.filter((id: number) => typeof id === 'number') : [];
+    } catch (error) {
+      // 读失败按「没有旧通知」处理，最坏是多弹一次，不会崩
+      return [];
+    }
+  }
+
+  /** 把当前排的定时通知 id 落盘，重启后才有得撤 */
+  private static async saveScheduledIds(ids: number[]): Promise<void> {
+    try {
+      const store = await ReminderBridge.prefs();
+      if (store === null) {
+        return;
+      }
+      await store.put(SCHEDULED_IDS_KEY, JSON.stringify(ids));
+      await store.flush();
+    } catch (error) {
+      // 写失败只影响「重启后能否撤回」，当前进程内仍靠内存数组兜住
+      hilog.warn(LOG_DOMAIN, LOG_TAG, 'persist scheduled ids failed');
+    }
+  }
+
+  /** 取偏好存储；上下文没绑上或初始化失败时返回 null，调用方各自降级 */
+  private static async prefs(): Promise<preferences.Preferences | null> {
+    try {
+      const context = ReminderBridge.appContext;
+      if (context === null) {
+        return null;
+      }
+      return await preferences.getPreferences(context, PREFS_NAME);
+    } catch (error) {
+      return null;
     }
   }
 

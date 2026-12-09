@@ -16,14 +16,7 @@ import { RecordEntrySheet } from './components/RecordEntrySheet';
 import { TrashSheet } from './components/TrashSheet';
 import { RestoreSheet } from './components/RestoreSheet';
 import { RestoreMultiSheet } from './components/RestoreMultiSheet';
-import {
-  useMemos,
-  useMoments,
-  useRecordEntries,
-  useRecordSections,
-  useSchedules,
-  useToday,
-} from './hooks/useStore';
+import { useAppData, useToday } from './hooks/useStore';
 import {
   dailyDoneDays,
   isArchivedOn,
@@ -33,7 +26,6 @@ import {
 import { endDateOf, isActiveOn, toISO } from './lib/date';
 import { isNativePlatform } from './lib/platform/env';
 import {
-  openNativeNotificationSettings,
   requestNativeNotificationPermission,
   saveTextFile,
   sendNativeTestReminder,
@@ -41,22 +33,22 @@ import {
   takeNativeLaunchIntent,
 } from './lib/platform/native';
 import type { LaunchIntentPayload } from './lib/platform/native';
-import { buildReminderPlan } from './lib/reminders';
-import { EXIT_HINT, EXIT_WINDOW_MS, planBack, runBackCloser } from './lib/back';
+import { buildReminderPlan, reminderPlanSignature } from './lib/reminders';
+import { EXIT_HINT, EXIT_WINDOW_MS, planBack } from './lib/back';
 import {
   applyRestore,
   collectLocal,
   formatSize,
   importBackupSequence,
   parseBackup,
-  previewRestore,
+  planRestore,
   splitBackup,
 } from './lib/backup';
-import type { BackupPayload, RestorePreview } from './lib/backup';
+import type { BackupPayload, RestorePlan } from './lib/backup';
 import { readBackground } from './lib/background';
 import { getDeviceId, getDeviceName } from './lib/device';
 import { readPreference } from './lib/theme';
-import { loadTrash, purgeExpired, trashSectionWithEntries } from './lib/trash';
+import { loadTrash, purgeExpired } from './lib/trash';
 import {
   sortByPriority,
   sortCompleted,
@@ -66,6 +58,7 @@ import {
   sortPast,
 } from './lib/sort';
 import type { Memo, Moment, RecordEntry, RecordSection, Schedule } from './types';
+import { useOverscroll } from './hooks/useOverscroll';
 
 type SheetState =
   | { kind: 'schedule'; initial: Schedule | null; prefill?: string }
@@ -78,7 +71,7 @@ type SheetState =
   | {
       kind: 'restore';
       payload: BackupPayload;
-      preview: RestorePreview;
+      plan: RestorePlan;
       source: { deviceName: string; exportedAt: string };
     };
 
@@ -89,51 +82,37 @@ interface ToastState {
   onAction?: () => void;
 }
 
+interface ReminderSyncState {
+  published: number;
+  confirmed: number;
+  allowed: boolean;
+  agentBlocked: boolean;
+  local: number;
+  error: string | null;
+}
+
 export default function App() {
   const today = useToday();
   const {
     schedules,
-    ready: schedulesReady,
-    loadError: scheduleError,
+    memos,
+    moments,
+    recordSections,
+    recordEntries,
+    ready,
+    loadError,
+    reloadAll,
     saveSchedule,
     removeSchedule,
-    removeSchedules,
-    reloadSchedules,
-  } = useSchedules();
-  const {
-    memos,
-    ready: memosReady,
-    loadError: memoError,
     saveMemo,
     removeMemo,
-    removeMemos,
-    reloadMemos,
-  } = useMemos();
-  const {
-    moments,
-    ready: momentsReady,
-    loadError: momentError,
     saveMoment,
     removeMoment,
-    reloadMoments,
-  } = useMoments();
-  const {
-    sections: recordSections,
-    ready: sectionsReady,
-    loadError: sectionError,
     saveSection,
-    dropSections,
-    reloadSections,
-  } = useRecordSections();
-  const {
-    entries: recordEntries,
-    ready: entriesReady,
-    loadError: entryError,
+    removeSectionWithEntries,
     saveEntry,
     removeEntry,
-    dropEntries,
-    reloadEntries,
-  } = useRecordEntries();
+  } = useAppData();
 
   const [view, setView] = useState<View>('today');
   const viewRef = useRef<View>(view);
@@ -144,6 +123,7 @@ export default function App() {
     if (!target) return 'today';
     return isActiveOn(target.startDate, target.durationDays, today) ? 'today' : 'all';
   };
+
   const [sectionId, setSectionId] = useState<string | null>(null);
   const [allTab, setAllTab] = useState<'open' | 'completed'>('open');
   const [memoTab, setMemoTab] = useState<'open' | 'completed'>('open');
@@ -157,16 +137,16 @@ export default function App() {
   const [restoreProgress, setRestoreProgress] = useState<{ done: number; total: number } | null>(
     null,
   );
-  const [reminderSync, setReminderSync] = useState<{
-    published: number;
-    confirmed: number;
-    allowed: boolean;
-    agentBlocked: boolean;
-    local: number;
-    error: string | null;
-  } | null>(null);
+  const [reminderSync, setReminderSync] = useState<ReminderSyncState | null>(null);
+  /** 权限刚开启时递增，驱动提醒计划立即补同步 */
+  const [reminderNonce, setReminderNonce] = useState(0);
+
+  /** 上次成功下发给原生侧的提醒计划签名（含 today），无实质变化不重排原生闹钟 */
+  const prevReminderSigRef = useRef<string | null>(null);
 
   const mainRef = useRef<HTMLElement | null>(null);
+  /** 越界缓冲：到顶 / 到底继续滑能拖出一小段，松手回弹（走事件委托，见 hook 注释） */
+  useOverscroll();
   const scrolls = useRef<Record<View, number>>({
     today: 0,
     all: 0,
@@ -188,21 +168,16 @@ export default function App() {
 
   useEffect(() => () => window.clearTimeout(toastTimer.current), []);
 
-  /** 申请系统通知权限（只有 App 里有意义） */
+  /** 申请系统通知权限；授权成功后立即重置签名并触发补同步 */
   const requestNotificationPermission = useCallback(async (): Promise<boolean> => {
     if (!isNativePlatform()) return false;
     try {
-      return await requestNativeNotificationPermission();
-    } catch {
-      return false;
-    }
-  }, []);
-
-  /** 授权弹窗被拒之后，打开系统「通知设置」半模态窗口（API 13+） */
-  const openNotificationSettings = useCallback(async (): Promise<boolean> => {
-    if (!isNativePlatform()) return false;
-    try {
-      return await openNativeNotificationSettings();
+      const granted = await requestNativeNotificationPermission();
+      if (granted) {
+        prevReminderSigRef.current = null;
+        setReminderNonce((n) => n + 1);
+      }
+      return granted;
     } catch {
       return false;
     }
@@ -215,14 +190,21 @@ export default function App() {
     showToast('测试提醒已排队，约 1 分钟后弹出', undefined, undefined, 6000);
   }, [showToast]);
 
-  // 日程一有变化（新增 / 编辑 / 完成 / 删除 / 导入）就把提醒计划整体重排给系统。
-  // 原生侧是「先全清再逐条登记」，所以这里直接推全量、不用做增量 diff。
+  // 提醒计划计算与签名防抖：仅当提醒条目实质变化、自然日切换或刚获得通知权限时才下发原生重排
+  const reminderPlan = useMemo(
+    () => (isNativePlatform() && ready ? buildReminderPlan(schedules, { today }) : null),
+    [ready, schedules, today],
+  );
+
   useEffect(() => {
-    if (!isNativePlatform() || !schedulesReady) return;
-    const plan = buildReminderPlan(schedules, { today });
+    if (!reminderPlan) return;
+    const signature = reminderPlanSignature(reminderPlan, today);
+    if (prevReminderSigRef.current === signature) return;
+
     const timer = window.setTimeout(() => {
-      void syncNativeReminders(plan)
-        .then((result) =>
+      void syncNativeReminders(reminderPlan)
+        .then((result) => {
+          prevReminderSigRef.current = signature;
           setReminderSync({
             published: result.published,
             confirmed: result.confirmed,
@@ -230,8 +212,8 @@ export default function App() {
             agentBlocked: result.agentBlocked === true,
             local: result.local ?? 0,
             error: result.error ? result.error : null,
-          }),
-        )
+          });
+        })
         .catch((e: unknown) =>
           setReminderSync({
             published: 0,
@@ -244,7 +226,7 @@ export default function App() {
         );
     }, 400);
     return () => window.clearTimeout(timer);
-  }, [schedulesReady, schedules, today]);
+  }, [reminderPlan, today, reminderNonce]);
 
   // Service Worker 发现新版本时提示刷新；首装没有 controller，不会弹
   useEffect(() => {
@@ -254,7 +236,7 @@ export default function App() {
     return () => window.removeEventListener('quick-do:update-ready', onUpdate);
   }, [showToast]);
 
-  /** 启动时清掉超过 30 天的回收站条目，并把条数读出来 */
+  /** 启动时清掉超过 30 天的回收站条目，并把条数读出来（单事务完成） */
   const refreshTrash = useCallback(async () => {
     try {
       await purgeExpired();
@@ -269,24 +251,11 @@ export default function App() {
     void refreshTrash();
   }, [refreshTrash]);
 
-  /** 回收站里恢复 / 清空之后，列表和计数一起刷新 */
-  const refreshAfterTrash = useCallback(async () => {
-    await Promise.all([
-      reloadSchedules(),
-      reloadMemos(),
-      reloadMoments(),
-      reloadSections(),
-      reloadEntries(),
-    ]);
+  /** 全量恢复 / 回收站操作后单事务读库 + 同步刷新回收站计数 */
+  const syncAllFromStorage = useCallback(async () => {
+    await reloadAll();
     await refreshTrash();
-  }, [
-    reloadSchedules,
-    reloadMemos,
-    reloadMoments,
-    reloadSections,
-    reloadEntries,
-    refreshTrash,
-  ]);
+  }, [reloadAll, refreshTrash]);
 
   // 记录当前页，供返回时保存滚动位置
   useEffect(() => {
@@ -337,7 +306,7 @@ export default function App() {
 
   /**
    * 通知点进来：切到「今天」高亮对应那条。
-   * 冷启动从原生一次取（take），热启动由 EntryAbility 调 window.__qdLaunch 推过来。
+   * 冷启动从原生一次取（take），热启动由原生侧调 window.__qdLaunch 推过来。
    */
   useEffect(() => {
     const openFromLaunch = (payload: LaunchIntentPayload) => {
@@ -388,48 +357,61 @@ export default function App() {
     if (el) el.scrollTop = sectionId ? 0 : scrolls.current.records;
   }, [view, sectionId]);
 
-  const todayItems = useMemo(
-    () => schedules.filter((s) => isPendingOn(s, today)).sort(sortByPriority),
-    [schedules, today],
-  );
-  const upcoming = useMemo(
-    () =>
-      schedules
-        .filter((s) => !isArchivedOn(s, today) && !isOverdueOn(s, today))
-        .sort(sortByPriority),
-    [schedules, today],
-  );
-  const expired = useMemo(
-    () => schedules.filter((s) => isOverdueOn(s, today)).sort(sortPast),
-    [schedules, today],
-  );
-  const completed = useMemo(
-    () => schedules.filter((s) => isArchivedOn(s, today)).sort(sortCompleted),
-    [schedules, today],
-  );
-  // 今天原本有效、且今天被勾掉的条数，用于「今天都完成了」的空状态
-  const completedToday = useMemo(
-    () =>
-      schedules.filter((s) => {
-        if (!isActiveOn(s.startDate, s.durationDays, today)) return false;
-        if (s.completionMode === 'daily') return dailyDoneDays(s).includes(today);
-        return s.completedAt !== null && toISO(new Date(s.completedAt)) === today;
-      }).length,
-    [schedules, today],
-  );
-  const openMemos = useMemo(
-    () => memos.filter((m) => m.completedAt === null).sort(sortMemos),
-    [memos],
-  );
-  const completedMemos = useMemo(
-    () => memos.filter((m) => m.completedAt !== null).sort(sortCompletedMemos),
-    [memos],
-  );
+  // 视图派生列表：收拢日程分类与各模块排序，减少散落依赖
+  const scheduleLists = useMemo(() => {
+    const todayItems: Schedule[] = [];
+    const upcoming: Schedule[] = [];
+    const expired: Schedule[] = [];
+    const completed: Schedule[] = [];
+    let completedToday = 0;
+
+    for (const s of schedules) {
+      if (isPendingOn(s, today)) todayItems.push(s);
+
+      if (isArchivedOn(s, today)) {
+        completed.push(s);
+      } else if (isOverdueOn(s, today)) {
+        expired.push(s);
+      } else {
+        upcoming.push(s);
+      }
+
+      if (isActiveOn(s.startDate, s.durationDays, today)) {
+        if (s.completionMode === 'daily') {
+          if (dailyDoneDays(s).includes(today)) completedToday += 1;
+        } else if (s.completedAt !== null && toISO(new Date(s.completedAt)) === today) {
+          completedToday += 1;
+        }
+      }
+    }
+
+    todayItems.sort(sortByPriority);
+    upcoming.sort(sortByPriority);
+    expired.sort(sortPast);
+    completed.sort(sortCompleted);
+
+    return { todayItems, upcoming, expired, completed, completedToday };
+  }, [schedules, today]);
+
+  const memoLists = useMemo(() => {
+    const openMemos: Memo[] = [];
+    const completedMemos: Memo[] = [];
+    for (const m of memos) {
+      if (m.completedAt === null) openMemos.push(m);
+      else completedMemos.push(m);
+    }
+    openMemos.sort(sortMemos);
+    completedMemos.sort(sortCompletedMemos);
+    return { openMemos, completedMemos };
+  }, [memos]);
+
   const sortedMoments = useMemo(() => [...moments].sort(sortMoments), [moments]);
+
   const currentSection = useMemo(
     () => (sectionId ? recordSections.find((section) => section.id === sectionId) ?? null : null),
     [recordSections, sectionId],
   );
+
   const sectionEntries = useMemo(
     () =>
       currentSection
@@ -438,10 +420,10 @@ export default function App() {
     [recordEntries, currentSection],
   );
 
-  const openSheet = (state: SheetState) => {
+  const openSheet = useCallback((state: SheetState) => {
     setToast(null);
     setSheet(state);
-  };
+  }, []);
 
   /** 关面板 */
   const closeSheet = useCallback(() => {
@@ -464,8 +446,6 @@ export default function App() {
    */
   useEffect(() => {
     const onBack = (): string => {
-      // portal 出来的浮层（背景裁剪等）优先关掉
-      if (runBackCloser()) return 'handled';
       const plan = planBack(
         {
           sheetOpen: sheetRef.current !== null,
@@ -487,14 +467,14 @@ export default function App() {
     };
   }, [goToday, showToast]);
 
-  const openNew = () => {
+  const openNew = useCallback(() => {
     if (view === 'memo') openSheet({ kind: 'memo', initial: null });
     else if (view === 'moments') openSheet({ kind: 'moment', initial: null });
     else if (view === 'records') {
       if (currentSection) openSheet({ kind: 'record-entry', section: currentSection, initial: null });
       else openSheet({ kind: 'record-section', initial: null });
     } else openSheet({ kind: 'schedule', initial: null });
-  };
+  }, [view, currentSection, openSheet]);
 
   const handleScheduleSaved = async (schedule: Schedule, isNew: boolean) => {
     await saveSchedule(schedule);
@@ -529,26 +509,6 @@ export default function App() {
     void refreshTrash();
   };
 
-  /** 一次清空「已完成」的日程：整批进回收站，回到回收站能逐条找回 */
-  const handleClearCompletedSchedules = async () => {
-    const ids = completed.map((s) => s.id);
-    if (ids.length === 0) return;
-    const count = await removeSchedules(ids);
-    if (count === 0) return;
-    void refreshTrash();
-    showToast(`已清空 ${count} 条已完成`, '回收站', () => openSheet({ kind: 'trash' }), 6000);
-  };
-
-  /** 同上，备忘那份 */
-  const handleClearCompletedMemos = async () => {
-    const ids = completedMemos.map((m) => m.id);
-    if (ids.length === 0) return;
-    const count = await removeMemos(ids);
-    if (count === 0) return;
-    void refreshTrash();
-    showToast(`已清空 ${count} 条已完成`, '回收站', () => openSheet({ kind: 'trash' }), 6000);
-  };
-
   const handleMomentSaved = async (moment: Moment) => {
     await saveMoment(moment);
     closeSheet();
@@ -567,16 +527,9 @@ export default function App() {
     showToast(isNew ? '分区已创建，点进去记第一笔' : '已保存');
   };
 
-  /** 删分区：分区和它的记录在同一个事务里进回收站，然后面板 + 分区页一起退出 */
+  /** 删分区：单事务连带把分区和它的记录一起进回收站，然后面板 + 分区页一起退出 */
   const handleRecordSectionDelete = async (id: string) => {
-    const section = recordSections.find((item) => item.id === id);
-    if (!section) return;
-    const children = recordEntries.filter((entry) => entry.sectionId === id);
-    // 一次事务写完，中途被杀也只会是「都没删」或「都删了」，不会留下半删状态
-    await trashSectionWithEntries(section, children);
-    dropSections([id]);
-    dropEntries(children.map((entry) => entry.id));
-    // 分区和它的记录一起进回收站：面板和分区详情一起关掉，回到分区列表
+    await removeSectionWithEntries(id);
     setSheet(null);
     setSectionId(null);
     void refreshTrash();
@@ -595,7 +548,7 @@ export default function App() {
     void refreshTrash();
   };
 
-  /** 按年份把备份切成若干份：网页依次下载，App 逐个交给系统保存器 */
+  /** 按年份把备份切成若干份：优先复用 splitBackup 预序列化的 jsonText，避免大图二次 stringify */
   async function exportBackup() {
     try {
       const local = await collectLocal();
@@ -607,12 +560,13 @@ export default function App() {
       });
       const totalSize = chunks.reduce((sum, chunk) => sum + chunk.size, 0);
 
-      // ArkWeb 里 <a download> 不生效，必须交给原生文件选择器
+      // WebView 里 <a download> 不生效，必须交给原生文件选择器
       if (isNativePlatform()) {
         let saved = 0;
         try {
           for (const chunk of chunks) {
-            await saveTextFile(chunk.name, chunk.text);
+            const text = chunk.jsonText ?? JSON.stringify(chunk.payload);
+            await saveTextFile(chunk.name, text);
             saved += 1;
           }
         } catch (e) {
@@ -624,7 +578,7 @@ export default function App() {
         }
         showToast(
           chunks.length > 1
-            ? `已保存 ${chunks.length} 个备份文件（共约 ${formatSize(totalSize)}）`
+            ? `已保存 ${chunks.length} 个备份文件（共约${formatSize(totalSize)}）`
             : '备份已保存',
           undefined,
           undefined,
@@ -634,9 +588,8 @@ export default function App() {
       }
 
       for (const [index, chunk] of chunks.entries()) {
-        const blob = new Blob([chunk.text], {
-          type: 'application/json',
-        });
+        const text = chunk.jsonText ?? JSON.stringify(chunk.payload);
+        const blob = new Blob([text], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;
@@ -652,7 +605,7 @@ export default function App() {
       }
       showToast(
         chunks.length > 1
-          ? `已导出 ${chunks.length} 个备份文件（共约 ${formatSize(totalSize)}）`
+          ? `已导出 ${chunks.length} 个备份文件（共约${formatSize(totalSize)}）`
           : '备份已导出',
         undefined,
         undefined,
@@ -663,19 +616,19 @@ export default function App() {
     }
   }
 
-  /** 选到备份文件：单文件先预演，多文件（分批备份）走批量合并 */
+  /** 选到备份文件：单文件预演并缓存增量变更集，多文件（分批备份）走批量合并 */
   async function handleRestoreFiles(files: File[]) {
     if (files.length === 0) return;
     if (files.length === 1) {
       try {
         const text = await files[0].text();
         const payload = parseBackup(text);
-        const preview = await previewRestore(payload);
+        const plan = await planRestore(payload);
         setRestoreError(null);
         openSheet({
           kind: 'restore',
           payload,
-          preview,
+          plan,
           source: { deviceName: payload.deviceName, exportedAt: payload.exportedAt },
         });
       } catch (e) {
@@ -688,23 +641,17 @@ export default function App() {
     openSheet({ kind: 'restore-multi', files });
   }
 
+  /** 单文件恢复确认：直接复用预演阶段缓存的 plan，消除二次全库扫盘 */
   async function handleRestoreConfirm() {
     if (sheet?.kind !== 'restore') return;
     setRestoreBusy(true);
     setRestoreError(null);
     try {
-      const preview = await applyRestore(sheet.payload);
-      await Promise.all([
-        reloadSchedules(),
-        reloadMemos(),
-        reloadMoments(),
-        reloadSections(),
-        reloadEntries(),
-      ]);
-      await refreshTrash();
+      const preview = await applyRestore(sheet.payload, sheet.plan);
+      await syncAllFromStorage();
       closeSheet();
       showToast(
-        `已恢复：新增 ${preview.total.inserted} · 更新 ${preview.total.updated} · 删除 ${preview.total.removed}`,
+        `已恢复：新增 ${preview.total.inserted} · 更新${preview.total.updated} · 删除 ${preview.total.removed}`,
         undefined,
         undefined,
         6000,
@@ -733,18 +680,11 @@ export default function App() {
       const summary = await importBackupSequence(payloads(), (done) => {
         setRestoreProgress({ done, total: files.length });
       });
-      await Promise.all([
-        reloadSchedules(),
-        reloadMemos(),
-        reloadMoments(),
-        reloadSections(),
-        reloadEntries(),
-      ]);
-      await refreshTrash();
+      await syncAllFromStorage();
       closeSheet();
       setRestoreProgress(null);
       showToast(
-        `已恢复 ${summary.files} 个文件：新增 ${summary.preview.total.inserted} · 更新 ${summary.preview.total.updated} · 删除 ${summary.preview.total.removed}`,
+        `已恢复 ${summary.files} 个文件：新增${summary.preview.total.inserted} · 更新 ${summary.preview.total.updated} · 删除${summary.preview.total.removed}`,
         undefined,
         undefined,
         7000,
@@ -829,130 +769,138 @@ export default function App() {
   /** 备忘 → 日程：标题和正文首行都带过去，解析器会把日期词认出来 */
   const switchToSchedule = (payload: { title: string; body: string }) => {
     const title = payload.title.trim();
-    const firstLine = payload.body
-      .split('\n')
-      .map((line) => line.trim())
-      .find((line) => line.length > 0) ?? '';
+    const firstLine =
+      payload.body
+        .split('\n')
+        .map((line) => line.trim())
+        .find((line) => line.length > 0) ?? '';
     const parts = [title, firstLine].filter(Boolean);
     const text = parts[0] === parts[1] ? parts[0] : parts.join(' ');
     setSheet({ kind: 'schedule', initial: null, prefill: text });
   };
 
-  const loadError =
-    scheduleError ?? memoError ?? momentError ?? sectionError ?? entryError;
+  /** 批量清空已完成：逐条软删，配合列表里的确认按钮 */
+  const clearCompletedSchedules = useCallback(async () => {
+    const done = schedules.filter((s) => s.completedAt !== null);
+    for (const item of done) await removeSchedule(item.id);
+  }, [schedules, removeSchedule]);
+
+  const clearCompletedMemos = useCallback(async () => {
+    const done = memos.filter((m) => m.completedAt !== null);
+    for (const item of done) await removeMemo(item.id);
+  }, [memos, removeMemo]);
 
   return (
     <div className="app">
       <main className="main" ref={mainRef}>
         <div className="view" key={view}>
-        {loadError ? <p className="err">{loadError}</p> : null}
-        {view === 'today' ? (
-          <TodayView
-            today={today}
-            schedules={todayItems}
-            completedToday={completedToday}
-            loading={!schedulesReady}
-            onOpen={(s) => openSheet({ kind: 'schedule', initial: s })}
-            onToggleDone={(s) => {
-              if (s.completionMode === 'daily') void toggleDay(s, today);
-              else void toggleDone(s, true);
-            }}
-            onNew={openNew}
-            flashId={flashId}
-          />
-        ) : null}
-        {view === 'all' ? (
-          <AllView
-            today={today}
-            upcoming={upcoming}
-            expired={expired}
-            completed={completed}
-            tab={allTab}
-            onTab={setAllTab}
-            loading={!schedulesReady}
-            onOpen={(s) => openSheet({ kind: 'schedule', initial: s })}
-            onToggleOpen={(s) => {
-              if (s.completionMode === 'daily') void toggleDay(s, today);
-              else void toggleDone(s, true);
-            }}
-            onToggleCompleted={(s) => void toggleDone(s, false)}
-            onClearCompleted={handleClearCompletedSchedules}
-            onNew={openNew}
-            flashId={flashId}
-          />
-        ) : null}
-        {view === 'memo' ? (
-          <MemoView
-            openMemos={openMemos}
-            completedMemos={completedMemos}
-            tab={memoTab}
-            onTab={setMemoTab}
-            loading={!memosReady}
-            onOpen={(m) => openSheet({ kind: 'memo', initial: m })}
-            onToggleDone={(m, done) => void toggleMemoDone(m, done)}
-            onClearCompleted={handleClearCompletedMemos}
-            onNew={openNew}
-          />
-        ) : null}
-        {view === 'moments' ? (
-          <MomentsView
-            moments={sortedMoments}
-            loading={!momentsReady}
-            onOpen={(m) => openSheet({ kind: 'moment', initial: m })}
-            onNew={openNew}
-          />
-        ) : null}
-        {view === 'records' ? (
-          currentSection ? (
-            <RecordSectionView
-              section={currentSection}
-              entries={sectionEntries}
-              loading={!entriesReady}
+          {loadError ? <p className="err">{loadError}</p> : null}
+          {view === 'today' ? (
+            <TodayView
               today={today}
-              onBack={closeSection}
-              onNewEntry={() =>
-                openSheet({ kind: 'record-entry', section: currentSection, initial: null })
-              }
-              onOpenEntry={(entry) =>
-                openSheet({
-                  kind: 'record-entry',
-                  section: currentSection,
-                  initial: entry,
-                })
-              }
-              onEditSection={() => openSheet({ kind: 'record-section', initial: currentSection })}
+              schedules={scheduleLists.todayItems}
+              completedToday={scheduleLists.completedToday}
+              loading={!ready}
+              onOpen={(s) => openSheet({ kind: 'schedule', initial: s })}
+              onToggleDone={(s) => {
+                if (s.completionMode === 'daily') void toggleDay(s, today);
+                else void toggleDone(s, true);
+              }}
+              onNew={openNew}
+              flashId={flashId}
             />
-          ) : (
-            <RecordsView
-              sections={recordSections}
-              entries={recordEntries}
-              loading={!sectionsReady}
+          ) : null}
+          {view === 'all' ? (
+            <AllView
               today={today}
-              onOpenSection={openSection}
-              onNewSection={() => openSheet({ kind: 'record-section', initial: null })}
+              upcoming={scheduleLists.upcoming}
+              expired={scheduleLists.expired}
+              completed={scheduleLists.completed}
+              tab={allTab}
+              onTab={setAllTab}
+              loading={!ready}
+              onOpen={(s) => openSheet({ kind: 'schedule', initial: s })}
+              onToggleOpen={(s) => {
+                if (s.completionMode === 'daily') void toggleDay(s, today);
+                else void toggleDone(s, true);
+              }}
+              onToggleCompleted={(s) => void toggleDone(s, false)}
+              onClearCompleted={clearCompletedSchedules}
+              onNew={openNew}
+              flashId={flashId}
             />
-          )
-        ) : null}
-        {view === 'settings' ? (
-          <SettingsView
-            counts={{
-              schedules: schedules.length,
-              memos: memos.length,
-              moments: moments.length,
-              sections: recordSections.length,
-              entries: recordEntries.length,
-            }}
-            trashCount={trashCount}
-            onExport={exportBackup}
-            onRestoreFiles={handleRestoreFiles}
-            onOpenTrash={() => openSheet({ kind: 'trash' })}
-            reminderNative={isNativePlatform()}
+          ) : null}
+          {view === 'memo' ? (
+            <MemoView
+              openMemos={memoLists.openMemos}
+              completedMemos={memoLists.completedMemos}
+              tab={memoTab}
+              onTab={setMemoTab}
+              loading={!ready}
+              onOpen={(m) => openSheet({ kind: 'memo', initial: m })}
+              onToggleDone={(m, done) => void toggleMemoDone(m, done)}
+              onClearCompleted={clearCompletedMemos}
+              onNew={openNew}
+            />
+          ) : null}
+          {view === 'moments' ? (
+            <MomentsView
+              moments={sortedMoments}
+              loading={!ready}
+              onOpen={(m) => openSheet({ kind: 'moment', initial: m })}
+              onNew={openNew}
+            />
+          ) : null}
+          {view === 'records' ? (
+            currentSection ? (
+              <RecordSectionView
+                section={currentSection}
+                entries={sectionEntries}
+                loading={!ready}
+                today={today}
+                onBack={closeSection}
+                onNewEntry={() =>
+                  openSheet({ kind: 'record-entry', section: currentSection, initial: null })
+                }
+                onOpenEntry={(entry) =>
+                  openSheet({
+                    kind: 'record-entry',
+                    section: currentSection,
+                    initial: entry,
+                  })
+                }
+                onEditSection={() => openSheet({ kind: 'record-section', initial: currentSection })}
+              />
+            ) : (
+              <RecordsView
+                sections={recordSections}
+                entries={recordEntries}
+                loading={!ready}
+                today={today}
+                onOpenSection={openSection}
+                onNewSection={() => openSheet({ kind: 'record-section', initial: null })}
+              />
+            )
+          ) : null}
+          {view === 'settings' ? (
+            <SettingsView
+              counts={{
+                schedules: schedules.length,
+                memos: memos.length,
+                moments: moments.length,
+                sections: recordSections.length,
+                entries: recordEntries.length,
+              }}
+              trashCount={trashCount}
+              onExport={exportBackup}
+              onRestoreFiles={handleRestoreFiles}
+              onOpenTrash={() => openSheet({ kind: 'trash' })}
+              reminderNative={isNativePlatform()}
             reminders={reminderSync}
             onRequestNotification={requestNotificationPermission}
-            onOpenNotificationSettings={openNotificationSettings}
             onTestReminder={sendTestReminder}
-          />
-        ) : null}
+            />
+          ) : null}
         </div>
       </main>
 
@@ -995,7 +943,7 @@ export default function App() {
       ) : null}
 
       {sheet?.kind === 'trash' ? (
-        <TrashSheet onClose={closeSheet} onChanged={() => void refreshAfterTrash()} />
+        <TrashSheet onClose={closeSheet} onChanged={() => void syncAllFromStorage()} />
       ) : null}
 
       {sheet?.kind === 'record-section' ? (
@@ -1022,7 +970,7 @@ export default function App() {
 
       {sheet?.kind === 'restore' ? (
         <RestoreSheet
-          preview={sheet.preview}
+          preview={sheet.plan.preview}
           source={sheet.source}
           busy={restoreBusy}
           error={restoreError}

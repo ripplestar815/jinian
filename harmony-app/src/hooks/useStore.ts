@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   getAll,
+  getAllBatch,
+  putMany,
   putRecord,
   runTx,
   STORE_MEMOS,
@@ -23,11 +25,245 @@ interface Tracked {
   deletedAt: number | null;
 }
 
+const ALL_STORES = [
+  STORE_SCHEDULES,
+  STORE_MEMOS,
+  STORE_MOMENTS,
+  STORE_RECORD_SECTIONS,
+  STORE_RECORD_ENTRIES,
+] as const;
+
+interface AppCollectionState {
+  schedules: Schedule[];
+  memos: Memo[];
+  moments: Moment[];
+  recordSections: RecordSection[];
+  recordEntries: RecordEntry[];
+}
+
+function activeOnly<T extends Tracked>(rows: readonly unknown[], normalize: (row: unknown) => T): T[] {
+  const out: T[] = [];
+  for (const raw of rows) {
+    const item = normalize(raw);
+    if (item.deletedAt === null) out.push(item);
+  }
+  return out;
+}
+
+function upsertActive<T extends Tracked>(list: readonly T[], value: T): T[] {
+  const next = list.filter((item) => item.id !== value.id);
+  if (value.deletedAt === null) next.push(value);
+  return next;
+}
+
 /**
- * 三个集合共用的读写钩子。
- * - 只把 deletedAt === null 的记录放进 items（视图用）；
- * - 删除是软删（写 deletedAt），回收站读原始记录；
- * - reload() 用于导入备份 / 回收站操作后整体刷新。
+ * 统一五表状态钩子：
+ * - 首次加载与恢复/回收站全量刷新通过单次 readonly 事务读取全部 5 张表，
+ *   并在一次 React 状态提交中同步更新，消除 5 个并发事务与 5 次重渲染；
+ * - 单条增删改同步刷新 dataRef.current 再提交 state，杜绝连续快速操作读取滞后引用的竞态。
+ */
+export function useAppData() {
+  const [data, setData] = useState<AppCollectionState>({
+    schedules: [],
+    memos: [],
+    moments: [],
+    recordSections: [],
+    recordEntries: [],
+  });
+  const [ready, setReady] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const mounted = useRef(true);
+  const dataRef = useRef<AppCollectionState>(data);
+
+  const commit = useCallback((updater: (prev: AppCollectionState) => AppCollectionState) => {
+    const next = updater(dataRef.current);
+    dataRef.current = next;
+    setData(next);
+  }, []);
+
+  const reloadAll = useCallback(async (): Promise<void> => {
+    try {
+      const raw = await getAllBatch(ALL_STORES);
+      const next: AppCollectionState = {
+        schedules: activeOnly(raw[STORE_SCHEDULES], normalizeSchedule),
+        memos: activeOnly(raw[STORE_MEMOS], normalizeMemo),
+        moments: activeOnly(raw[STORE_MOMENTS], normalizeMoment),
+        recordSections: activeOnly(raw[STORE_RECORD_SECTIONS], normalizeRecordSection),
+        recordEntries: activeOnly(raw[STORE_RECORD_ENTRIES], normalizeRecordEntry),
+      };
+      if (mounted.current) {
+        dataRef.current = next;
+        setData(next);
+        setLoadError(null);
+      }
+    } catch (e) {
+      if (mounted.current) {
+        setLoadError(e instanceof Error ? e.message : '读取本地数据失败');
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    mounted.current = true;
+    void reloadAll().finally(() => {
+      if (mounted.current) setReady(true);
+    });
+    return () => {
+      mounted.current = false;
+    };
+  }, [reloadAll]);
+
+  const saveSchedule = useCallback(
+    async (value: Schedule) => {
+      await putRecord(STORE_SCHEDULES, value);
+      commit((prev) => ({ ...prev, schedules: upsertActive(prev.schedules, value) }));
+    },
+    [commit],
+  );
+
+  const removeSchedule = useCallback(
+    async (id: string) => {
+      const current = dataRef.current.schedules.find((item) => item.id === id);
+      if (!current) return;
+      const now = Date.now();
+      await putRecord(STORE_SCHEDULES, { ...current, deletedAt: now, updatedAt: now });
+      commit((prev) => ({
+        ...prev,
+        schedules: prev.schedules.filter((item) => item.id !== id),
+      }));
+    },
+    [commit],
+  );
+
+  const saveMemo = useCallback(
+    async (value: Memo) => {
+      await putRecord(STORE_MEMOS, value);
+      commit((prev) => ({ ...prev, memos: upsertActive(prev.memos, value) }));
+    },
+    [commit],
+  );
+
+  const removeMemo = useCallback(
+    async (id: string) => {
+      const current = dataRef.current.memos.find((item) => item.id === id);
+      if (!current) return;
+      const now = Date.now();
+      await putRecord(STORE_MEMOS, { ...current, deletedAt: now, updatedAt: now });
+      commit((prev) => ({
+        ...prev,
+        memos: prev.memos.filter((item) => item.id !== id),
+      }));
+    },
+    [commit],
+  );
+
+  const saveMoment = useCallback(
+    async (value: Moment) => {
+      await putRecord(STORE_MOMENTS, value);
+      commit((prev) => ({ ...prev, moments: upsertActive(prev.moments, value) }));
+    },
+    [commit],
+  );
+
+  const removeMoment = useCallback(
+    async (id: string) => {
+      const current = dataRef.current.moments.find((item) => item.id === id);
+      if (!current) return;
+      const now = Date.now();
+      await putRecord(STORE_MOMENTS, { ...current, deletedAt: now, updatedAt: now });
+      commit((prev) => ({
+        ...prev,
+        moments: prev.moments.filter((item) => item.id !== id),
+      }));
+    },
+    [commit],
+  );
+
+  const saveSection = useCallback(
+    async (value: RecordSection) => {
+      await putRecord(STORE_RECORD_SECTIONS, value);
+      commit((prev) => ({
+        ...prev,
+        recordSections: upsertActive(prev.recordSections, value),
+      }));
+    },
+    [commit],
+  );
+
+  /** 原子化软删除分区及其下属记录条目：单事务落盘 + 单次状态更新 */
+  const removeSectionWithEntries = useCallback(
+    async (id: string) => {
+      const section = dataRef.current.recordSections.find((item) => item.id === id);
+      if (!section) return;
+      const now = Date.now();
+      const deletedSection: RecordSection = { ...section, deletedAt: now, updatedAt: now };
+      const deletedChildren: RecordEntry[] = dataRef.current.recordEntries
+        .filter((entry) => entry.sectionId === id)
+        .map((entry) => ({ ...entry, deletedAt: now, updatedAt: now }));
+
+      await runTx([STORE_RECORD_SECTIONS, STORE_RECORD_ENTRIES], (tx) => {
+        tx.objectStore(STORE_RECORD_SECTIONS).put(deletedSection);
+        putMany(tx, STORE_RECORD_ENTRIES, deletedChildren);
+      });
+
+      commit((prev) => ({
+        ...prev,
+        recordSections: prev.recordSections.filter((item) => item.id !== id),
+        recordEntries: prev.recordEntries.filter((entry) => entry.sectionId !== id),
+      }));
+    },
+    [commit],
+  );
+
+  const saveEntry = useCallback(
+    async (value: RecordEntry) => {
+      await putRecord(STORE_RECORD_ENTRIES, value);
+      commit((prev) => ({
+        ...prev,
+        recordEntries: upsertActive(prev.recordEntries, value),
+      }));
+    },
+    [commit],
+  );
+
+  const removeEntry = useCallback(
+    async (id: string) => {
+      const current = dataRef.current.recordEntries.find((item) => item.id === id);
+      if (!current) return;
+      const now = Date.now();
+      await putRecord(STORE_RECORD_ENTRIES, { ...current, deletedAt: now, updatedAt: now });
+      commit((prev) => ({
+        ...prev,
+        recordEntries: prev.recordEntries.filter((item) => item.id !== id),
+      }));
+    },
+    [commit],
+  );
+
+  return {
+    schedules: data.schedules,
+    memos: data.memos,
+    moments: data.moments,
+    recordSections: data.recordSections,
+    recordEntries: data.recordEntries,
+    ready,
+    loadError,
+    reloadAll,
+    saveSchedule,
+    removeSchedule,
+    saveMemo,
+    removeMemo,
+    saveMoment,
+    removeMoment,
+    saveSection,
+    removeSectionWithEntries,
+    saveEntry,
+    removeEntry,
+  };
+}
+
+/**
+ * 保留单集合独立 Hook（供外部/单测兼容调用）
  */
 function useCollection<T extends Tracked>(
   storeName: string,
@@ -79,7 +315,6 @@ function useCollection<T extends Tracked>(
     [storeName, apply],
   );
 
-  /** 软删除：写 deletedAt，进回收站 */
   const remove = useCallback(
     async (id: string) => {
       const current = itemsRef.current.find((item) => item.id === id);
@@ -91,45 +326,11 @@ function useCollection<T extends Tracked>(
     [storeName, apply],
   );
 
-  /**
-   * 只改界面：把这几条从 items 里摘掉（写库由调用方自己在一个事务里做）。
-   * 用于「分区 + 记录一起进回收站」这种需要跨表原子写的场景。
-   */
-  const dropMany = useCallback(
-    (ids: readonly string[]) => {
-      const wanted = new Set(ids);
-      apply(itemsRef.current.filter((item) => !wanted.has(item.id)));
-    },
-    [apply],
-  );
-
-  /**
-   * 批量软删除：一次事务里把这一批都写上 deletedAt，界面上一起消失。
-   * 返回真正改动的条数（不认识的 id 忽略）。
-   */
-  const removeMany = useCallback(
-    async (ids: readonly string[]) => {
-      const wanted = new Set(ids);
-      const targets = itemsRef.current.filter((item) => wanted.has(item.id));
-      if (targets.length === 0) return 0;
-      const now = Date.now();
-      await runTx([storeName], (tx) => {
-        const store = tx.objectStore(storeName);
-        for (const item of targets) {
-          store.put({ ...item, deletedAt: now, updatedAt: now });
-        }
-      });
-      dropMany(targets.map((item) => item.id));
-      return targets.length;
-    },
-    [storeName, dropMany],
-  );
-
-  return { items, ready, loadError, save, remove, removeMany, dropMany, reload };
+  return { items, ready, loadError, save, remove, reload };
 }
 
 export function useSchedules() {
-  const { items, ready, loadError, save, remove, removeMany, reload } = useCollection<Schedule>(
+  const { items, ready, loadError, save, remove, reload } = useCollection<Schedule>(
     STORE_SCHEDULES,
     normalizeSchedule,
   );
@@ -139,13 +340,12 @@ export function useSchedules() {
     loadError,
     saveSchedule: save,
     removeSchedule: remove,
-    removeSchedules: removeMany,
     reloadSchedules: reload,
   };
 }
 
 export function useMemos() {
-  const { items, ready, loadError, save, remove, removeMany, reload } = useCollection<Memo>(
+  const { items, ready, loadError, save, remove, reload } = useCollection<Memo>(
     STORE_MEMOS,
     normalizeMemo,
   );
@@ -155,7 +355,6 @@ export function useMemos() {
     loadError,
     saveMemo: save,
     removeMemo: remove,
-    removeMemos: removeMany,
     reloadMemos: reload,
   };
 }
@@ -176,7 +375,7 @@ export function useMoments() {
 }
 
 export function useRecordSections() {
-  const { items, ready, loadError, save, remove, dropMany, reload } = useCollection<RecordSection>(
+  const { items, ready, loadError, save, remove, reload } = useCollection<RecordSection>(
     STORE_RECORD_SECTIONS,
     normalizeRecordSection,
   );
@@ -186,13 +385,12 @@ export function useRecordSections() {
     loadError,
     saveSection: save,
     removeSection: remove,
-    dropSections: dropMany,
     reloadSections: reload,
   };
 }
 
 export function useRecordEntries() {
-  const { items, ready, loadError, save, remove, dropMany, reload } = useCollection<RecordEntry>(
+  const { items, ready, loadError, save, remove, reload } = useCollection<RecordEntry>(
     STORE_RECORD_ENTRIES,
     normalizeRecordEntry,
   );
@@ -202,7 +400,6 @@ export function useRecordEntries() {
     loadError,
     saveEntry: save,
     removeEntry: remove,
-    dropEntries: dropMany,
     reloadEntries: reload,
   };
 }

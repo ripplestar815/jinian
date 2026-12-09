@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import {
   WEEKDAY_CN,
   addDays,
@@ -63,18 +63,35 @@ export function AllView({
   loading,
   flashId,
 }: Props) {
-  // 从通知进来：把高亮的那一行滚到屏幕中间
+  // 从通知进来：把高亮的那一行滚到屏幕中间。
+  // 冷启动时 IndexedDB 列表可能晚于首帧，等 loading 结束、列表长度变化后再滚一次；
+  // 目标落在「已完成」时先切到对应标签页，渲染出来再居中。
   useEffect(() => {
-    if (!flashId) return;
+    if (!flashId || loading) return;
+    if (completed.some((s) => s.id === flashId) && tab !== 'completed') {
+      onTab('completed');
+    }
     const timer = window.setTimeout(() => {
       document
         .querySelector<HTMLElement>('.row-flash')
         ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    }, 80);
+    }, 120);
     return () => window.clearTimeout(timer);
-  }, [flashId]);
+  }, [flashId, loading, tab, onTab, upcoming.length, expired.length, completed.length]);
   const openTotal = upcoming.length + expired.length;
   const visibleCount = tab === 'open' ? openTotal : completed.length;
+
+  const [query, setQuery] = useState('');
+  const keyword = query.trim().toLowerCase();
+  const filtering = keyword.length > 0;
+  const matchSchedule = (s: Schedule) =>
+    s.title.toLowerCase().includes(keyword) || s.details.toLowerCase().includes(keyword);
+  const filteredUpcoming = filtering ? upcoming.filter(matchSchedule) : upcoming;
+  const filteredExpired = filtering ? expired.filter(matchSchedule) : expired;
+  const filteredCompleted = filtering ? completed.filter(matchSchedule) : completed;
+  const hasAny = openTotal + completed.length > 0;
+  const pendingMatches = filteredUpcoming.length + filteredExpired.length;
+  const searchEmptyText = `没有找到包含「${query.trim()}」的日程`;
 
   const renderOpenRow = (s: Schedule) => {
     const isDaily = s.completionMode === 'daily';
@@ -210,8 +227,38 @@ export function AllView({
         </button>
       </div>
 
+      {hasAny ? (
+        <div className="search-bar">
+          <input
+            type="search"
+            className="text-input search-input"
+            placeholder="搜索标题或说明…"
+            aria-label="搜索日程"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          {query ? (
+            <button
+              type="button"
+              className="search-clear"
+              aria-label="清空搜索"
+              onClick={() => setQuery('')}
+            >
+              ✕
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
       {tab === 'open' ? (
-        !loading && openTotal === 0 ? (
+        filtering && pendingMatches === 0 ? (
+          <div className="empty">
+            <p className="empty-text">{searchEmptyText}</p>
+            <button type="button" className="btn-ghost" onClick={() => setQuery('')}>
+              清空搜索
+            </button>
+          </div>
+        ) : !loading && openTotal === 0 ? (
           <div className="empty">
             <p className="empty-text">还没有待办日程</p>
             <button type="button" className="btn-ghost" onClick={onNew}>
@@ -224,18 +271,25 @@ export function AllView({
               <span className="zone-name">待办</span>
               <span className="zone-note">按紧急程度排序</span>
             </div>
-            <BandGroups items={upcoming} renderRow={renderOpenRow} />
-            {expired.length > 0 ? (
+            <BandGroups items={filteredUpcoming} renderRow={renderOpenRow} />
+            {filteredExpired.length > 0 ? (
               <section className="group">
                 <header className="group-head" data-band="expired">
                   <span className="group-name">已过期</span>
-                  <span className="group-count">{expired.length} 条</span>
+                  <span className="group-count">{filteredExpired.length} 条</span>
                 </header>
-                <div className="group-body">{expired.map(renderOpenRow)}</div>
+                <div className="group-body">{filteredExpired.map(renderOpenRow)}</div>
               </section>
             ) : null}
           </section>
         )
+      ) : filtering && filteredCompleted.length === 0 ? (
+        <div className="empty">
+          <p className="empty-text">{searchEmptyText}</p>
+          <button type="button" className="btn-ghost" onClick={() => setQuery('')}>
+            清空搜索
+          </button>
+        </div>
       ) : !loading && completed.length === 0 ? (
         <div className="empty">
           <p className="empty-text">还没有已完成的日程</p>
@@ -246,10 +300,10 @@ export function AllView({
             <span className="zone-name">已完成</span>
             <div className="zone-head-tools">
               <span className="zone-note">按完成时间排序</span>
-              <ClearCompleted count={completed.length} onConfirm={onClearCompleted} />
+              <ClearCompleted count={filteredCompleted.length} onConfirm={onClearCompleted} />
             </div>
           </div>
-          <div className="list">{completed.map(renderCompletedRow)}</div>
+          <div className="list">{filteredCompleted.map(renderCompletedRow)}</div>
         </section>
       )}
     </>

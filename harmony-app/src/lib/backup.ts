@@ -1,5 +1,6 @@
 import {
-  getAll,
+  getAllBatch,
+  putMany,
   runTx,
   STORE_MEMOS,
   STORE_MOMENTS,
@@ -26,6 +27,14 @@ export const BACKUP_VERSION = 3;
 
 /** 80MB 上限：超过基本是选错文件，先在解析前挡住，别把页面内存打爆 */
 const MAX_TEXT_LENGTH = 80 * 1024 * 1024;
+
+const DATA_STORES = [
+  STORE_SCHEDULES,
+  STORE_MEMOS,
+  STORE_MOMENTS,
+  STORE_RECORD_SECTIONS,
+  STORE_RECORD_ENTRIES,
+] as const;
 
 export interface BackupSettings {
   theme?: string;
@@ -60,6 +69,11 @@ export interface RestorePreview {
   recordSections: MergeStats;
   recordEntries: MergeStats;
   total: MergeStats;
+}
+
+export interface RestorePlan {
+  preview: RestorePreview;
+  changed: BackupData;
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -136,28 +150,45 @@ export function parseBackup(text: string): BackupPayload {
   };
 }
 
-/** 读取本机全部记录（含回收站），用于合并 */
+/** 单次只读事务读取本机全部记录（含回收站），用于合并 */
 export async function collectLocal(): Promise<BackupData> {
-  const [schedules, memos, moments, recordSections, recordEntries] = await Promise.all([
-    getAll<unknown>(STORE_SCHEDULES),
-    getAll<unknown>(STORE_MEMOS),
-    getAll<unknown>(STORE_MOMENTS),
-    getAll<unknown>(STORE_RECORD_SECTIONS),
-    getAll<unknown>(STORE_RECORD_ENTRIES),
-  ]);
+  const raw = await getAllBatch(DATA_STORES);
   return {
-    schedules: schedules.map(normalizeSchedule),
-    memos: memos.map(normalizeMemo),
-    moments: moments.map(normalizeMoment),
-    recordSections: recordSections.map(normalizeRecordSection),
-    recordEntries: recordEntries.map(normalizeRecordEntry),
+    schedules: raw[STORE_SCHEDULES].map(normalizeSchedule),
+    memos: raw[STORE_MEMOS].map(normalizeMemo),
+    moments: raw[STORE_MOMENTS].map(normalizeMoment),
+    recordSections: raw[STORE_RECORD_SECTIONS].map(normalizeRecordSection),
+    recordEntries: raw[STORE_RECORD_ENTRIES].map(normalizeRecordEntry),
   };
+}
+
+function diffByUpdatedAt<T extends { id: string; updatedAt: number }>(
+  before: readonly T[],
+  merged: readonly T[],
+): T[] {
+  const beforeMap = new Map(before.map((row) => [row.id, row.updatedAt]));
+  return merged.filter((row) => beforeMap.get(row.id) !== row.updatedAt);
+}
+
+/** 构造 id → updatedAt 版本表；恢复时基于它比对哪些行需要落盘 */
+export function versionMapOf<T extends { id: string; updatedAt: number }>(
+  rows: readonly T[],
+): Map<string, number> {
+  return new Map(rows.map((row) => [row.id, row.updatedAt]));
+}
+
+/** 纯检查：返回 updatedAt 与版本表不一致的行，不修改版本表本身 */
+export function changedRows<T extends { id: string; updatedAt: number }>(
+  before: ReadonlyMap<string, number>,
+  merged: readonly T[],
+): T[] {
+  return merged.filter((row) => before.get(row.id) !== row.updatedAt);
 }
 
 function summarize(
   local: BackupData,
   payload: BackupData,
-): { merged: BackupData; preview: RestorePreview } {
+): { merged: BackupData; changed: BackupData; preview: RestorePreview } {
   const schedules = mergeRecords(local.schedules, payload.schedules);
   const memos = mergeRecords(local.memos, payload.memos);
   const moments = mergeRecords(local.moments, payload.moments);
@@ -174,6 +205,13 @@ function summarize(
       recordSections: recordSections.items,
       recordEntries: recordEntries.items,
     },
+    changed: {
+      schedules: diffByUpdatedAt(local.schedules, schedules.items),
+      memos: diffByUpdatedAt(local.memos, memos.items),
+      moments: diffByUpdatedAt(local.moments, moments.items),
+      recordSections: diffByUpdatedAt(local.recordSections, recordSections.items),
+      recordEntries: diffByUpdatedAt(local.recordEntries, recordEntries.items),
+    },
     preview: {
       schedules: schedules.stats,
       memos: memos.stats,
@@ -185,41 +223,41 @@ function summarize(
   };
 }
 
-/** 只算不改：先给用户看会新增/更新/删除多少条 */
-export async function previewRestore(payload: BackupPayload): Promise<RestorePreview> {
+/** 预演计算并返回预演统计 + 增量变更集，供确认恢复时直接复用来消除二次读库 */
+export async function planRestore(payload: BackupPayload): Promise<RestorePlan> {
   const local = await collectLocal();
-  return summarize(local, payload).preview;
+  const { changed, preview } = summarize(local, payload);
+  return { preview, changed };
 }
 
-/**
- * 真正写入：五张表一个事务，中途失败整体回滚。
- * 只写 updatedAt 真的变了的行——恢复一份和本机几乎一样的备份时，
- * 不会把上千条记录（含照片 base64）再原样写一遍。
- */
-export async function applyRestore(payload: BackupPayload): Promise<RestorePreview> {
-  const local = await collectLocal();
-  const { merged, preview } = summarize(local, payload);
-  const versions = versionMapsOf(local);
-  const changed = changedRowsOf(versions, merged);
-  const totalChanged = Object.values(changed).reduce((sum, rows) => sum + rows.length, 0);
+/** 只算不改：先给用户看会新增/更新/删除多少条 */
+export async function previewRestore(payload: BackupPayload): Promise<RestorePreview> {
+  const { preview } = await planRestore(payload);
+  return preview;
+}
 
-  if (totalChanged > 0) {
-    await runTx(
-      [
-        STORE_SCHEDULES,
-        STORE_MEMOS,
-        STORE_MOMENTS,
-        STORE_RECORD_SECTIONS,
-        STORE_RECORD_ENTRIES,
-      ],
-      (tx) => {
-        for (const row of changed.schedules) tx.objectStore(STORE_SCHEDULES).put(row);
-        for (const row of changed.memos) tx.objectStore(STORE_MEMOS).put(row);
-        for (const row of changed.moments) tx.objectStore(STORE_MOMENTS).put(row);
-        for (const row of changed.recordSections) tx.objectStore(STORE_RECORD_SECTIONS).put(row);
-        for (const row of changed.recordEntries) tx.objectStore(STORE_RECORD_ENTRIES).put(row);
-      },
-    );
+/** 真正写入：五张表一个事务，仅落盘变化行；可传入预演阶段已算好的 plan 避免二次扫库 */
+export async function applyRestore(
+  payload: BackupPayload,
+  precomputed?: RestorePlan,
+): Promise<RestorePreview> {
+  const { changed, preview } = precomputed ?? (await planRestore(payload));
+
+  if (
+    changed.schedules.length +
+      changed.memos.length +
+      changed.moments.length +
+      changed.recordSections.length +
+      changed.recordEntries.length >
+    0
+  ) {
+    await runTx([...DATA_STORES], (tx) => {
+      putMany(tx, STORE_SCHEDULES, changed.schedules);
+      putMany(tx, STORE_MEMOS, changed.memos);
+      putMany(tx, STORE_MOMENTS, changed.moments);
+      putMany(tx, STORE_RECORD_SECTIONS, changed.recordSections);
+      putMany(tx, STORE_RECORD_ENTRIES, changed.recordEntries);
+    });
   }
 
   return preview;
@@ -239,10 +277,9 @@ export function formatSize(chars: number): string {
 export interface BackupChunk {
   name: string;
   payload: BackupPayload;
-  /**
-   * 已经拼好的 JSON 文本。记录片段在切分时各自序列化过一次，这里只是拼接，
-   * 导出时直接用 text，不要再对 payload 做一次全量 stringify（照片 base64 很占内存）。
-   */
+  /** 预序列化的 JSON 字符串：分片阶段已计算单条序列化，直接拼接避免二次全量 stringify 大图 */
+  jsonText?: string;
+  /** 与 jsonText 同值的别名，供调用方统一用 text 读取 */
   text: string;
   /** 估算的 JSON 字符数（base64 照片占大头） */
   size: number;
@@ -256,8 +293,7 @@ type ChunkRecord = Schedule | Memo | Moment | RecordEntry;
 interface ChunkItem {
   kind: ChunkKind;
   record: ChunkRecord;
-  /** 这条记录的 JSON 片段，只序列化这一次 */
-  text: string;
+  serialized: string;
   size: number;
 }
 
@@ -270,6 +306,11 @@ interface YearBucket {
 
 const CHUNK_OVERHEAD = 400;
 
+function serializeItem(value: unknown): { serialized: string; size: number } {
+  const serialized = JSON.stringify(value);
+  return { serialized, size: serialized.length + 2 };
+}
+
 function yearOfDate(iso: string, fallbackMs: number): string {
   if (typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso.slice(0, 4);
   return toISO(new Date(fallbackMs)).slice(0, 4);
@@ -279,48 +320,34 @@ function yearOfTimestamp(ms: number): string {
   return toISO(new Date(ms)).slice(0, 4);
 }
 
-/** 一条记录拆成 JSON 片段 + 估算体积，序列化只做这一次 */
-function pieceOf(kind: ChunkKind, record: ChunkRecord): ChunkItem {
-  const text = JSON.stringify(record);
-  return { kind, record, text, size: text.length + 2 };
-}
-
-/**
- * 把分片拼成 JSON 文本。
- * 各条记录是 JSON.stringify 出来的完整片段，这里只做拼接，所以不会二次转义；
- * 字段顺序和 BackupPayload 保持一致，解析回来与 payload 等价。
- */
-function chunkText(
-  input: { deviceId: string; deviceName: string; settings?: BackupSettings },
-  exportedAt: string,
-  chunk: BackupPayload['chunk'],
-  items: ChunkItem[],
-  sectionsText: string[],
-  includeSettings: boolean,
+/** 直接复用已序列化的记录片段拼接完整 JSON，避免大图 base64 二次 stringify */
+function assembleChunkJson(
+  payload: BackupPayload,
+  sectionsJson: string,
+  scheduleParts: string[],
+  memoParts: string[],
+  momentParts: string[],
+  entryParts: string[],
 ): string {
-  const rowsOf = (kind: ChunkKind): string =>
-    items
-      .filter((item) => item.kind === kind)
-      .map((item) => item.text)
-      .join(',');
-  const head =
-    `{"app":${JSON.stringify(BACKUP_APP)},"version":${BACKUP_VERSION}` +
-    `,"exportedAt":${JSON.stringify(exportedAt)}` +
-    `,"deviceId":${JSON.stringify(input.deviceId)}` +
-    `,"deviceName":${JSON.stringify(input.deviceName)}`;
-  const settings =
-    includeSettings && input.settings !== undefined
-      ? `,"settings":${JSON.stringify(input.settings)}`
-      : '';
-  const meta = chunk ? `,"chunk":${JSON.stringify(chunk)}` : '';
-  return (
-    `${head},"schedules":[${rowsOf('schedules')}]` +
-    `,"memos":[${rowsOf('memos')}]` +
-    `,"moments":[${rowsOf('moments')}]` +
-    `,"recordSections":[${sectionsText.join(',')}]` +
-    `,"recordEntries":[${rowsOf('recordEntries')}]` +
-    `${settings}${meta}}`
-  );
+  const fields: string[] = [
+    `"app":${JSON.stringify(payload.app)}`,
+    `"version":${payload.version}`,
+    `"exportedAt":${JSON.stringify(payload.exportedAt)}`,
+    `"deviceId":${JSON.stringify(payload.deviceId)}`,
+    `"deviceName":${JSON.stringify(payload.deviceName)}`,
+    `"schedules":[${scheduleParts.join(',')}]`,
+    `"memos":[${memoParts.join(',')}]`,
+    `"moments":[${momentParts.join(',')}]`,
+    `"recordSections":${sectionsJson}`,
+    `"recordEntries":[${entryParts.join(',')}]`,
+  ];
+  if (payload.settings !== undefined) {
+    fields.push(`"settings":${JSON.stringify(payload.settings)}`);
+  }
+  if (payload.chunk !== undefined) {
+    fields.push(`"chunk":${JSON.stringify(payload.chunk)}`);
+  }
+  return `{${fields.join(',')}}`;
 }
 
 /**
@@ -340,8 +367,8 @@ export function splitBackup(
   const maxBytes = Math.max(1024, Math.floor(options.maxBytes ?? CHUNK_MAX_BYTES));
   const today = options.today ?? toISO(new Date());
   const exportedAt = new Date().toISOString();
-  const sectionsText = input.recordSections.map((record) => JSON.stringify(record));
-  const sectionsSize = sectionsText.reduce((sum, text) => sum + text.length + 2, 0);
+  const sectionsJson = JSON.stringify(input.recordSections);
+  const sectionsSize = sectionsJson.length;
 
   const buckets = new Map<string, YearBucket>();
   const bucketOf = (year: string): YearBucket => {
@@ -366,13 +393,14 @@ export function splitBackup(
     bucketOf(yearOfDate(record.date, record.createdAt)).recordEntries.push(record);
   }
 
-  const makePayload = (
+  const buildChunkEntry = (
+    name: string,
     year: string | null,
     items: ChunkItem[],
     index: number,
     count: number,
     includeSettings: boolean,
-  ): BackupPayload => {
+  ): BackupChunk => {
     const payload: BackupPayload = {
       app: BACKUP_APP,
       version: BACKUP_VERSION,
@@ -386,14 +414,43 @@ export function splitBackup(
       recordEntries: [],
       settings: includeSettings ? input.settings : undefined,
     };
+    const scheduleParts: string[] = [];
+    const memoParts: string[] = [];
+    const momentParts: string[] = [];
+    const entryParts: string[] = [];
+
     for (const item of items) {
-      if (item.kind === 'schedules') payload.schedules.push(item.record as Schedule);
-      else if (item.kind === 'memos') payload.memos.push(item.record as Memo);
-      else if (item.kind === 'moments') payload.moments.push(item.record as Moment);
-      else payload.recordEntries.push(item.record as RecordEntry);
+      if (item.kind === 'schedules') {
+        payload.schedules.push(item.record as Schedule);
+        scheduleParts.push(item.serialized);
+      } else if (item.kind === 'memos') {
+        payload.memos.push(item.record as Memo);
+        memoParts.push(item.serialized);
+      } else if (item.kind === 'moments') {
+        payload.moments.push(item.record as Moment);
+        momentParts.push(item.serialized);
+      } else {
+        payload.recordEntries.push(item.record as RecordEntry);
+        entryParts.push(item.serialized);
+      }
     }
     if (year !== null) payload.chunk = { year, index, count };
-    return payload;
+    const jsonText = assembleChunkJson(
+      payload,
+      sectionsJson,
+      scheduleParts,
+      memoParts,
+      momentParts,
+      entryParts,
+    );
+    return {
+      name,
+      payload,
+      jsonText,
+      text: jsonText,
+      size: jsonText.length,
+      year,
+    };
   };
 
   const chunks: BackupChunk[] = [];
@@ -403,16 +460,16 @@ export function splitBackup(
     const bucket = buckets.get(year) as YearBucket;
     const items: ChunkItem[] = [];
     for (const record of bucket.schedules) {
-      items.push(pieceOf('schedules', record));
+      items.push({ kind: 'schedules', record, ...serializeItem(record) });
     }
     for (const record of bucket.memos) {
-      items.push(pieceOf('memos', record));
+      items.push({ kind: 'memos', record, ...serializeItem(record) });
     }
     for (const record of bucket.moments) {
-      items.push(pieceOf('moments', record));
+      items.push({ kind: 'moments', record, ...serializeItem(record) });
     }
     for (const record of bucket.recordEntries) {
-      items.push(pieceOf('recordEntries', record));
+      items.push({ kind: 'recordEntries', record, ...serializeItem(record) });
     }
 
     const baseSize = sectionsSize + CHUNK_OVERHEAD;
@@ -432,31 +489,28 @@ export function splitBackup(
     if (current.length > 0) parts.push(current);
 
     parts.forEach((part, partIndex) => {
-      const partSize = part.reduce((sum, item) => sum + item.size, baseSize);
-      const includeSettings = chunks.length === 0;
-      const meta = { year, index: partIndex + 1, count: parts.length };
-      chunks.push({
-        name:
-          parts.length === 1
-            ? `jinian-backup-${year}.json`
-            : `jinian-backup-${year}-${partIndex + 1}.json`,
-        payload: makePayload(year, part, partIndex + 1, parts.length, includeSettings),
-        text: chunkText(input, exportedAt, meta, part, sectionsText, includeSettings),
-        size: partSize,
-        year,
-      });
+      const fileName =
+        parts.length === 1
+          ? `jinian-backup-${year}.json`
+          : `jinian-backup-${year}-${partIndex + 1}.json`;
+      chunks.push(
+        buildChunkEntry(
+          fileName,
+          year,
+          part,
+          partIndex + 1,
+          parts.length,
+          chunks.length === 0,
+        ),
+      );
     });
   }
 
   // 完全没有记录时也导出一份空备份，保留分区和设置
   if (chunks.length === 0) {
-    chunks.push({
-      name: `jinian-backup-${today}.json`,
-      payload: makePayload(null, [], 0, 1, true),
-      text: chunkText(input, exportedAt, undefined, [], sectionsText, true),
-      size: sectionsSize + CHUNK_OVERHEAD,
-      year: null,
-    });
+    chunks.push(
+      buildChunkEntry(`jinian-backup-${today}.json`, null, [], 0, 1, true),
+    );
   }
 
   return chunks;
@@ -468,52 +522,18 @@ export interface RestoreSequenceSummary {
   settings?: BackupSettings;
 }
 
-interface Versioned {
-  id: string;
-  updatedAt: number;
-}
-
-/** 五张表各自的 id → updatedAt 版本表，合并时用它判断哪些行真的变了 */
-export interface VersionMaps {
-  schedules: Map<string, number>;
-  memos: Map<string, number>;
-  moments: Map<string, number>;
-  recordSections: Map<string, number>;
-  recordEntries: Map<string, number>;
-}
-
-export function versionMapOf<T extends Versioned>(rows: readonly T[]): Map<string, number> {
-  const map = new Map<string, number>();
-  for (const row of rows) map.set(row.id, row.updatedAt);
-  return map;
-}
-
-export function versionMapsOf(data: BackupData): VersionMaps {
-  return {
-    schedules: versionMapOf(data.schedules),
-    memos: versionMapOf(data.memos),
-    moments: versionMapOf(data.moments),
-    recordSections: versionMapOf(data.recordSections),
-    recordEntries: versionMapOf(data.recordEntries),
-  };
-}
-
-/** 合并结果里真正需要写回的行：本机没有这条，或者 updatedAt 变了 */
-export function changedRows<T extends Versioned>(
-  versions: Map<string, number>,
+function diffAndSyncVersionMap<T extends { id: string; updatedAt: number }>(
+  versionMap: Map<string, number>,
   merged: readonly T[],
 ): T[] {
-  return merged.filter((row) => versions.get(row.id) !== row.updatedAt);
-}
-
-function changedRowsOf(versions: VersionMaps, merged: BackupData) {
-  return {
-    schedules: changedRows(versions.schedules, merged.schedules),
-    memos: changedRows(versions.memos, merged.memos),
-    moments: changedRows(versions.moments, merged.moments),
-    recordSections: changedRows(versions.recordSections, merged.recordSections),
-    recordEntries: changedRows(versions.recordEntries, merged.recordEntries),
-  };
+  const changed: T[] = [];
+  for (const row of merged) {
+    if (versionMap.get(row.id) !== row.updatedAt) {
+      versionMap.set(row.id, row.updatedAt);
+      changed.push(row);
+    }
+  }
+  return changed;
 }
 
 /**
@@ -532,9 +552,16 @@ export async function importBackupSequence(
     recordSections: local.recordSections.slice(),
     recordEntries: local.recordEntries.slice(),
   };
-  // 版本表整个导入过程只建一次，每导完一份只把改过的行的 updatedAt 更新进去，
-  // 避免「每份分片都把全部记录扫一遍建 Map」的 O(记录数 × 分片数)
-  const versions = versionMapsOf(local);
+
+  // 持久维护各表 id -> updatedAt 版本映射，避免每个分片重建 Map
+  const versions = {
+    schedules: new Map(state.schedules.map((row) => [row.id, row.updatedAt])),
+    memos: new Map(state.memos.map((row) => [row.id, row.updatedAt])),
+    moments: new Map(state.moments.map((row) => [row.id, row.updatedAt])),
+    recordSections: new Map(state.recordSections.map((row) => [row.id, row.updatedAt])),
+    recordEntries: new Map(state.recordEntries.map((row) => [row.id, row.updatedAt])),
+  };
+
   const stats = {
     schedules: emptyStats(),
     memos: emptyStats(),
@@ -555,39 +582,27 @@ export async function importBackupSequence(
     const sectionResult = mergeRecords(state.recordSections, payload.recordSections);
     const entryResult = mergeRecords(state.recordEntries, payload.recordEntries);
 
-    const changed = changedRowsOf(versions, {
-      schedules: scheduleResult.items,
-      memos: memoResult.items,
-      moments: momentResult.items,
-      recordSections: sectionResult.items,
-      recordEntries: entryResult.items,
-    });
+    const changedSchedules = diffAndSyncVersionMap(versions.schedules, scheduleResult.items);
+    const changedMemos = diffAndSyncVersionMap(versions.memos, memoResult.items);
+    const changedMoments = diffAndSyncVersionMap(versions.moments, momentResult.items);
+    const changedSections = diffAndSyncVersionMap(versions.recordSections, sectionResult.items);
+    const changedEntries = diffAndSyncVersionMap(versions.recordEntries, entryResult.items);
 
-    if (Object.values(changed).some((rows) => rows.length > 0)) {
-      await runTx(
-        [
-          STORE_SCHEDULES,
-          STORE_MEMOS,
-          STORE_MOMENTS,
-          STORE_RECORD_SECTIONS,
-          STORE_RECORD_ENTRIES,
-        ],
-        (tx) => {
-          for (const row of changed.schedules) tx.objectStore(STORE_SCHEDULES).put(row);
-          for (const row of changed.memos) tx.objectStore(STORE_MEMOS).put(row);
-          for (const row of changed.moments) tx.objectStore(STORE_MOMENTS).put(row);
-          for (const row of changed.recordSections) tx.objectStore(STORE_RECORD_SECTIONS).put(row);
-          for (const row of changed.recordEntries) tx.objectStore(STORE_RECORD_ENTRIES).put(row);
-        },
-      );
-      // 写成功的行就是新版本，下一份分片拿它做比较
-      for (const row of changed.schedules) versions.schedules.set(row.id, row.updatedAt);
-      for (const row of changed.memos) versions.memos.set(row.id, row.updatedAt);
-      for (const row of changed.moments) versions.moments.set(row.id, row.updatedAt);
-      for (const row of changed.recordSections) {
-        versions.recordSections.set(row.id, row.updatedAt);
-      }
-      for (const row of changed.recordEntries) versions.recordEntries.set(row.id, row.updatedAt);
+    if (
+      changedSchedules.length +
+        changedMemos.length +
+        changedMoments.length +
+        changedSections.length +
+        changedEntries.length >
+      0
+    ) {
+      await runTx([...DATA_STORES], (tx) => {
+        putMany(tx, STORE_SCHEDULES, changedSchedules);
+        putMany(tx, STORE_MEMOS, changedMemos);
+        putMany(tx, STORE_MOMENTS, changedMoments);
+        putMany(tx, STORE_RECORD_SECTIONS, changedSections);
+        putMany(tx, STORE_RECORD_ENTRIES, changedEntries);
+      });
     }
 
     state.schedules = scheduleResult.items;
