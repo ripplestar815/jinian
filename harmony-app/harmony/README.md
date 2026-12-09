@@ -121,8 +121,8 @@ hdc shell hilog | Select-String "QuickDO|ArkWeb|TypeError"
 3. 图标：`AppScope/resources/base/media/app_icon.png`（1024）、`entry/.../media/icon.png`、`startIcon.png`。三个文件都由 `harmony-app/assets/app-icon.png` 经 `python scripts/make-icons.py` 生成，换图标改源图再跑脚本即可（1024 那张不进 rawfile，WebView 里只用 192 / 512）。
 4. 应用名：`AppScope/resources/base/element/string.json` 的 `app_name`。
 5. 权限：`entry/src/main/module.json5` 只声明 `ohos.permission.PUBLISH_AGENT_REMINDER`（带 `usedScene`）。**不要加回 `ohos.permission.INTERNET`**：WebView 只加载 rawfile 里的本地资源，去掉网络权限后功能完全正常，且应用可以按「单机、不联网」声明。
-6. 隐私政策：应用内「设置 → 关于 → 隐私政策」可离线查看（内容来自 `harmony-app/src/lib/privacy.ts`，与 `docs/privacy.html` 一致，上架前把 `STORE_CONTACT` 换成真实邮箱）。
-7. 调试入口：「发测试提醒」藏在**连点版本号 7 次**之后（`SettingsView.tsx` 的 `debugMode`），正常界面与截图里看不到；上架材料见仓库根目录 `docs/`。
+6. 应用内「设置 → 关于 → 隐私政策」可离线查看政策，内容由 `harmony-app/src/lib/privacy.ts` 提供。仓库也提供[隐私政策全文](../../docs/隐私政策.md)。
+7. 在设置页连点版本号 7 次，可打开「发测试提醒」调试入口（`SettingsView.tsx` 的 `debugMode`）。
 
 ## 已知限制（V1.3）
 
