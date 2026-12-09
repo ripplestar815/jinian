@@ -16,6 +16,7 @@ import type { CompletionMode, Priority, Schedule } from '../types';
 import { newId } from '../lib/id';
 import { isNativePlatform } from '../lib/platform/env';
 import { describeReminder, reminderSlotOf } from '../lib/reminders';
+import { buildScheduleDetail } from '../lib/schedule-detail';
 
 interface Draft {
   id: string | null;
@@ -134,13 +135,22 @@ export function ScheduleSheet({
   const titleRef = useRef<HTMLInputElement | null>(null);
   const startRef = useRef<HTMLInputElement | null>(null);
   const durationRef = useRef<HTMLInputElement | null>(null);
+  const editButtonRef = useRef<HTMLButtonElement | null>(null);
   const isCreate = !initial;
+  /** 点开已有的日程先看详情，点「编辑」才进表单（和随感预览一致） */
+  const [mode, setMode] = useState<'view' | 'edit'>(() => (initial ? 'view' : 'edit'));
+  const viewing = !isCreate && mode === 'view';
+  const detail = useMemo(
+    () => (viewing && initial ? buildScheduleDetail(initial, today) : null),
+    [viewing, initial, today],
+  );
 
   useEffect(() => {
-    DRAFTS.set(key, draft);
-  }, [key, draft]);
+    // 只看详情不往草稿缓存里写，免得把打开时的快照留成后续「编辑」的旧值
+    if (!viewing) DRAFTS.set(key, draft);
+  }, [key, draft, viewing]);
 
-  useDialogFocus(sheetRef, isCreate ? rawRef : titleRef);
+  useDialogFocus(sheetRef, viewing ? editButtonRef : isCreate ? rawRef : titleRef);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -339,6 +349,180 @@ export function ScheduleSheet({
 
   const weekdayChip = nextWeekday(today, 6, 1);
 
+  // 详情：只读。要改再点「编辑」进编辑表单，避免点开一条日程就被塞进输入态
+  if (viewing && initial && detail) {
+    const progressPercent = detail.progress
+      ? Math.min(100, Math.round((detail.progress.done / detail.progress.total) * 100))
+      : 0;
+
+    return (
+      <>
+        <div className="backdrop" onClick={onClose} />
+        <section
+          ref={sheetRef}
+          className="sheet schedule-view"
+          role="dialog"
+          aria-modal="true"
+          aria-label="查看日程"
+        >
+          <div className="sheet-head">
+            <span className="sheet-title">日程详情</span>
+            <div className="sheet-head-actions">
+              <button type="button" className="sheet-close" onClick={onClose} aria-label="关闭">
+                ✕
+              </button>
+            </div>
+          </div>
+
+          <div className="sheet-body schedule-view-body">
+            <div className="sv-hero">
+              <h2 className="sv-title">{initial.title}</h2>
+              <p className="sv-status" data-tone={detail.status.tone}>
+                <span className="sv-status-mark" aria-hidden="true" />
+                <span className="sv-status-label">{detail.status.label}</span>
+                <span className="sv-status-detail">{detail.status.detail}</span>
+              </p>
+            </div>
+
+            <section className="sv-block">
+              <h3 className="sv-head">详细说明</h3>
+              {initial.details.trim() ? (
+                <p className="sv-text">{initial.details}</p>
+              ) : (
+                <p className="sv-text is-empty">没有写详细说明。</p>
+              )}
+            </section>
+
+            <section className="sv-block">
+              <h3 className="sv-head">时间</h3>
+              <dl className="sv-kv">
+                <div className="sv-kv-row">
+                  <dt>开始</dt>
+                  <dd>{detail.startText}</dd>
+                </div>
+                {detail.endText ? (
+                  <div className="sv-kv-row">
+                    <dt>结束</dt>
+                    <dd>{detail.endText}</dd>
+                  </div>
+                ) : null}
+                <div className="sv-kv-row">
+                  <dt>持续</dt>
+                  <dd>{detail.durationText}</dd>
+                </div>
+              </dl>
+            </section>
+
+            <section className="sv-block">
+              <h3 className="sv-head">完成</h3>
+              <dl className="sv-kv">
+                <div className="sv-kv-row">
+                  <dt>方式</dt>
+                  <dd>{detail.modeText}</dd>
+                </div>
+                {detail.progress ? (
+                  <div className="sv-kv-row">
+                    <dt>打卡</dt>
+                    <dd>
+                      已打卡 {detail.progress.done}/{detail.progress.total} 天
+                    </dd>
+                  </div>
+                ) : null}
+              </dl>
+              {detail.progress ? (
+                <div
+                  className="sv-progress"
+                  role="img"
+                  aria-label={`打卡进度 ${detail.progress.done}/${detail.progress.total} 天`}
+                >
+                  <span className="sv-progress-track">
+                    <span className="sv-progress-fill" style={{ width: `${progressPercent}%` }} />
+                  </span>
+                  <span className="sv-progress-text">{progressPercent}%</span>
+                </div>
+              ) : null}
+            </section>
+
+            <section className="sv-block">
+              <h3 className="sv-head">紧急程度</h3>
+              <p
+                className="lv-current"
+                style={{ '--lv': levelVar(initial.priority) } as CSSProperties}
+              >
+                <span className="lv-current-mark" aria-hidden="true" />
+                <span>
+                  {initial.priority} 级 · {PRIORITY_LABEL[initial.priority]} · 归入「
+                  {bandNameOf(initial.priority)}」分区
+                </span>
+              </p>
+            </section>
+
+            <section className="sv-block">
+              <h3 className="sv-head">提醒</h3>
+              <dl className="sv-kv">
+                <div className="sv-kv-row">
+                  <dt>状态</dt>
+                  <dd>{initial.reminder.enabled ? '已开启' : '关闭'}</dd>
+                </div>
+                {initial.reminder.enabled ? (
+                  <div className="sv-kv-row">
+                    <dt>时间</dt>
+                    <dd>{detail.reminderText}</dd>
+                  </div>
+                ) : null}
+                {detail.nextReminderText ? (
+                  <div className="sv-kv-row">
+                    <dt>下一次</dt>
+                    <dd>{detail.nextReminderText}</dd>
+                  </div>
+                ) : null}
+              </dl>
+              {!reminderNative ? (
+                <p className="hint">网页版没有系统通知，提醒只在手机 App 里生效。</p>
+              ) : null}
+              {initial.reminder.enabled && !detail.nextReminderText ? (
+                <p className="hint">
+                  {initial.completedAt !== null
+                    ? '这条日程已完成，不会再提醒。'
+                    : '提醒时间已经过去，不会再提醒。'}
+                </p>
+              ) : null}
+            </section>
+
+            <p className="sv-foot">
+              创建于 {detail.createdAtText}
+              {detail.updatedAtText !== detail.createdAtText
+                ? ` · 最后修改 ${detail.updatedAtText}`
+                : ''}
+            </p>
+          </div>
+
+          <div className="save-bar schedule-view-bar">
+            <button
+              ref={editButtonRef}
+              type="button"
+              className="btn-primary"
+              onClick={() => setMode('edit')}
+            >
+              编辑
+            </button>
+            {saveError ? <p className="err">{saveError}</p> : null}
+            <div className="sheet-actions">
+              <button type="button" className="btn-danger" onClick={handleDelete} disabled={saving}>
+                {confirmDelete ? '再次点击确认删除' : '删除这条日程'}
+              </button>
+              {confirmDelete ? (
+                <button type="button" className="btn-plain" onClick={() => setConfirmDelete(false)}>
+                  取消
+                </button>
+              ) : null}
+            </div>
+          </div>
+        </section>
+      </>
+    );
+  }
+
   return (
     <>
       <div className="backdrop" onClick={onClose} />
@@ -440,7 +624,7 @@ export function ScheduleSheet({
               placeholder="地点、要带的东西、链接…"
               onChange={(e) => setDraft((d) => ({ ...d, details: e.target.value }))}
             />
-            <p className="hint">保存后点开这条日程即可查看和修改。</p>
+            <p className="hint">保存后点开这条日程即可查看详情，需要修改时点「编辑」。</p>
           </div>
         </section>
 

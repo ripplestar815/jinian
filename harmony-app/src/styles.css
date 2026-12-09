@@ -2738,6 +2738,169 @@ details.reminder > summary::-webkit-details-marker {
   margin-top: 12px;
 }
 
+/* ---------- 日程 · 详情（点开先看，再点「编辑」） ---------- */
+
+.schedule-view-body {
+  padding-top: 6px;
+}
+
+.sv-hero {
+  margin: 14px 0 0;
+  padding-bottom: 14px;
+  border-bottom: 1.5px dashed var(--rule);
+}
+
+.sv-title {
+  margin: 0;
+  font-family: var(--font-hand);
+  font-size: 24px;
+  line-height: 1.35;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.sv-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  margin: 10px 0 0;
+  font-size: 13.5px;
+  color: var(--ink-soft);
+}
+
+.sv-status-mark {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid var(--ink);
+  background: var(--paper-card);
+}
+
+.sv-status[data-tone='active'] .sv-status-mark {
+  background: var(--marker-yellow);
+}
+
+.sv-status[data-tone='done'] .sv-status-mark {
+  background: var(--marker-mint);
+}
+
+.sv-status[data-tone='pending'] .sv-status-mark {
+  background: var(--marker-blue);
+}
+
+.sv-status[data-tone='expired'] .sv-status-mark {
+  background: var(--pencil);
+}
+
+.sv-status-label {
+  font-family: var(--font-hand);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.sv-status-detail {
+  font-size: 13px;
+  color: var(--pencil);
+}
+
+.sv-block {
+  margin-top: 22px;
+}
+
+.sv-head {
+  margin: 0 0 10px;
+  font-family: var(--font-hand);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ink-soft);
+}
+
+.sv-text {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.8;
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.sv-text.is-empty {
+  font-size: 13px;
+  color: var(--pencil);
+}
+
+.sv-kv {
+  display: grid;
+  gap: 9px;
+  margin: 0;
+}
+
+.sv-kv-row {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.sv-kv-row dt {
+  flex: none;
+  width: 4.5em;
+  font-size: 13px;
+  color: var(--pencil);
+}
+
+.sv-kv-row dd {
+  flex: 1;
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.sv-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.sv-progress-track {
+  flex: 1;
+  height: 10px;
+  overflow: hidden;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--r-chip);
+  background: var(--paper);
+  filter: url(#rough-sm);
+}
+
+.sv-progress-fill {
+  display: block;
+  height: 100%;
+  background: var(--marker-yellow);
+}
+
+.sv-progress-text {
+  flex: none;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.sv-foot {
+  margin: 26px 0 6px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--pencil);
+}
+
+.schedule-view-bar .sheet-actions {
+  margin-top: 12px;
+}
+
 /* ---------- 「已完成」列表的清空入口 ---------- */
 
 .zone-head-tools {
