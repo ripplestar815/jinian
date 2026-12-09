@@ -11,6 +11,8 @@ import { useTheme } from '../lib/theme';
 import type { ThemePreference } from '../lib/theme';
 import { MomentsIcon } from './Icons';
 import { ThemeToggle } from './ThemeToggle';
+import { platform } from '../lib/platform/env';
+import { openNativeNotificationSettings } from '../lib/platform/native';
 
 interface ReminderSyncView {
   published: number;
@@ -120,6 +122,17 @@ export function SettingsView({
       setReminderError(e instanceof Error ? e.message : '测试提醒发送失败');
     } finally {
       setReminderBusy(false);
+    }
+  }
+
+  /** 跳到系统里本应用的通知设置，手动开通知 / 检查后台与闹钟权限 */
+  async function handleOpenNotificationSettings() {
+    setReminderError(null);
+    setReminderOk(null);
+    try {
+      await openNativeNotificationSettings();
+    } catch (e) {
+      setReminderError(e instanceof Error ? e.message : '打开系统设置失败');
     }
   }
 
@@ -389,6 +402,16 @@ export function SettingsView({
                     开启通知
                   </button>
                 ) : null}
+                {platform === 'android' && reminders && !reminders.allowed ? (
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    disabled={reminderBusy}
+                    onClick={() => void handleOpenNotificationSettings()}
+                  >
+                    去系统设置检查通知权限
+                  </button>
+                ) : null}
                 {debugMode ? (
                   <button
                     type="button"
@@ -440,7 +463,7 @@ export function SettingsView({
             onClick={handleVersionTap}
           >
             <span>版本</span>
-            <span className="settings-value">1.3.4 · 单机版</span>
+            <span className="settings-value">1.4.0 · 单机版</span>
           </div>
           <div className="settings-row">
             <span>存储</span>

@@ -1,6 +1,7 @@
 package com.jinian.app;
 
 import android.app.AlarmManager;
+import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
@@ -54,6 +55,8 @@ final class ReminderScheduler {
                 CHANNEL_ID, "到点提醒", NotificationManager.IMPORTANCE_HIGH);
         channel.setDescription("日程到点提醒");
         channel.enableVibration(true);
+        // 锁屏也能看到日程标题与内容
+        channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
         manager.createNotificationChannel(channel);
     }
 
@@ -142,10 +145,7 @@ final class ReminderScheduler {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         if (pending == null) return false;
 
-        boolean exact = true;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            exact = alarmManager.canScheduleExactAlarms();
-        }
+        boolean exact = canScheduleExactAlarms(app);
         try {
             if (exact) {
                 alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending);
@@ -157,6 +157,17 @@ final class ReminderScheduler {
         }
         rememberId(app, requestCode);
         return true;
+    }
+
+    /**
+     * Android 12+ 需要「闹钟与提醒」特殊权限才能排精确闹钟；
+     * 低版本没有这个限制，直接视为可用。
+     */
+    static boolean canScheduleExactAlarms(Context context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true;
+        AlarmManager alarmManager = (AlarmManager) context.getApplicationContext()
+                .getSystemService(Context.ALARM_SERVICE);
+        return alarmManager != null && alarmManager.canScheduleExactAlarms();
     }
 
     /** 测试提醒：1 分钟后弹一条 */
@@ -206,7 +217,9 @@ final class ReminderScheduler {
         Intent open = new Intent(app, MainActivity.class)
                 .setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 .putExtra(EXTRA_SCHEDULE_ID, scheduleId);
-        int notificationId = (int) (at % Integer.MAX_VALUE);
+        // 同一分钟多条日程时，光用 at 当通知 id 会互相覆盖；带上日程 id 才唯一
+        String idBase = (scheduleId == null || scheduleId.isEmpty() ? "test|" : scheduleId + "|") + at;
+        int notificationId = idBase.hashCode();
         PendingIntent contentIntent = PendingIntent.getActivity(
                 app, notificationId, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -218,6 +231,8 @@ final class ReminderScheduler {
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(content == null ? "" : content))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setDefaults(NotificationCompat.DEFAULT_SOUND | NotificationCompat.DEFAULT_VIBRATE)
                 .setAutoCancel(true)
                 .setWhen(at)
                 .setShowWhen(true)
