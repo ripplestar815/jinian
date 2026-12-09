@@ -6,7 +6,7 @@ import {
   useBackground,
 } from '../lib/background';
 import { BackgroundCropper } from './BackgroundCropper';
-import { POLICY_LEAD, POLICY_META, POLICY_SECTIONS, POLICY_TITLE, STORE_CONTACT } from '../lib/privacy';
+import { PrivacyPolicyText } from './PrivacyPolicyText';
 import { useTheme } from '../lib/theme';
 import type { ThemePreference } from '../lib/theme';
 import { MomentsIcon } from './Icons';
@@ -483,20 +483,7 @@ export function SettingsView({
           </button>
           {policyOpen ? (
             <div className="policy-box">
-              <h3 className="policy-title">{POLICY_TITLE}</h3>
-              <p className="policy-meta">{POLICY_META}</p>
-              <p className="policy-lead">{POLICY_LEAD}</p>
-              {POLICY_SECTIONS.map((section) => (
-                <div key={section.heading}>
-                  <h4 className="policy-heading">{section.heading}</h4>
-                  {section.paragraphs.map((line) => (
-                    <p key={line} className="policy-line">
-                      {line}
-                    </p>
-                  ))}
-                </div>
-              ))}
-              <p className="policy-meta">联系邮箱：{STORE_CONTACT}</p>
+              <PrivacyPolicyText />
             </div>
           ) : null}
           <p className="settings-hint">

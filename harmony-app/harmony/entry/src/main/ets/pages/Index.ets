@@ -285,7 +285,7 @@ struct Index {
         .javaScriptProxy({
           object: this.bridge,
           name: 'QuickDoNative',
-          methodList: ['saveTextFile', 'setThemeMode', 'setReminders', 'requestNotificationPermission', 'testReminder', 'takeLaunchIntent', 'savePhotos', 'openNotificationSetting'],
+          methodList: ['saveTextFile', 'setThemeMode', 'setReminders', 'requestNotificationPermission', 'testReminder', 'takeLaunchIntent', 'savePhotos', 'openNotificationSetting', 'exitApp'],
           controller: this.controller
         })
         .onInterceptRequest((event) => {
