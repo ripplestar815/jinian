@@ -463,7 +463,7 @@ export function SettingsView({
             onClick={handleVersionTap}
           >
             <span>版本</span>
-            <span className="settings-value">1.4.0 · 单机版</span>
+            <span className="settings-value">1.4.1 · 单机版</span>
           </div>
           <div className="settings-row">
             <span>存储</span>
