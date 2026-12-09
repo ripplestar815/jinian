@@ -41,6 +41,8 @@ export class QuickDoBridge {
   bind(context: common.UIAbilityContext, controller: webview.WebviewController): void {
     this.context = context;
     this.controller = controller;
+    // 提醒侧要开偏好存储存通知 id（跨进程才能撤回旧通知），同样需要上下文
+    ReminderBridge.bindContext(context);
   }
 
   /** 网页调用：QuickDoNative.saveTextFile(name, content, callbackId) */
