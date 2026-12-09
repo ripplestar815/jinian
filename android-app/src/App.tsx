@@ -17,7 +17,6 @@ import { TrashSheet } from './components/TrashSheet';
 import { RestoreSheet } from './components/RestoreSheet';
 import { RestoreMultiSheet } from './components/RestoreMultiSheet';
 import { useAppData, useToday } from './hooks/useStore';
-import { useOverscroll } from './hooks/useOverscroll';
 import {
   dailyDoneDays,
   isArchivedOn,
@@ -59,6 +58,7 @@ import {
   sortPast,
 } from './lib/sort';
 import type { Memo, Moment, RecordEntry, RecordSection, Schedule } from './types';
+import { useOverscroll } from './hooks/useOverscroll';
 
 type SheetState =
   | { kind: 'schedule'; initial: Schedule | null; prefill?: string }
