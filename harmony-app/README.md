@@ -97,8 +97,8 @@ $env:PATH='D:\DevEco Studio\tools\node;D:\DevEco Studio\tools\ohpm\bin;' + $env:
 ### 上架前必须处理
 
 1. ~~`Index.ets` 里 `DEBUG_WEB` 改为 `false`~~ ✅ 已改（上架包必须关；需要联调时临时改回 `true` 重新打包，验完再改回来）。
-2. 用 AGC（AppGallery Connect）创建应用，申请发布证书 + Profile，替换调试签名；`build-profile.json5` 的 `signingConfig` 指向发布证书。步骤见 [`../docs/签名与发布打包.md`](../docs/签名与发布打包.md)。
-3. 上架材料全部在仓库根目录 [`../docs/`](../docs/)：清单 `上架清单.md`、能力申请 `代理提醒能力申请.md`、隐私政策 `隐私政策.md` + `privacy.html`、文案 `应用市场文案.md`、截图 `screenshots/`。
+2. 用 AGC（AppGallery Connect）创建应用，申请发布证书和 Profile，再在 `build-profile.json5` 中将 `signingConfig` 指向发布签名配置。
+3. 仓库公开了[隐私政策](../docs/隐私政策.md)和[应用截图](../docs/screenshots/)。
 4. 隐私合规：本项目**不收集、不上传**任何数据；隐私政策已按「数据仅保存在本机」写好，并说明了删除方式（应用内删除 / 卸载）。应用内「设置 → 关于 → 隐私政策」可离线查看全文。
 5. 权限：只声明 `ohos.permission.PUBLISH_AGENT_REMINDER`（后台代理提醒）+ 运行时通知权限；**不申请网络权限**——WebView 只加载 `$rawfile` 本地资源（`onInterceptRequest` 拦截），实测去掉 `INTERNET` 后冷启动、切页、选图、备份全正常。
 6. 真机回归：冷启动、杀进程后数据仍在、返回键逐级退出、深色跟随、相册选图、导出备份到文件管理、覆盖安装保留数据。

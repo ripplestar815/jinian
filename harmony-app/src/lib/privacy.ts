@@ -1,6 +1,6 @@
 /**
  * 应用内隐私政策（离线可看，不联网）。
- * 与 docs/privacy.html 的内容保持一致；上架前把 STORE_CONTACT 换成真实联系邮箱。
+ * 公开版隐私政策见 docs/隐私政策.md。
  */
 
 export const POLICY_TITLE = '记念隐私政策';

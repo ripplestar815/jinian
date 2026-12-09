@@ -23,7 +23,7 @@
 
 ## 下载
 
-- **安卓**：见 [Releases](../../releases) 里的 `jinian-android-v1.3.4.apk`（发布证书签名，可覆盖安装；升级前建议先导出备份）。
+- **安卓**：从 GitHub Releases 下载最新已发布的 APK。APK 使用发布证书签名，可覆盖安装。升级前建议先导出备份。[下载 APK](https://github.com/ripplestar815/jinian/releases/latest)
 - **鸿蒙**：需要 DevEco Studio + 自己的签名证书自行构建（见下文「鸿蒙」一节）；发布版 HAP 依赖签名，不随仓库分发。
 - **iOS**：暂未适配。
 
@@ -48,7 +48,7 @@
 ```
 harmony-app/   鸿蒙版前端 + harmony/（ArkTS 壳工程）
 android-app/   安卓版前端 + android/（Capacitor + Gradle 工程）
-docs/          隐私政策、商店文案、上架与签名流程、截图
+docs/          隐私政策和应用截图
 ```
 
 两份前端按「每个发行工程自带一份」组织：`harmony-app` 是主工程，改完手工同步到 `android-app`。平台无关的文件逐字一致，平台差异集中在 `src/lib/platform/`、`main.tsx` 和个别组件里。
@@ -99,7 +99,7 @@ CI 在 `.github/workflows/ci.yml`，推上去会自动跑两个工程的类型�
 
 ## 版本
 
-当前 `1.3.4` / `versionCode 1304`（鸿蒙在 `AppScope/app.json5`，安卓在 `android/app/build.gradle`）。发布产物不进仓库。
+源码当前为 `1.4.0` / `versionCode 1400`（鸿蒙在 `AppScope/app.json5`，安卓在 `android/app/build.gradle`）。安卓安装包单独发布。[GitHub Releases](https://github.com/ripplestar815/jinian/releases)
 
 ## 已知限制
 

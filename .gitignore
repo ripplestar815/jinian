@@ -36,6 +36,19 @@ share/
 *.app
 *.zip
 
+# 本地上架资料和调试脚本
+/docs/*
+!/docs/隐私政策.md
+!/docs/screenshots/
+/docs/screenshots/*
+!/docs/screenshots/01-今日.png
+!/docs/screenshots/02-全部.png
+!/docs/screenshots/03-备忘.png
+!/docs/screenshots/04-随感.png
+!/docs/screenshots/05-记录.png
+!/docs/screenshots/背景裁剪.png
+/scripts/
+
 # 系统与日志
 .DS_Store
 Thumbs.db
