@@ -137,7 +137,7 @@ export function MemoSheet({ initial, prefill, onClose, onSaved, onDelete, onSwit
         className="sheet"
         role="dialog"
         aria-modal="true"
-        aria-label={isCreate ? '新建备忘' : '编辑备忘'}
+        aria-label={isCreate ? '新建备忘' : isEditing ? '编辑备忘' : '备忘详情'}
       >
         <div className="sheet-head">
           <span className="sheet-title">
@@ -260,6 +260,20 @@ export function MemoSheet({ initial, prefill, onClose, onSaved, onDelete, onSwit
             </div>
           ) : null}
         </div>
+        ) : !isCreate ? (
+          <div className="save-bar detail-view-bar">
+            {saveError ? <p className="err">{saveError}</p> : null}
+            <div className="sheet-actions">
+              <button type="button" className="btn-danger" onClick={handleDelete} disabled={saving}>
+                {confirmDelete ? '再次点击确认删除' : '删除这条备忘'}
+              </button>
+              {confirmDelete ? (
+                <button type="button" className="btn-plain" onClick={() => setConfirmDelete(false)}>
+                  取消
+                </button>
+              ) : null}
+            </div>
+          </div>
         ) : null}
       </section>
     </>
