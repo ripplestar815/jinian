@@ -84,7 +84,7 @@ npm run android:release       # 生成 release APK（需 Android SDK / JDK）
 
 ```bash
 cd harmony-app
-npm test        # 12 组纯逻辑用例：解析、优先级、完成态、合并、备份、分片、提醒、随感、记录、返回键、背景裁剪
+npm test        # 15 组纯逻辑用例：解析、优先级、完成态、合并、备份、分片、提醒、随感、记录、返回键、背景裁剪、越界缓冲、日程详情
 npm run build   # tsc --noEmit + vite build
 ```
 
