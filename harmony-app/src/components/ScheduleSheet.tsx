@@ -374,54 +374,54 @@ export function ScheduleSheet({
             </div>
           </div>
 
-          <div className="sheet-body schedule-view-body">
-            <div className="sv-hero">
-              <h2 className="sv-title">{initial.title}</h2>
-              <p className="sv-status" data-tone={detail.status.tone}>
-                <span className="sv-status-mark" aria-hidden="true" />
-                <span className="sv-status-label">{detail.status.label}</span>
-                <span className="sv-status-detail">{detail.status.detail}</span>
+          <div className="sheet-body detail-view-body">
+            <div className="detail-hero">
+              <h2 className="detail-title">{initial.title}</h2>
+              <p className="detail-status" data-tone={detail.status.tone}>
+                <span className="detail-status-mark" aria-hidden="true" />
+                <span className="detail-status-label">{detail.status.label}</span>
+                <span className="detail-status-detail">{detail.status.detail}</span>
               </p>
             </div>
 
-            <section className="sv-block">
-              <h3 className="sv-head">详细说明</h3>
+            <section className="detail-block">
+              <h3 className="detail-head">详细说明</h3>
               {initial.details.trim() ? (
-                <p className="sv-text">{initial.details}</p>
+                <p className="detail-text">{initial.details}</p>
               ) : (
-                <p className="sv-text is-empty">没有写详细说明。</p>
+                <p className="detail-text is-empty">没有写详细说明。</p>
               )}
             </section>
 
-            <section className="sv-block">
-              <h3 className="sv-head">时间</h3>
-              <dl className="sv-kv">
-                <div className="sv-kv-row">
+            <section className="detail-block">
+              <h3 className="detail-head">时间</h3>
+              <dl className="detail-kv">
+                <div className="detail-kv-row">
                   <dt>开始</dt>
                   <dd>{detail.startText}</dd>
                 </div>
                 {detail.endText ? (
-                  <div className="sv-kv-row">
+                  <div className="detail-kv-row">
                     <dt>结束</dt>
                     <dd>{detail.endText}</dd>
                   </div>
                 ) : null}
-                <div className="sv-kv-row">
+                <div className="detail-kv-row">
                   <dt>持续</dt>
                   <dd>{detail.durationText}</dd>
                 </div>
               </dl>
             </section>
 
-            <section className="sv-block">
-              <h3 className="sv-head">完成</h3>
-              <dl className="sv-kv">
-                <div className="sv-kv-row">
+            <section className="detail-block">
+              <h3 className="detail-head">完成</h3>
+              <dl className="detail-kv">
+                <div className="detail-kv-row">
                   <dt>方式</dt>
                   <dd>{detail.modeText}</dd>
                 </div>
                 {detail.progress ? (
-                  <div className="sv-kv-row">
+                  <div className="detail-kv-row">
                     <dt>打卡</dt>
                     <dd>
                       已打卡 {detail.progress.done}/{detail.progress.total} 天
@@ -431,20 +431,20 @@ export function ScheduleSheet({
               </dl>
               {detail.progress ? (
                 <div
-                  className="sv-progress"
+                  className="detail-progress"
                   role="img"
                   aria-label={`打卡进度 ${detail.progress.done}/${detail.progress.total} 天`}
                 >
-                  <span className="sv-progress-track">
-                    <span className="sv-progress-fill" style={{ width: `${progressPercent}%` }} />
+                  <span className="detail-progress-track">
+                    <span className="detail-progress-fill" style={{ width: `${progressPercent}%` }} />
                   </span>
-                  <span className="sv-progress-text">{progressPercent}%</span>
+                  <span className="detail-progress-text">{progressPercent}%</span>
                 </div>
               ) : null}
             </section>
 
-            <section className="sv-block">
-              <h3 className="sv-head">紧急程度</h3>
+            <section className="detail-block">
+              <h3 className="detail-head">紧急程度</h3>
               <p
                 className="lv-current"
                 style={{ '--lv': levelVar(initial.priority) } as CSSProperties}
@@ -457,21 +457,21 @@ export function ScheduleSheet({
               </p>
             </section>
 
-            <section className="sv-block">
-              <h3 className="sv-head">提醒</h3>
-              <dl className="sv-kv">
-                <div className="sv-kv-row">
+            <section className="detail-block">
+              <h3 className="detail-head">提醒</h3>
+              <dl className="detail-kv">
+                <div className="detail-kv-row">
                   <dt>状态</dt>
                   <dd>{initial.reminder.enabled ? '已开启' : '关闭'}</dd>
                 </div>
                 {initial.reminder.enabled ? (
-                  <div className="sv-kv-row">
+                  <div className="detail-kv-row">
                     <dt>时间</dt>
                     <dd>{detail.reminderText}</dd>
                   </div>
                 ) : null}
                 {detail.nextReminderText ? (
-                  <div className="sv-kv-row">
+                  <div className="detail-kv-row">
                     <dt>下一次</dt>
                     <dd>{detail.nextReminderText}</dd>
                   </div>
@@ -489,15 +489,10 @@ export function ScheduleSheet({
               ) : null}
             </section>
 
-            <p className="sv-foot">
-              创建于 {detail.createdAtText}
-              {detail.updatedAtText !== detail.createdAtText
-                ? ` · 最后修改 ${detail.updatedAtText}`
-                : ''}
-            </p>
+            <p className="detail-foot">{detail.footText}</p>
           </div>
 
-          <div className="save-bar schedule-view-bar">
+          <div className="save-bar detail-view-bar">
             <button
               ref={editButtonRef}
               type="button"

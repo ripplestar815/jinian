@@ -1,4 +1,4 @@
-import { diffDays, endDateOf, formatFull, formatMD, formatYMD, toISO } from './date.ts';
+import { diffDays, endDateOf, formatFoot, formatFull, formatMD, toISO } from './date.ts';
 import { describeReminder, reminderSlotOf } from './reminders.ts';
 import type { Schedule } from '../types.ts';
 
@@ -39,20 +39,13 @@ export interface ScheduleDetail {
   reminderText: string;
   /** 下一次提醒，例如「明天 09:00」；没有则为 null */
   nextReminderText: string | null;
-  createdAtText: string;
-  updatedAtText: string;
+  /** 创建于 12 月 9 日 18:39 · 最后修改 20:09 */
+  footText: string;
 }
 
 function spanDays(schedule: Schedule): number {
   const days = Math.trunc(schedule.durationDays);
   return Number.isFinite(days) && days > 0 ? days : 1;
-}
-
-function clockText(timestamp: number): string {
-  const d = new Date(timestamp);
-  const hh = String(d.getHours()).padStart(2, '0');
-  const mm = String(d.getMinutes()).padStart(2, '0');
-  return `${formatYMD(toISO(d))} ${hh}:${mm}`;
 }
 
 /** 每天打卡：只数落在日程区间里的打卡日，区间外的旧记录不计入 */
@@ -153,7 +146,6 @@ export function buildScheduleDetail(
     progress: schedule.completionMode === 'daily' ? dailyProgress(schedule) : null,
     reminderText: reminderTextOf(schedule),
     nextReminderText: nextReminderTextOf(schedule, today, now),
-    createdAtText: clockText(schedule.createdAt),
-    updatedAtText: clockText(schedule.updatedAt),
+    footText: formatFoot(schedule.createdAt, schedule.updatedAt),
   };
 }
