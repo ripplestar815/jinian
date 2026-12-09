@@ -18,6 +18,17 @@ oh_modules/
 *.p7b
 *.cer
 *.pem
+*.pfx
+*.pkcs12
+*.key
+*.csr
+*.crt
+.env
+.env.*
+!.env.example
+!*.env.example
+sign-config*.json5
+signing-backup-*
 local.properties
 gradle.properties
 *.kdbx
@@ -48,6 +59,15 @@ share/
 !/docs/screenshots/05-记录.png
 !/docs/screenshots/背景裁剪.png
 /scripts/
+
+# 本地开发提示词、验证脚本和示例文件
+/*-app/Quick-DO-vibe-coding-prompt.md
+/*-app/scripts/shot.mjs
+/*-app/scripts/contrast.mjs
+/android-app/scripts/copy-native.mjs
+/harmony-app/scripts/verify-overscroll.mjs
+/harmony-app/assets/app-icon-1254.png
+/android-app/android/app/src/**/com/getcapacitor/myapp/Example*Test.java
 
 # 系统与日志
 .DS_Store
