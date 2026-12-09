@@ -402,7 +402,7 @@ export function SettingsView({
                     开启通知
                   </button>
                 ) : null}
-                {platform === 'android' && reminders && !reminders.allowed ? (
+                {platform !== 'web' && reminders && !reminders.allowed ? (
                   <button
                     type="button"
                     className="btn-ghost"
