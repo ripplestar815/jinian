@@ -26,7 +26,8 @@ link maintained while you distribute the work. Corresponding source means the
 preferred form for modifying the distributed version, including all covered
 modifications and the build and installation scripts needed to reproduce it.
 This requirement does not extend to independent components merely distributed
-alongside the covered work. Private modifications need not be distributed.
+alongside the covered work or require disclosure of private signing keys or
+credentials. Modifications kept for private use need not be shared.
 
 3. Other licenses and earlier grants
 
