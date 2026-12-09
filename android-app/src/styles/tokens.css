@@ -62,6 +62,9 @@
   --r-chip: 5px 2px 6px 3px / 3px 6px 2px 5px;
 
   /* 间距 */
+  /* 状态栏与底部手势安全区（兼容 Android 15+ Edge-to-Edge 注入值与浏览器 env） */
+  --safe-top: max(env(safe-area-inset-top, 0px), var(--android-safe-top, 0px));
+  --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--android-safe-bottom, 0px));
   --pad: 24px;
   --card-pad: 16px;
   --row-pad: 18px;

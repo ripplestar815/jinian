@@ -34,6 +34,14 @@ final class QuickDoJsBridge {
         this.webView = webView;
     }
 
+    @JavascriptInterface
+    public void setThemeMode(String mode) {
+        if (activity instanceof MainActivity) {
+            boolean isDark = "dark".equalsIgnoreCase(mode);
+            activity.runOnUiThread(() -> ((MainActivity) activity).configureSystemBars(isDark));
+        }
+    }
+
     /** 网页调用：QuickDoNative.setReminders(planJson, callbackId) */
     @JavascriptInterface
     public void setReminders(String planJson, String callbackId) {

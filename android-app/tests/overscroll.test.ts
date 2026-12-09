@@ -4,6 +4,7 @@ import {
   EDGE_EPSILON,
   OVERSCROLL_MAX,
   OVERSCROLL_SETTLE_MS,
+  OVERSCROLL_SHORT_BOTTOM_MAX,
   atBottom,
   atTop,
   damp,
@@ -45,6 +46,7 @@ const m = (scrollTop: number, clientHeight: number, scrollHeight: number) => ({
 
 // ---------- 常量 ----------
 check('最大越界距离是正数', OVERSCROLL_MAX > 0, true);
+check('短页面底部越界上限小于常规上限', OVERSCROLL_SHORT_BOTTOM_MAX > 0 && OVERSCROLL_SHORT_BOTTOM_MAX < OVERSCROLL_MAX, true);
 check('回弹时长是正数', OVERSCROLL_SETTLE_MS > 0, true);
 check('拖动阈值小于最大越界距离', DRAG_THRESHOLD < OVERSCROLL_MAX, true);
 check('边界容差是正数', EDGE_EPSILON > 0, true);

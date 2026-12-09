@@ -1,7 +1,10 @@
 /** 越界缓冲的边界判定和阻尼。 */
 
 /** 越界缓冲的最大拖出距离（px）。到顶 / 到底继续滑，最多拖这么远 */
-export const OVERSCROLL_MAX = 96;
+export const OVERSCROLL_MAX = 64;
+
+/** 内容未满一屏时，向上推（底部越界）的最大位移（px），避免把页头顶入顶部状态栏 */
+export const OVERSCROLL_SHORT_BOTTOM_MAX = 24;
 
 /** 回弹动画时长（ms） */
 export const OVERSCROLL_SETTLE_MS = 300;
@@ -58,6 +61,6 @@ export function damp(raw: number, max: number = OVERSCROLL_MAX): number {
   if (max <= 0) return 0;
   const distance = Math.abs(raw);
   if (distance <= 0) return 0;
-  const eased = 1 - 1 / ((distance / max) * 0.42 + 1);
+  const eased = 1 - 1 / ((distance / max) * 0.48 + 1);
   return Math.sign(raw) * eased * max;
 }
