@@ -1,12 +1,12 @@
 /**
  * 应用内隐私政策（离线可看，不联网）。
- * 与 docs/privacy.html 的内容保持一致；上架前把 STORE_CONTACT 换成真实联系邮箱。
+ * 与 docs/privacy.html 的内容保持一致；联系邮箱与鸿蒙端保持同源。
  */
 
 export const POLICY_TITLE = '记念隐私政策';
-/** 上架前替换成真实联系邮箱 */
-export const STORE_CONTACT = '【上架前填写联系邮箱】';
-export const POLICY_META = '生效日期 2026-12-08 · 适用版本 1.3.0 及以后';
+/** 与鸿蒙端 privacy.ts 保持一致的联系邮箱 */
+export const STORE_CONTACT = 'yolo1811227775@outlook.com';
+export const POLICY_META = '生效日期 2026-12-08 · 适用版本 1.3.1 及以后';
 
 export const POLICY_LEAD =
   '一句话结论：记念是纯本地单机工具，不采集、不上传、不共享你的任何数据。数据只存在你自己的手机上。';
