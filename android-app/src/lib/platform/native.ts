@@ -1,3 +1,4 @@
+import { App } from '@capacitor/app';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { isCapacitor, isNativePlatform, nativeBridge, platform } from './env.ts';
@@ -110,6 +111,30 @@ export async function saveTextFile(name: string, content: string): Promise<void>
 /** 原生端：状态栏与容器底色跟随纸 / 黑板（安卓目前由 CSS 主题控制，这里只对鸿蒙生效） */
 export function setNativeThemeMode(mode: 'light' | 'dark'): void {
   nativeBridge()?.setThemeMode?.(mode);
+}
+
+/**
+ * 原生端：直接退出应用（首启隐私「不同意并退出」）。
+ * 安卓走 Capacitor App.exitApp；桥接若提供 exitApp 也兼容。
+ * 返回 false 表示当前环境无法主动退出，界面给出引导提示。
+ */
+export function exitApp(): boolean {
+  if (isCapacitor()) {
+    void App.exitApp().catch(() => {
+      /* 已退出时 Promise 被中断，忽略 */
+    });
+    return true;
+  }
+  const bridge = nativeBridge() as (QuickDoNativeBridge & { exitApp?: () => void }) | null;
+  if (bridge?.exitApp) {
+    try {
+      bridge.exitApp();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 export interface ReminderSyncResult {

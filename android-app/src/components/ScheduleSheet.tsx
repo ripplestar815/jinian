@@ -16,6 +16,8 @@ import type { CompletionMode, Priority, Schedule } from '../types';
 import { newId } from '../lib/id';
 import { isNativePlatform } from '../lib/platform/env';
 import { describeReminder, reminderSlotOf } from '../lib/reminders';
+import { buildScheduleDetail } from '../lib/schedule-detail';
+import { TimePicker } from './TimePicker';
 
 interface Draft {
   id: string | null;
@@ -124,7 +126,17 @@ export function ScheduleSheet({
   });
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  /** 新建直接进编辑；查看已有日程先只读，点「编辑」才渲染输入框 */
+  const [isEditing, setIsEditing] = useState(!initial);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  /** 只读详情的数据与文案全部来自纯函数，双端展示口径一致 */
+  const detail = useMemo(
+    () => (!initial || isEditing ? null : buildScheduleDetail(initial, today)),
+    [initial, isEditing, today],
+  );
+  const progressPercent = detail?.progress
+    ? Math.min(100, Math.round((detail.progress.done / detail.progress.total) * 100))
+    : 0;
   const [showTitleError, setShowTitleError] = useState(false);
   const [permissionBusy, setPermissionBusy] = useState(false);
   const [reminderPermissionError, setReminderPermissionError] = useState<string | null>(null);
@@ -140,7 +152,14 @@ export function ScheduleSheet({
     DRAFTS.set(key, draft);
   }, [key, draft]);
 
-  useDialogFocus(sheetRef, isCreate ? rawRef : titleRef);
+  useDialogFocus(sheetRef, isCreate ? rawRef : titleRef, isCreate || isEditing);
+
+  // 查看模式点「编辑」后，把焦点交给标题，但不主动弹软键盘以外的字段
+  useEffect(() => {
+    if (isCreate || !isEditing) return;
+    const timer = window.setTimeout(() => titleRef.current?.focus(), 60);
+    return () => window.clearTimeout(timer);
+  }, [isCreate, isEditing]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -350,7 +369,9 @@ export function ScheduleSheet({
         aria-label={isCreate ? '新建日程' : '编辑日程'}
       >
         <div className="sheet-head">
-          <span className="sheet-title">{isCreate ? '新建日程' : '编辑日程'}</span>
+          <span className="sheet-title">
+            {isCreate ? '新建日程' : isEditing ? '编辑日程' : '查看日程'}
+          </span>
           <div className="sheet-head-actions">
             {isCreate ? (
               <button
@@ -367,6 +388,11 @@ export function ScheduleSheet({
                 改为备忘
               </button>
             ) : null}
+            {!isCreate && !isEditing ? (
+              <button type="button" className="chip" onClick={() => setIsEditing(true)}>
+                编辑
+              </button>
+            ) : null}
             <button type="button" className="sheet-close" onClick={onClose} aria-label="关闭">
               ✕
             </button>
@@ -374,6 +400,8 @@ export function ScheduleSheet({
         </div>
 
         <div className="sheet-body">
+        {isEditing ? (
+        <>
         <section className="sheet-section">
           <h2 className="sec-head">
             <span className="sec-num">01</span>
@@ -670,14 +698,9 @@ export function ScheduleSheet({
                           {time}
                         </button>
                       ))}
-                      <input
-                        type="time"
-                        className="date-native"
+                      <TimePicker
                         value={draft.reminder.time}
-                        aria-label="提醒时间"
-                        onChange={(e) => {
-                          if (e.target.value) setReminder({ time: e.target.value });
-                        }}
+                        onChange={(time) => setReminder({ time })}
                       />
                     </div>
                   </div>
@@ -703,8 +726,126 @@ export function ScheduleSheet({
             </p>
           )}
         </section>
+        </>
+        ) : detail ? (
+          <section className="sheet-section sheet-read detail-view-body">
+            <div className="detail-hero">
+              <h2 className="detail-title">{initial!.title.trim() || '未命名日程'}</h2>
+              <p className="detail-status" data-tone={detail.status.tone}>
+                <span className="detail-status-mark" aria-hidden="true" />
+                <span className="detail-status-label">{detail.status.label}</span>
+                <span className="detail-status-detail">{detail.status.detail}</span>
+              </p>
+            </div>
+
+            <section className="detail-block">
+              <h3 className="detail-head">详细说明</h3>
+              {initial!.details.trim() ? (
+                <p className="detail-text">{initial!.details}</p>
+              ) : (
+                <p className="detail-text is-empty">没有写详细说明。</p>
+              )}
+            </section>
+
+            <section className="detail-block">
+              <h3 className="detail-head">时间</h3>
+              <dl className="detail-kv">
+                <div className="detail-kv-row">
+                  <dt>开始</dt>
+                  <dd>{detail.startText}</dd>
+                </div>
+                {detail.endText ? (
+                  <div className="detail-kv-row">
+                    <dt>结束</dt>
+                    <dd>{detail.endText}</dd>
+                  </div>
+                ) : null}
+                <div className="detail-kv-row">
+                  <dt>持续</dt>
+                  <dd>{detail.durationText}</dd>
+                </div>
+              </dl>
+            </section>
+
+            <section className="detail-block">
+              <h3 className="detail-head">完成</h3>
+              <dl className="detail-kv">
+                <div className="detail-kv-row">
+                  <dt>方式</dt>
+                  <dd>{detail.modeText}</dd>
+                </div>
+                {detail.progress ? (
+                  <div className="detail-kv-row">
+                    <dt>打卡</dt>
+                    <dd>
+                      已打卡 {detail.progress.done}/{detail.progress.total} 天
+                    </dd>
+                  </div>
+                ) : null}
+              </dl>
+              {detail.progress ? (
+                <div
+                  className="detail-progress"
+                  role="img"
+                  aria-label={`打卡进度 ${detail.progress.done}/${detail.progress.total} 天`}
+                >
+                  <span className="detail-progress-track">
+                    <span
+                      className="detail-progress-fill"
+                      style={{ width: `${progressPercent}%` }}
+                    />
+                  </span>
+                  <span className="detail-progress-text">{progressPercent}%</span>
+                </div>
+              ) : null}
+            </section>
+
+            <section className="detail-block">
+              <h3 className="detail-head">紧急程度</h3>
+              <p className="lv-current" style={{ '--lv': levelVar(initial!.priority) } as CSSProperties}>
+                <span className="lv-current-mark" aria-hidden="true" />
+                <span>
+                  {initial!.priority} 级 · {PRIORITY_LABEL[initial!.priority]} · 归入「
+                  {bandNameOf(initial!.priority)}」分区
+                </span>
+              </p>
+            </section>
+
+            <section className="detail-block">
+              <h3 className="detail-head">提醒</h3>
+              <dl className="detail-kv">
+                <div className="detail-kv-row">
+                  <dt>状态</dt>
+                  <dd>{initial!.reminder.enabled ? '已开启' : '关闭'}</dd>
+                </div>
+                {initial!.reminder.enabled ? (
+                  <div className="detail-kv-row">
+                    <dt>时间</dt>
+                    <dd>{detail.reminderText}</dd>
+                  </div>
+                ) : null}
+                {detail.nextReminderText ? (
+                  <div className="detail-kv-row">
+                    <dt>下一次</dt>
+                    <dd>{detail.nextReminderText}</dd>
+                  </div>
+                ) : null}
+              </dl>
+              {initial!.reminder.enabled && !detail.nextReminderText ? (
+                <p className="hint">
+                  {initial!.completedAt !== null
+                    ? '这条日程已完成，不会再提醒。'
+                    : '提醒时间已经过去，不会再提醒。'}
+                </p>
+              ) : null}
+            </section>
+
+            <p className="detail-foot">{detail.footText}</p>
+          </section>
+        ) : null}
         </div>
 
+        {isEditing ? (
         <div className="save-bar">
           <div className="preview">{preview}</div>
           <button type="button" className="btn-primary" disabled={saving} onClick={handleSave}>
@@ -724,6 +865,7 @@ export function ScheduleSheet({
             </div>
           ) : null}
         </div>
+        ) : null}
       </section>
     </>
   );

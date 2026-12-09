@@ -97,3 +97,21 @@ export function formatRange(startDate: string, durationDays: number): string {
   }
   return `${span} · ${dur} 天`;
 }
+function clockOf(d: Date): string {
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+/**
+ * 详情页落款：创建于 12 月 9 日 18:39 · 最后修改 20:09。
+ * 同一天修改就只给时刻，省一行宽度；没改过就不写「最后修改」。
+ */
+export function formatFoot(createdAt: number, updatedAt: number): string {
+  const created = new Date(createdAt);
+  const updated = new Date(updatedAt);
+  const head = `创建于 ${formatMD(toISO(created))} ${clockOf(created)}`;
+  if (updatedAt === createdAt) return head;
+  const sameDay = toISO(created) === toISO(updated);
+  return `${head} · 最后修改 ${
+    sameDay ? clockOf(updated) : `${formatMD(toISO(updated))} ${clockOf(updated)}`
+  }`;
+}
