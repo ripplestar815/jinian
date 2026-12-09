@@ -6,9 +6,15 @@ import {
   useBackground,
 } from '../lib/background';
 import { BackgroundCropper } from './BackgroundCropper';
-import { POLICY_LEAD, POLICY_META, POLICY_SECTIONS, POLICY_TITLE, STORE_CONTACT } from '../lib/privacy';
+import { PrivacyPolicyText } from './PrivacyPolicyText';
 import { useTheme } from '../lib/theme';
 import type { ThemePreference } from '../lib/theme';
+import {
+  FONT_SCALE_MAX,
+  FONT_SCALE_MIN,
+  FONT_SCALE_STEP,
+  useFontScale,
+} from '../lib/font-scale';
 import { MomentsIcon } from './Icons';
 import { ThemeToggle } from './ThemeToggle';
 import { platform } from '../lib/platform/env';
@@ -48,6 +54,7 @@ const THEME_OPTIONS: Array<{ value: ThemePreference; label: string }> = [
   { value: 'dark', label: '深色' },
 ];
 
+
 export function SettingsView({
   counts,
   trashCount,
@@ -60,6 +67,7 @@ export function SettingsView({
   onTestReminder,
 }: Props) {
   const { preference, setPreference } = useTheme();
+  const { scale: fontScale, setScale: setFontScale } = useFontScale();
   const { image, blur, veil, chooseImage, removeImage, setBlur, setVeil } = useBackground();
   const bgFileRef = useRef<HTMLInputElement | null>(null);
   const restoreRef = useRef<HTMLInputElement | null>(null);
@@ -219,6 +227,40 @@ export function SettingsView({
           <p className="settings-hint">
             手动选过后不再跟随系统。
           </p>
+          <div className="settings-font" role="group" aria-label="字体大小">
+            <button
+              type="button"
+              className="font-step"
+              aria-label="缩小字体"
+              onClick={() => setFontScale(fontScale - FONT_SCALE_STEP)}
+            >
+              A-
+            </button>
+            <input
+              type="range"
+              className="font-range"
+              min={FONT_SCALE_MIN}
+              max={FONT_SCALE_MAX}
+              step={FONT_SCALE_STEP}
+              value={fontScale}
+              aria-label="字体大小比例"
+              onChange={(e) => setFontScale(Number(e.target.value))}
+            />
+            <button
+              type="button"
+              className="font-step"
+              aria-label="放大字体"
+              onClick={() => setFontScale(fontScale + FONT_SCALE_STEP)}
+            >
+              A+
+            </button>
+            <span className="font-pct">{Math.round(fontScale * 100)}%</span>
+            <button type="button" className="btn-plain font-reset" onClick={() => setFontScale(1)}>
+              重置
+            </button>
+          </div>
+          <p className="font-preview">示例：这句话会随字号一起放大或缩小。</p>
+          <p className="settings-hint">拖动即时生效，重启后保持；底部导航与小图标不跟随。</p>
         </div>
       </section>
 
@@ -483,20 +525,7 @@ export function SettingsView({
           </button>
           {policyOpen ? (
             <div className="policy-box">
-              <h3 className="policy-title">{POLICY_TITLE}</h3>
-              <p className="policy-meta">{POLICY_META}</p>
-              <p className="policy-lead">{POLICY_LEAD}</p>
-              {POLICY_SECTIONS.map((section) => (
-                <div key={section.heading}>
-                  <h4 className="policy-heading">{section.heading}</h4>
-                  {section.paragraphs.map((line) => (
-                    <p key={line} className="policy-line">
-                      {line}
-                    </p>
-                  ))}
-                </div>
-              ))}
-              <p className="policy-meta">联系邮箱：{STORE_CONTACT}</p>
+              <PrivacyPolicyText />
             </div>
           ) : null}
           <p className="settings-hint">

@@ -24,6 +24,7 @@ function isVisible(el: HTMLElement): boolean {
 export function useDialogFocus(
   containerRef: RefObject<HTMLElement | null>,
   initialFocusRef?: RefObject<HTMLElement | null>,
+  autoFocus = true,
 ): void {
   useEffect(() => {
     const container = containerRef.current;
@@ -35,11 +36,14 @@ export function useDialogFocus(
     const focusables = () =>
       Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(isVisible);
 
-    // 等面板入场动画开始后再聚焦，避免 iOS 上键盘和动画打架
-    const timer = window.setTimeout(() => {
-      const target = initialFocusRef?.current ?? focusables()[0];
-      target?.focus();
-    }, 60);
+    // 等面板入场动画开始后再聚焦，避免 iOS 上键盘和动画打架；
+    // 查看模式不回填输入框，也不该自动抢焦点拉出软键盘
+    const timer = autoFocus
+      ? window.setTimeout(() => {
+          const target = initialFocusRef?.current ?? focusables()[0];
+          target?.focus();
+        }, 60)
+      : undefined;
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Tab') return;

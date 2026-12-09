@@ -170,7 +170,7 @@ html[data-bg='custom'] .app::after {
   margin: 14px 0 0;
   padding: 0 6px;
   font-family: var(--font-hand);
-  font-size: 34px;
+  font-size: calc(34px * var(--fs-zoom, 1));
   line-height: 1.2;
   font-weight: 400;
   background: linear-gradient(
@@ -183,7 +183,7 @@ html[data-bg='custom'] .app::after {
 
 .head-sub {
   margin-top: 10px;
-  font-size: 13px;
+  font-size: calc(13px * var(--fs-zoom, 1));
   line-height: 1.5;
   color: var(--ink-soft);
 }
@@ -268,14 +268,14 @@ html[data-bg='custom'] .app::after {
 
 .zone-name {
   font-family: var(--font-hand);
-  font-size: 14px;
+  font-size: calc(14px * var(--fs-zoom, 1));
   font-weight: 600;
   letter-spacing: 0.04em;
   color: var(--ink);
 }
 
 .zone-note {
-  font-size: 12px;
+  font-size: calc(12px * var(--fs-zoom, 1));
   color: var(--pencil);
 }
 
@@ -299,7 +299,7 @@ html[data-bg='custom'] .app::after {
   display: inline-block;
   padding: 0 4px;
   font-family: var(--font-hand);
-  font-size: 13px;
+  font-size: calc(13px * var(--fs-zoom, 1));
   font-weight: 600;
   letter-spacing: 0.04em;
   color: var(--ink);
@@ -329,7 +329,7 @@ html[data-bg='custom'] .app::after {
 
 .group-count {
   margin-left: auto;
-  font-size: 12px;
+  font-size: calc(12px * var(--fs-zoom, 1));
   color: var(--pencil);
 }
 
@@ -405,7 +405,7 @@ html[data-bg='custom'] .app::after {
   background: var(--paper-card);
   box-shadow: var(--shadow-pop);
   font-family: var(--font-hand);
-  font-size: 16px;
+  font-size: calc(16px * var(--fs-zoom, 1));
   font-weight: 700;
   line-height: 1;
   filter: url(#rough-sm);
@@ -503,7 +503,7 @@ html[data-bg='custom'] .app::after {
 .row-date-num {
   display: block;
   font-family: var(--font-hand);
-  font-size: 20px;
+  font-size: calc(20px * var(--fs-zoom, 1));
   line-height: 1.1;
   font-weight: 600;
   color: var(--ink);
@@ -512,7 +512,7 @@ html[data-bg='custom'] .app::after {
 .row-date-sub {
   display: block;
   margin-top: 4px;
-  font-size: 11px;
+  font-size: calc(11px * var(--fs-zoom, 1));
   color: var(--pencil);
 }
 
@@ -531,7 +531,7 @@ html[data-bg='custom'] .app::after {
   display: block;
   flex: 1 1 auto;
   min-width: 0;
-  font-size: 17px;
+  font-size: calc(17px * var(--fs-zoom, 1));
   line-height: 1.45;
   font-weight: 500;
   overflow-wrap: anywhere;
@@ -554,7 +554,7 @@ html[data-bg='custom'] .app::after {
 .row-meta {
   display: block;
   margin-top: 5px;
-  font-size: 13px;
+  font-size: calc(13px * var(--fs-zoom, 1));
   line-height: 1.5;
   color: var(--ink-soft);
 }
@@ -565,14 +565,14 @@ html[data-bg='custom'] .app::after {
   -webkit-box-orient: vertical;
   overflow: hidden;
   margin-top: 5px;
-  font-size: 13px;
+  font-size: calc(13px * var(--fs-zoom, 1));
   line-height: 1.6;
   color: var(--ink-soft);
   white-space: pre-wrap;
 }
 
 .row-aside {
-  font-size: 12px;
+  font-size: calc(12px * var(--fs-zoom, 1));
   color: var(--pencil);
   white-space: nowrap;
   padding-top: 4px;
@@ -590,7 +590,7 @@ html[data-bg='custom'] .app::after {
 
 .row-level-num {
   font-family: var(--font-hand);
-  font-size: 19px;
+  font-size: calc(19px * var(--fs-zoom, 1));
   line-height: 1.1;
   font-weight: 600;
   color: var(--lv);
@@ -598,7 +598,7 @@ html[data-bg='custom'] .app::after {
 
 .row-level-label {
   font-family: var(--font-hand);
-  font-size: 12px;
+  font-size: calc(12px * var(--fs-zoom, 1));
   letter-spacing: 0.02em;
   color: var(--lv);
   white-space: nowrap;
@@ -716,7 +716,7 @@ html[data-bg='custom'] .app::after {
 
 .empty-text {
   margin: 0;
-  font-size: 15px;
+  font-size: calc(15px * var(--fs-zoom, 1));
   line-height: 1.6;
   color: var(--ink-soft);
 }
@@ -924,7 +924,7 @@ html[data-bg='custom'] .app::after {
 
 .sheet-title {
   font-family: var(--font-hand);
-  font-size: 18px;
+  font-size: calc(18px * var(--fs-zoom, 1));
   font-weight: 600;
   color: var(--ink);
 }
@@ -966,20 +966,20 @@ html[data-bg='custom'] .app::after {
 
 .sec-num {
   font-family: var(--font-hand);
-  font-size: 13px;
+  font-size: calc(13px * var(--fs-zoom, 1));
   color: var(--pencil);
 }
 
 .sec-name {
   font-family: var(--font-hand);
-  font-size: 14px;
+  font-size: calc(14px * var(--fs-zoom, 1));
   font-weight: 600;
   color: var(--ink);
 }
 
 .sec-note {
   margin-left: auto;
-  font-size: 12px;
+  font-size: calc(12px * var(--fs-zoom, 1));
   color: var(--pencil);
 }
 
@@ -996,7 +996,7 @@ html[data-bg='custom'] .app::after {
 
 .field-label {
   font-family: var(--font-hand);
-  font-size: 13px;
+  font-size: calc(13px * var(--fs-zoom, 1));
   font-weight: 600;
   color: var(--ink-soft);
 }
@@ -1009,7 +1009,7 @@ html[data-bg='custom'] .app::after {
   border-radius: var(--r-ctl);
   background: var(--paper);
   padding: 12px 14px;
-  font-size: 16px;
+  font-size: calc(16px * var(--fs-zoom, 1));
   line-height: 1.5;
   color: var(--ink);
   transition: border-color var(--dur-fast) linear, background-color var(--dur-fast) linear;
@@ -1026,7 +1026,7 @@ html[data-bg='custom'] .app::after {
 }
 
 .text-input.lg {
-  font-size: 18px;
+  font-size: calc(18px * var(--fs-zoom, 1));
   font-weight: 500;
   padding: 14px 16px;
 }
@@ -1043,7 +1043,7 @@ html[data-bg='custom'] .app::after {
   border-radius: var(--r-ctl);
   background: var(--paper);
   padding: 14px;
-  font-size: 15px;
+  font-size: calc(15px * var(--fs-zoom, 1));
   line-height: 1.65;
   resize: vertical;
   color: var(--ink);
@@ -1177,7 +1177,7 @@ html[data-bg='custom'] .app::after {
   border-radius: var(--r-chip);
   background: var(--paper);
   padding: 8px 10px;
-  font-size: 14px;
+  font-size: calc(14px * var(--fs-zoom, 1));
   min-height: 44px;
   color: var(--ink);
   transition: border-color var(--dur-fast) linear;
@@ -1204,7 +1204,7 @@ html[data-bg='custom'] .app::after {
   background: var(--paper);
   padding: 9px 10px;
   font-family: var(--font-hand);
-  font-size: 18px;
+  font-size: calc(18px * var(--fs-zoom, 1));
   text-align: center;
   color: var(--ink);
   transition: border-color var(--dur-fast) linear;
@@ -1229,13 +1229,13 @@ html[data-bg='custom'] .app::after {
 }
 
 .dur-unit {
-  font-size: 13px;
+  font-size: calc(13px * var(--fs-zoom, 1));
   color: var(--ink-soft);
 }
 
 .err {
   margin: 8px 0 0;
-  font-size: 13px;
+  font-size: calc(13px * var(--fs-zoom, 1));
   line-height: 1.5;
   color: var(--err-color);
   animation: err-in var(--dur-base) var(--ease-out) both;
@@ -1254,13 +1254,13 @@ html[data-bg='custom'] .app::after {
 
 .err::before {
   content: '▲ ';
-  font-size: 9px;
+  font-size: calc(9px * var(--fs-zoom, 1));
   vertical-align: 1px;
 }
 
 .hint {
   margin: 8px 0 0;
-  font-size: 12px;
+  font-size: calc(12px * var(--fs-zoom, 1));
   line-height: 1.6;
   color: var(--pencil);
 }
@@ -1276,7 +1276,7 @@ html[data-bg='custom'] .app::after {
 }
 
 .preview {
-  font-size: 13px;
+  font-size: calc(13px * var(--fs-zoom, 1));
   line-height: 1.5;
   color: var(--ink-soft);
   margin-bottom: 12px;
@@ -1357,7 +1357,7 @@ details.reminder > summary::-webkit-details-marker {
   border-radius: var(--r-ctl);
   background: var(--toast-bg);
   color: var(--toast-fg);
-  font-size: 14px;
+  font-size: calc(14px * var(--fs-zoom, 1));
   filter: url(#rough-sm);
   animation: toast-in var(--dur-base) var(--ease-out) both;
 }
@@ -1381,7 +1381,7 @@ details.reminder > summary::-webkit-details-marker {
   background: none;
   border: 0;
   padding: 0 2px;
-  font-size: 14px;
+  font-size: calc(14px * var(--fs-zoom, 1));
   color: var(--toast-action);
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -1485,7 +1485,7 @@ details.reminder > summary::-webkit-details-marker {
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  font-size: 13.5px;
+  font-size: calc(13.5px * var(--fs-zoom, 1));
   line-height: 1.55;
   color: var(--ink-soft);
   overflow-wrap: anywhere;
@@ -1493,7 +1493,7 @@ details.reminder > summary::-webkit-details-marker {
 
 .moment-date {
   margin-top: auto;
-  font-size: 11px;
+  font-size: calc(11px * var(--fs-zoom, 1));
   color: var(--pencil);
 }
 
@@ -1559,7 +1559,7 @@ details.reminder > summary::-webkit-details-marker {
   background: var(--paper-card);
   color: var(--ink);
   font-family: var(--font-hand);
-  font-size: 11px;
+  font-size: calc(11px * var(--fs-zoom, 1));
   line-height: 1.6;
 }
 
@@ -1590,7 +1590,7 @@ details.reminder > summary::-webkit-details-marker {
   border-radius: 50%;
   background: rgba(0, 0, 0, 0.35);
   color: #fffdf6;
-  font-size: 17px;
+  font-size: calc(17px * var(--fs-zoom, 1));
   line-height: 1;
 }
 
@@ -1613,7 +1613,7 @@ details.reminder > summary::-webkit-details-marker {
   background: var(--paper);
   color: var(--ink-soft);
   font-family: var(--font-hand);
-  font-size: 14px;
+  font-size: calc(14px * var(--fs-zoom, 1));
   cursor: pointer;
   filter: url(#rough-sm);
 }
@@ -1649,7 +1649,7 @@ details.reminder > summary::-webkit-details-marker {
   gap: 16px;
   padding: 10px 0;
   border-bottom: 1.5px dashed var(--rule);
-  font-size: 13px;
+  font-size: calc(13px * var(--fs-zoom, 1));
   color: var(--ink-soft);
 }
 
@@ -1661,7 +1661,7 @@ details.reminder > summary::-webkit-details-marker {
 
 .settings-hint {
   margin: 0;
-  font-size: 12px;
+  font-size: calc(12px * var(--fs-zoom, 1));
   line-height: 1.65;
   color: var(--pencil);
 }
@@ -1687,7 +1687,7 @@ details.reminder > summary::-webkit-details-marker {
   border: var(--stroke) solid var(--ink);
   border-radius: var(--r-frame);
   background: var(--paper-card);
-  font-size: 13px;
+  font-size: calc(13px * var(--fs-zoom, 1));
   line-height: 1.72;
   color: var(--ink);
 }
@@ -1695,13 +1695,13 @@ details.reminder > summary::-webkit-details-marker {
 .policy-box .policy-title {
   margin: 0 0 2px;
   font-family: var(--font-hand);
-  font-size: 17px;
+  font-size: calc(17px * var(--fs-zoom, 1));
   color: var(--ink);
 }
 
 .policy-box .policy-meta {
   margin: 0 0 10px;
-  font-size: 11px;
+  font-size: calc(11px * var(--fs-zoom, 1));
   color: var(--pencil);
 }
 
@@ -1712,7 +1712,7 @@ details.reminder > summary::-webkit-details-marker {
 
 .policy-box .policy-heading {
   margin: 14px 0 5px;
-  font-size: 13px;
+  font-size: calc(13px * var(--fs-zoom, 1));
   font-weight: 700;
 }
 
@@ -1762,7 +1762,7 @@ details.reminder > summary::-webkit-details-marker {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 12px;
+  font-size: calc(12px * var(--fs-zoom, 1));
   color: var(--ink-soft);
 }
 
@@ -1774,7 +1774,7 @@ details.reminder > summary::-webkit-details-marker {
 
 .settings-slider b {
   font-family: var(--font-hand);
-  font-size: 13px;
+  font-size: calc(13px * var(--fs-zoom, 1));
   color: var(--ink);
 }
 
@@ -1897,13 +1897,13 @@ details.reminder > summary::-webkit-details-marker {
   border-radius: var(--r-chip);
   background: var(--paper-card);
   font-family: var(--font-hand);
-  font-size: 11px;
+  font-size: calc(11px * var(--fs-zoom, 1));
   color: var(--ink-soft);
 }
 
 .record-card-title {
   font-family: var(--font-hand);
-  font-size: 15.5px;
+  font-size: calc(15.5px * var(--fs-zoom, 1));
   font-weight: 600;
   line-height: 1.25;
   color: var(--ink);
@@ -1911,7 +1911,7 @@ details.reminder > summary::-webkit-details-marker {
 }
 
 .record-card-meta {
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--fs-zoom, 1));
   line-height: 1.4;
   color: var(--pencil);
 }
@@ -1930,7 +1930,7 @@ details.reminder > summary::-webkit-details-marker {
   background: none;
   color: var(--ink-soft);
   font-family: var(--font-hand);
-  font-size: 14px;
+  font-size: calc(14px * var(--fs-zoom, 1));
   cursor: pointer;
 }
 
@@ -1950,7 +1950,7 @@ details.reminder > summary::-webkit-details-marker {
   background: none;
   color: var(--ink-soft);
   font-family: var(--font-hand);
-  font-size: 13px;
+  font-size: calc(13px * var(--fs-zoom, 1));
 }
 
 .record-actions {
@@ -1990,14 +1990,14 @@ details.reminder > summary::-webkit-details-marker {
 
 .record-month-name {
   font-family: var(--font-hand);
-  font-size: 14px;
+  font-size: calc(14px * var(--fs-zoom, 1));
   font-weight: 600;
   letter-spacing: 0.04em;
   color: var(--ink);
 }
 
 .record-month-note {
-  font-size: 12px;
+  font-size: calc(12px * var(--fs-zoom, 1));
   color: var(--pencil);
 }
 
@@ -2047,14 +2047,14 @@ details.reminder > summary::-webkit-details-marker {
 
 .record-day {
   font-family: var(--font-hand);
-  font-size: 19px;
+  font-size: calc(19px * var(--fs-zoom, 1));
   font-weight: 600;
   line-height: 1;
   color: var(--ink);
 }
 
 .record-weekday {
-  font-size: 11px;
+  font-size: calc(11px * var(--fs-zoom, 1));
   color: var(--pencil);
 }
 
@@ -2082,7 +2082,7 @@ details.reminder > summary::-webkit-details-marker {
   background: var(--marker-mint);
   color: var(--on-marker);
   font-family: var(--font-hand);
-  font-size: 15px;
+  font-size: calc(15px * var(--fs-zoom, 1));
   font-weight: 600;
   filter: url(#rough-sm);
 }
@@ -2113,7 +2113,7 @@ details.reminder > summary::-webkit-details-marker {
 }
 
 .record-text {
-  font-size: 13.5px;
+  font-size: calc(13.5px * var(--fs-zoom, 1));
   line-height: 1.55;
   color: var(--ink-soft);
   white-space: pre-wrap;
@@ -2167,7 +2167,7 @@ details.reminder > summary::-webkit-details-marker {
   border-radius: 50%;
   background: var(--paper-card);
   color: var(--ink);
-  font-size: 12px;
+  font-size: calc(12px * var(--fs-zoom, 1));
   line-height: 1;
 }
 
@@ -2190,7 +2190,7 @@ details.reminder > summary::-webkit-details-marker {
   background: var(--paper);
   color: var(--ink-soft);
   font-family: var(--font-hand);
-  font-size: 12px;
+  font-size: calc(12px * var(--fs-zoom, 1));
 }
 
 .entry-photo-add-icon {
@@ -2201,7 +2201,7 @@ details.reminder > summary::-webkit-details-marker {
 .sheet-head-note {
   max-width: 40vw;
   overflow: hidden;
-  font-size: 12px;
+  font-size: calc(12px * var(--fs-zoom, 1));
   color: var(--pencil);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2264,7 +2264,7 @@ details.reminder > summary::-webkit-details-marker {
   }
 
   .head-title {
-    font-size: 30px;
+    font-size: calc(30px * var(--fs-zoom, 1));
   }
 
   .row-open.with-date {
@@ -2294,7 +2294,7 @@ details.reminder > summary::-webkit-details-marker {
   }
 
   .row-title {
-    font-size: 16px;
+    font-size: calc(16px * var(--fs-zoom, 1));
   }
 
   /* 七等分在 320 上更挤，收一点内边距和图标 */
@@ -2368,7 +2368,7 @@ details.reminder > summary::-webkit-details-marker {
 .trash-title {
   margin: 0;
   font-family: var(--font-hand);
-  font-size: 17px;
+  font-size: calc(17px * var(--fs-zoom, 1));
   color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2376,7 +2376,7 @@ details.reminder > summary::-webkit-details-marker {
 }
 .trash-sub {
   margin: 2px 0 0;
-  font-size: 13px;
+  font-size: calc(13px * var(--fs-zoom, 1));
   color: var(--ink-soft);
 }
 .trash-actions {
@@ -2400,7 +2400,7 @@ details.reminder > summary::-webkit-details-marker {
   display: flex;
   justify-content: space-between;
   gap: 10px;
-  font-size: 14px;
+  font-size: calc(14px * var(--fs-zoom, 1));
   color: var(--ink);
   border-bottom: 1.5px dashed var(--rule);
   padding-bottom: 6px;
@@ -2424,7 +2424,7 @@ details.reminder > summary::-webkit-details-marker {
   gap: 10px;
   padding-bottom: 5px;
   border-bottom: 1.5px dashed var(--rule);
-  font-size: 13px;
+  font-size: calc(13px * var(--fs-zoom, 1));
 }
 .restore-files li:last-child {
   border-bottom: 0;
@@ -2476,7 +2476,7 @@ details.reminder > summary::-webkit-details-marker {
 .photo-viewer-msg {
   margin: 0;
   color: #fffdf6;
-  font-size: 13px;
+  font-size: calc(13px * var(--fs-zoom, 1));
   opacity: 0.9;
 }
 
@@ -2515,7 +2515,7 @@ details.reminder > summary::-webkit-details-marker {
 }
 
 .bgcrop-title {
-  font-size: 15px;
+  font-size: calc(15px * var(--fs-zoom, 1));
   letter-spacing: 0.02em;
 }
 
@@ -2526,7 +2526,7 @@ details.reminder > summary::-webkit-details-marker {
   border-radius: 50%;
   background: rgba(255, 253, 246, 0.14);
   color: #fffdf6;
-  font-size: 15px;
+  font-size: calc(15px * var(--fs-zoom, 1));
   line-height: 1;
   cursor: pointer;
 }
@@ -2584,7 +2584,7 @@ details.reminder > summary::-webkit-details-marker {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 13px;
+  font-size: calc(13px * var(--fs-zoom, 1));
   opacity: 0.92;
 }
 
@@ -2595,13 +2595,13 @@ details.reminder > summary::-webkit-details-marker {
 
 .bgcrop-hint {
   margin: 0;
-  font-size: 12px;
+  font-size: calc(12px * var(--fs-zoom, 1));
   opacity: 0.78;
 }
 
 .bgcrop-err {
   margin: 0;
-  font-size: 12px;
+  font-size: calc(12px * var(--fs-zoom, 1));
   color: #ffb4a2;
 }
 
@@ -2713,7 +2713,7 @@ details.reminder > summary::-webkit-details-marker {
 .moment-view-note {
   margin: 0 0 6px;
   font-family: var(--font-hand);
-  font-size: 16.5px;
+  font-size: calc(16.5px * var(--fs-zoom, 1));
   line-height: 1.95;
   color: var(--ink);
   white-space: pre-wrap;
@@ -2722,14 +2722,14 @@ details.reminder > summary::-webkit-details-marker {
 
 .moment-view-note.is-empty {
   font-family: inherit;
-  font-size: 14px;
+  font-size: calc(14px * var(--fs-zoom, 1));
   line-height: 1.6;
   color: var(--pencil);
 }
 
 .moment-view-date {
   margin: 18px 0 6px;
-  font-size: 12px;
+  font-size: calc(12px * var(--fs-zoom, 1));
   letter-spacing: 0.04em;
   color: var(--pencil);
 }
@@ -2752,7 +2752,7 @@ details.reminder > summary::-webkit-details-marker {
   border: 0;
   background: none;
   font-family: var(--font-hand);
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--fs-zoom, 1));
   letter-spacing: 0.04em;
   color: var(--pencil);
   text-decoration: underline;
@@ -2773,4 +2773,533 @@ details.reminder > summary::-webkit-details-marker {
 
 .zone-action:active {
   transform: translate(1px, 2px);
+}
+/* ---------- 手绘风时间选择器 ---------- */
+
+.time-picker {
+  position: relative;
+  display: inline-flex;
+}
+
+.time-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.time-trigger-icon {
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+.time-pop {
+  position: fixed;
+  z-index: 60;
+  width: min(272px, calc(100vw - 32px));
+  padding: 12px;
+  background: var(--paper-card);
+  color: var(--ink);
+  border: var(--stroke) solid var(--ink);
+  border-radius: var(--r-ctl);
+  box-shadow: 3px 4px 0 rgba(43, 41, 39, 0.14);
+}
+
+.time-pop-head {
+  margin-bottom: 8px;
+  font-family: var(--font-hand);
+  font-weight: 600;
+}
+
+.time-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.time-quick .chip {
+  min-height: 36px;
+  min-width: 52px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+
+.time-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.time-col {
+  display: flex;
+  flex-direction: column;
+  max-height: 168px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  padding: 4px;
+  border: 1.5px dashed var(--rule);
+  border-radius: calc(var(--r-ctl) / 2);
+}
+
+.time-col-label {
+  padding: 2px 4px;
+  font-size: 11px;
+  color: var(--pencil);
+}
+
+.time-cell {
+  min-height: 40px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-hand);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.time-cell[aria-selected='true'] {
+  background: var(--marker-yellow);
+  color: var(--on-marker);
+  font-weight: 600;
+}
+
+.time-hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--pencil);
+}
+
+/* ---------- 查看模式（先读、点编辑再改） ---------- */
+
+.sheet-read {
+  padding: 4px 0 10px;
+}
+
+.read-title {
+  margin: 8px 0 0;
+  font-family: var(--font-hand);
+  font-size: calc(20px * var(--fs-zoom, 1));
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.read-meta {
+  margin: 6px 0 0;
+  font-size: calc(12px * var(--fs-zoom, 1));
+  color: var(--pencil);
+}
+
+.read-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.read-tags .chip {
+  min-height: 36px;
+  font-size: 13px;
+}
+
+.read-body {
+  margin: 12px 0 0;
+  white-space: pre-wrap;
+  font-size: calc(15px * var(--fs-zoom, 1));
+  line-height: 1.7;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.read-body.muted {
+  color: var(--pencil);
+}
+
+/* ---------- 时间选择器：确认与列滚动 ---------- */
+
+.time-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
+.time-confirm {
+  min-width: 96px;
+  font-weight: 600;
+}
+
+/* ---------- 设置页字体无级调节 ---------- */
+
+.settings-font {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.font-step {
+  min-height: 44px;
+  min-width: 52px;
+  padding: 0 10px;
+  border: var(--stroke) solid var(--ink);
+  border-radius: var(--r-chip);
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-hand);
+  font-size: 15px;
+  filter: url(#rough-sm);
+}
+
+.font-range {
+  flex: 1 1 140px;
+  min-width: 120px;
+  accent-color: var(--ink);
+}
+
+.font-pct {
+  min-width: 46px;
+  text-align: right;
+  font-family: var(--font-hand);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.font-reset {
+  font-size: 13px;
+}
+
+.font-preview {
+  margin: 4px 0 0;
+  padding: 10px 12px;
+  border: 1.5px dashed var(--rule);
+  border-radius: var(--r-ctl);
+  background: var(--paper-card);
+  color: var(--ink);
+  font-family: var(--font-hand);
+  font-size: calc(15px * var(--fs-zoom, 1));
+  line-height: 1.6;
+}
+
+/* ================= 首启隐私门禁 ================= */
+/*
+ * 未同意当前版本政策前，整屏只显示提示，不进入应用（华为《审核指南》7.5）。
+ * 版式沿用应用外壳：纸张底 + 手绘线，避免出现一套和产品无关的系统弹窗。
+ */
+
+.privacy-gate {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 480px;
+  margin: 0 auto;
+  padding: calc(var(--safe-top) + 26px) var(--pad) calc(var(--safe-bottom) + 16px);
+  background-color: var(--paper);
+  background-image: radial-gradient(var(--paper-line) 1.1px, transparent 1.3px);
+  background-size: 20px 20px;
+  color: var(--ink);
+}
+
+.privacy-gate-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.privacy-gate-title {
+  margin: 0 0 6px;
+  font-family: var(--font-hand);
+  font-size: calc(26px * var(--fs-zoom, 1));
+  line-height: 1.25;
+  color: var(--ink);
+}
+
+.privacy-gate-meta {
+  margin: 0 0 14px;
+  font-size: calc(12px * var(--fs-zoom, 1));
+  color: var(--pencil);
+}
+
+.privacy-gate-lead {
+  margin: 0 0 14px;
+  font-size: calc(14px * var(--fs-zoom, 1));
+  font-weight: 600;
+  line-height: 1.7;
+}
+
+.privacy-gate-points {
+  margin: 0 0 14px;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  font-size: calc(13px * var(--fs-zoom, 1));
+  line-height: 1.65;
+  color: var(--ink-soft);
+}
+
+.privacy-gate-points li {
+  position: relative;
+  padding-left: 17px;
+}
+
+/* 手绘风小方块，代替系统圆点 */
+.privacy-gate-points li::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 8px;
+  width: 6px;
+  height: 6px;
+  border: 1.5px solid var(--ink);
+  background: var(--marker-yellow);
+}
+
+.privacy-gate-read {
+  align-self: flex-start;
+}
+
+.privacy-gate-hint {
+  margin: 10px 0 0;
+  font-size: calc(11px * var(--fs-zoom, 1));
+  line-height: 1.6;
+  color: var(--pencil);
+}
+
+.privacy-gate-error {
+  margin: 10px 0 0;
+  font-size: calc(12px * var(--fs-zoom, 1));
+  line-height: 1.6;
+  color: var(--err-color);
+}
+
+.privacy-gate-actions {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 14px;
+}
+
+.privacy-gate-actions .btn-primary {
+  width: 100%;
+}
+
+/* 退出是次要动作：不加底色，但保留 44px 最小点击区 */
+.privacy-gate-exit {
+  min-height: 44px;
+  justify-content: center;
+  color: var(--ink-soft);
+}
+
+/* ---------- 隐私政策全文页 ---------- */
+
+.privacy-gate--full {
+  padding-top: calc(var(--safe-top) + 10px);
+}
+
+.privacy-gate-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 8px;
+}
+
+.privacy-gate-step {
+  font-size: calc(12px * var(--fs-zoom, 1));
+  color: var(--pencil);
+}
+
+.privacy-gate-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* 全文页要能一路滚到底，去掉设置页那种 48vh 高度上限 */
+.privacy-gate-policy {
+  max-height: none;
+  overflow: visible;
+}
+
+.privacy-gate-foot {
+  margin: 12px 0 0;
+  padding-bottom: 8px;
+  font-size: calc(12px * var(--fs-zoom, 1));
+  line-height: 1.65;
+  color: var(--pencil);
+  text-align: center;
+}
+
+.detail-view-body {
+  padding-top: 6px;
+}
+
+.detail-hero {
+  margin: 14px 0 0;
+  padding-bottom: 14px;
+  border-bottom: 1.5px dashed var(--rule);
+}
+
+.detail-title {
+  margin: 0;
+  font-family: var(--font-hand);
+  font-size: calc(24px * var(--fs-zoom, 1));
+  line-height: 1.35;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.detail-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  margin: 10px 0 0;
+  font-size: calc(13.5px * var(--fs-zoom, 1));
+  color: var(--ink-soft);
+}
+
+.detail-status-mark {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid var(--ink);
+  background: var(--paper-card);
+}
+
+.detail-status[data-tone='active'] .detail-status-mark {
+  background: var(--marker-yellow);
+}
+
+.detail-status[data-tone='done'] .detail-status-mark {
+  background: var(--marker-mint);
+}
+
+.detail-status[data-tone='pending'] .detail-status-mark {
+  background: var(--marker-blue);
+}
+
+.detail-status[data-tone='expired'] .detail-status-mark {
+  background: var(--pencil);
+}
+
+.detail-status-label {
+  font-family: var(--font-hand);
+  font-size: calc(14px * var(--fs-zoom, 1));
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.detail-status-detail {
+  font-size: calc(13px * var(--fs-zoom, 1));
+  color: var(--pencil);
+}
+
+.detail-block {
+  margin-top: 22px;
+}
+
+.detail-head {
+  margin: 0 0 10px;
+  font-family: var(--font-hand);
+  font-size: calc(13px * var(--fs-zoom, 1));
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ink-soft);
+}
+
+.detail-text {
+  margin: 0;
+  font-size: calc(15px * var(--fs-zoom, 1));
+  line-height: 1.8;
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.detail-text.is-empty {
+  font-size: calc(13px * var(--fs-zoom, 1));
+  color: var(--pencil);
+}
+
+.detail-kv {
+  display: grid;
+  gap: 9px;
+  margin: 0;
+}
+
+.detail-kv-row {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  font-size: calc(14px * var(--fs-zoom, 1));
+  line-height: 1.5;
+}
+
+.detail-kv-row dt {
+  flex: none;
+  width: 4.5em;
+  font-size: calc(13px * var(--fs-zoom, 1));
+  color: var(--pencil);
+}
+
+.detail-kv-row dd {
+  flex: 1;
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.detail-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.detail-progress-track {
+  flex: 1;
+  height: 10px;
+  overflow: hidden;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--r-chip);
+  background: var(--paper);
+  filter: url(#rough-sm);
+}
+
+.detail-progress-fill {
+  display: block;
+  height: 100%;
+  background: var(--marker-yellow);
+}
+
+.detail-progress-text {
+  flex: none;
+  font-size: calc(12px * var(--fs-zoom, 1));
+  color: var(--ink-soft);
+}
+
+.detail-foot {
+  margin: 26px 0 6px;
+  font-size: calc(12px * var(--fs-zoom, 1));
+  line-height: 1.7;
+  color: var(--pencil);
+}
+
+.detail-view-bar .sheet-actions {
+  margin-top: 12px;
 }
