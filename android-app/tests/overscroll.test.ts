@@ -4,12 +4,15 @@ import {
   EDGE_EPSILON,
   OVERSCROLL_MAX,
   OVERSCROLL_SETTLE_MS,
+  OVERSCROLL_SHORT_BOTTOM_MAX,
   atBottom,
   atTop,
   damp,
   edgeFor,
   notScrollable,
+  releaseSettlings,
 } from '../src/lib/overscroll.ts';
+import type { SettlingItem } from '../src/lib/overscroll.ts';
 
 let failed = 0;
 
@@ -45,6 +48,7 @@ const m = (scrollTop: number, clientHeight: number, scrollHeight: number) => ({
 
 // ---------- 常量 ----------
 check('最大越界距离是正数', OVERSCROLL_MAX > 0, true);
+check('短页面底部越界上限小于常规上限', OVERSCROLL_SHORT_BOTTOM_MAX > 0 && OVERSCROLL_SHORT_BOTTOM_MAX < OVERSCROLL_MAX, true);
 check('回弹时长是正数', OVERSCROLL_SETTLE_MS > 0, true);
 check('拖动阈值小于最大越界距离', DRAG_THRESHOLD < OVERSCROLL_MAX, true);
 check('边界容差是正数', EDGE_EPSILON > 0, true);
@@ -92,6 +96,78 @@ check('小位移也被压缩', damp(20) < 20, true);
 check('大位移被明显压缩', damp(400) < 400 * 0.5, true);
 // max 非法时不炸
 check('max 为 0 时返回 0', damp(50, 0), 0);
+
+// ---------- 回弹中断归位（clearSettle 竞态回归） ----------
+interface FakeStyle {
+  translate: string;
+  removeProperty(name: string): void;
+}
+
+interface FakeAnimation {
+  onfinish: (() => void) | null;
+  cancelled: boolean;
+  cancel(): void;
+  effect: { target: unknown };
+}
+
+function fakeTarget(initial: string): { style: FakeStyle } {
+  const style: FakeStyle = {
+    translate: initial,
+    removeProperty(name: string) {
+      if (name === 'translate') style.translate = '';
+    },
+  };
+  return { style };
+}
+
+function fakeAnimation(target: { style: FakeStyle }): FakeAnimation {
+  return {
+    onfinish: () => {},
+    cancelled: false,
+    cancel() {
+      this.cancelled = true;
+    },
+    effect: { target },
+  };
+}
+
+// 场景：下拉 → 松手触发回弹 → 动画未结束前立即轻点（touchstart + touchend）
+// touchstart 会调用 clearSettle()；此时 cancel() 不会触发 onfinish，
+// 必须靠 releaseSettlings 主动清掉内联 translate，页面才能立即归位。
+{
+  const target = fakeTarget('0 40px');
+  const animation = fakeAnimation(target);
+  animation.onfinish = () => {
+    target.style.removeProperty('translate');
+  };
+  const items = [{ animation, target }] as unknown as SettlingItem[];
+  releaseSettlings(items);
+  check('中断回弹：内联 translate 立即清空', target.style.translate, '');
+  check('中断回弹：动画被取消', animation.cancelled, true);
+  check('中断回弹：onfinish 被置空', animation.onfinish, null);
+  check('中断回弹：待回弹列表清空', items.length, 0);
+}
+
+// 多个子元素同时回弹被中断，全部归位
+{
+  const targets = [fakeTarget('0 -30px'), fakeTarget('0 -30px')];
+  const items = targets.map((target) => ({
+    animation: fakeAnimation(target),
+    target,
+  })) as unknown as SettlingItem[];
+  releaseSettlings(items);
+  check('多元素中断：全部归位', targets.map((t) => t.style.translate), ['', '']);
+  check('多元素中断：列表清空', items.length, 0);
+}
+
+// onfinish 已因前一次 clearSettle 被置空，再次中断仍需归位
+{
+  const target = fakeTarget('0 24px');
+  const animation = fakeAnimation(target);
+  animation.onfinish = null;
+  releaseSettlings([{ animation, target }] as unknown as SettlingItem[]);
+  check('onfinish 已空：仍然归位', target.style.translate, '');
+}
 
 console.log(failed === 0 ? '\n全部通过' : `\n${failed} 项失败`);
 if (failed > 0) process.exit(1);

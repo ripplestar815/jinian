@@ -131,7 +131,7 @@ html[data-bg='custom'] .app::after {
 /* ================= 三段之一：页头 ================= */
 
 .head {
-  padding-top: 22px;
+  padding-top: calc(18px + var(--safe-top));
 }
 
 .head-top {
@@ -756,7 +756,7 @@ html[data-bg='custom'] .app::after {
   gap: 0;
   border-top: var(--stroke) solid var(--ink);
   background: var(--paper-card);
-  padding: 7px var(--pad) calc(7px + env(safe-area-inset-bottom));
+  padding: 7px var(--pad) calc(7px + var(--safe-bottom));
 }
 
 .nav-tab {
@@ -1270,7 +1270,7 @@ html[data-bg='custom'] .app::after {
 .save-bar {
   flex: none;
   margin-top: 0;
-  padding: 14px var(--pad) calc(14px + env(safe-area-inset-bottom));
+  padding: 14px var(--pad) calc(14px + var(--safe-bottom));
   background: var(--paper-card);
   border-top: 1.5px dashed var(--rule);
 }
@@ -1346,7 +1346,7 @@ details.reminder > summary::-webkit-details-marker {
 .toast {
   position: fixed;
   left: 50%;
-  bottom: calc(80px + env(safe-area-inset-bottom));
+  bottom: calc(80px + var(--safe-bottom));
   z-index: 45;
   display: flex;
   align-items: center;
@@ -2502,7 +2502,7 @@ details.reminder > summary::-webkit-details-marker {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 14px 16px calc(14px + env(safe-area-inset-bottom));
+  padding: 14px 16px calc(14px + var(--safe-bottom));
   background: rgba(26, 22, 17, 0.94);
   color: #fffdf6;
 }

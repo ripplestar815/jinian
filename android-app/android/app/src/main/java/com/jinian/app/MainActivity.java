@@ -3,12 +3,20 @@ package com.jinian.app;
 import android.Manifest;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.View;
+import android.view.Window;
 import android.webkit.WebView;
 
 import androidx.annotation.NonNull;
 import androidx.core.app.ActivityCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.getcapacitor.BridgeActivity;
 
@@ -21,17 +29,71 @@ public class MainActivity extends BridgeActivity {
     /** 点通知进来要看的日程（冷启动先存着，网页启动后 take 取走） */
     private static volatile String pendingLaunch = "";
     private QuickDoJsBridge jsBridge;
+    private volatile int lastTopInsetDp = 0;
+    private volatile int lastBottomInsetDp = 0;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        configureSystemBars(false);
         ReminderScheduler.ensureChannel(this);
         WebView webView = getBridge() == null ? null : getBridge().getWebView();
         if (webView != null) {
             jsBridge = new QuickDoJsBridge(this, webView);
             webView.addJavascriptInterface(jsBridge, "QuickDoNative");
+            setupWindowInsetsBridge(webView);
         }
         handleLaunchIntent(getIntent(), false);
+    }
+
+    /** 配置全屏沉浸式状态栏/导航栏图标亮暗色，避免浅色背景下状态栏文字看不清 */
+    void configureSystemBars(boolean isDarkTheme) {
+        Window window = getWindow();
+        if (window == null) return;
+        WindowCompat.setDecorFitsSystemWindows(window, false);
+        window.setStatusBarColor(Color.TRANSPARENT);
+        window.setNavigationBarColor(Color.TRANSPARENT);
+        View decorView = window.getDecorView();
+        WindowInsetsControllerCompat controller =
+                WindowCompat.getInsetsController(window, decorView);
+        if (controller != null) {
+            controller.setAppearanceLightStatusBars(!isDarkTheme);
+            controller.setAppearanceLightNavigationBars(!isDarkTheme);
+        }
+    }
+
+    /**
+     * Android 15+ (targetSdk 35+) 强制 Edge-to-Edge 下部分 WebView 的 env(safe-area-inset-top)
+     * 仍返回 0px；通过 WindowInsets 精确测量状态栏高度并写入 CSS 自定义属性 --android-safe-top。
+     */
+    private void setupWindowInsetsBridge(WebView webView) {
+        ViewCompat.setOnApplyWindowInsetsListener(webView, (v, windowInsets) -> {
+            Insets bars = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.statusBars() | WindowInsetsCompat.Type.displayCutout());
+            Insets nav = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars());
+            float density = getResources().getDisplayMetrics().density;
+            int topDp = Math.round(bars.top / Math.max(1f, density));
+            int bottomDp = Math.round(nav.bottom / Math.max(1f, density));
+            lastTopInsetDp = topDp;
+            lastBottomInsetDp = bottomDp;
+            pushSafeAreaVars(webView, topDp, bottomDp);
+            return windowInsets;
+        });
+        ViewCompat.requestApplyInsets(webView);
+        webView.postDelayed(() -> pushSafeAreaVars(webView, lastTopInsetDp, lastBottomInsetDp), 250);
+        webView.postDelayed(() -> pushSafeAreaVars(webView, lastTopInsetDp, lastBottomInsetDp), 800);
+    }
+
+    private void pushSafeAreaVars(WebView webView, int topDp, int bottomDp) {
+        if (webView == null) return;
+        String js = "document.documentElement.style.setProperty('--android-safe-top','" + topDp + "px');"
+                + "document.documentElement.style.setProperty('--android-safe-bottom','" + bottomDp + "px');";
+        webView.post(() -> {
+            try {
+                webView.evaluateJavascript(js, null);
+            } catch (Exception ignored) {
+            }
+        });
     }
 
     @Override

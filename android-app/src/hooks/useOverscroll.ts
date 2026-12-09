@@ -1,13 +1,17 @@
 import { useEffect } from 'react';
 import {
   DRAG_THRESHOLD,
+  OVERSCROLL_MAX,
   OVERSCROLL_SETTLE_MS,
+  OVERSCROLL_SHORT_BOTTOM_MAX,
   atBottom,
   atTop,
   damp,
   edgeFor,
+  notScrollable,
+  releaseSettlings,
 } from '../lib/overscroll.ts';
-import type { Edge, ScrollMetrics } from '../lib/overscroll.ts';
+import type { Edge, ScrollMetrics, SettlingItem } from '../lib/overscroll.ts';
 
 const SELECTOR = '.main, .sheet-body, .policy-box';
 
@@ -32,6 +36,7 @@ interface Drag {
   startX: number;
   startY: number;
   edge: Edge | null;
+  shortPage: boolean;
   content: HTMLElement[];
   offset: number;
 }
@@ -40,18 +45,20 @@ interface Drag {
 export function useOverscroll() {
   useEffect(() => {
     let drag: Drag | null = null;
-    let settling: Animation[] = [];
+    let settling: SettlingItem[] = [];
     let dragFrame = 0;
 
     const clearSettle = () => {
-      for (const animation of settling) animation.cancel();
-      settling = [];
+      // 中断回弹也要立即归位：cancel 不会触发 onfinish，必须主动清内联 translate
+      releaseSettlings(settling);
     };
 
-    const clearDrag = () => {
+    const clearDrag = (preserveTranslate = false) => {
       cancelAnimationFrame(dragFrame);
       dragFrame = 0;
-      for (const child of drag?.content ?? []) child.style.removeProperty('translate');
+      if (!preserveTranslate) {
+        for (const child of drag?.content ?? []) child.style.removeProperty('translate');
+      }
       drag = null;
     };
 
@@ -63,12 +70,20 @@ export function useOverscroll() {
         !window.matchMedia('(prefers-reduced-motion: reduce)').matches
       ) {
         const translate = `0 ${finished.offset}px`;
-        settling = finished.content.map((child) => child.animate(
-          [{ translate }, { translate: '0 0px' }],
-          { duration: OVERSCROLL_SETTLE_MS, easing: 'cubic-bezier(0.333, 1, 0.667, 1)' },
-        ));
+        settling = finished.content.map((child) => {
+          const animation = child.animate(
+            [{ translate }, { translate: '0 0px' }],
+            { duration: OVERSCROLL_SETTLE_MS, easing: 'cubic-bezier(0.333, 1, 0.667, 1)' },
+          );
+          animation.onfinish = () => {
+            child.style.removeProperty('translate');
+          };
+          return { animation, target: child };
+        });
+        clearDrag(true);
+        return;
       }
-      clearDrag();
+      clearDrag(false);
     };
 
     const onTouchStart = (event: TouchEvent) => {
@@ -84,7 +99,15 @@ export function useOverscroll() {
       const metrics = metricsOf(node);
       if (!atTop(metrics) && !atBottom(metrics)) return;
 
-      drag = { node, startX: touch.clientX, startY: touch.clientY, edge: null, content: [], offset: 0 };
+      drag = {
+        node,
+        startX: touch.clientX,
+        startY: touch.clientY,
+        edge: null,
+        shortPage: notScrollable(metrics),
+        content: [],
+        offset: 0,
+      };
     };
 
     const onTouchMove = (event: TouchEvent) => {
@@ -95,7 +118,9 @@ export function useOverscroll() {
       if (!drag.edge) {
         if (Math.max(Math.abs(touch.clientX - drag.startX), Math.abs(dy)) < DRAG_THRESHOLD) return;
         if (Math.abs(touch.clientX - drag.startX) <= Math.abs(dy)) {
-          drag.edge = edgeFor(dy, metricsOf(drag.node));
+          const metrics = metricsOf(drag.node);
+          drag.shortPage = notScrollable(metrics);
+          drag.edge = edgeFor(dy, metrics);
         }
         if (!drag.edge) {
           drag = null;
@@ -107,12 +132,14 @@ export function useOverscroll() {
       }
 
       if (drag.edge === 'top' ? dy <= 0 : dy >= 0) {
-        clearDrag();
+        clearDrag(false);
         return;
       }
 
       if (event.cancelable) event.preventDefault();
-      drag.offset = damp(dy);
+      const maxOffset =
+        drag.edge === 'bottom' && drag.shortPage ? OVERSCROLL_SHORT_BOTTOM_MAX : OVERSCROLL_MAX;
+      drag.offset = damp(dy, maxOffset);
       if (dragFrame) return;
       dragFrame = requestAnimationFrame(() => {
         dragFrame = 0;
@@ -129,7 +156,7 @@ export function useOverscroll() {
 
     return () => {
       clearSettle();
-      clearDrag();
+      clearDrag(false);
       document.removeEventListener('touchstart', onTouchStart, true);
       document.removeEventListener('touchmove', onTouchMove, true);
       document.removeEventListener('touchend', finishDrag, true);
