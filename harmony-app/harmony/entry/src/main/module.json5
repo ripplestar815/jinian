@@ -33,12 +33,18 @@
         ]
       }
     ],
-    // 受限权限 ohos.permission.PUBLISH_AGENT_REMINDER 暂时摘掉：
-    // 代理提醒能力（reminder_capability）还在审核，Profile 里无法授予这个 ACL 权限，
-    // 声明了但 Profile 没授予会导致安装失败（9568289 grant request permissions failed）。
-    // 现阶段提醒走「系统定时通知」，不需要任何权限；能力批下来后再把这行加回：
-    //   { "name": "ohos.permission.PUBLISH_AGENT_REMINDER",
-    //     "usedScene": { "abilities": ["EntryAbility"], "when": "always" } }
-    "requestPermissions": []
+    // 代理提醒能力（reminder_capability）已于 2026-12-10 审批通过，从 1.5.1 起声明该权限。
+    // 该权限是 normal + system_grant，不走 ACL；受管控的是能力本身：
+    // Profile 必须带 app-services-capabilities 里的 com.huawei.service.notification.agentreminder
+    // （能力通过后重新生成发布 / 调试 Profile + 手动签名），否则 publishReminder 会被云侧拒绝（1700002）。
+    "requestPermissions": [
+      {
+        "name": "ohos.permission.PUBLISH_AGENT_REMINDER",
+        "usedScene": {
+          "abilities": ["EntryAbility"],
+          "when": "always"
+        }
+      }
+    ]
   }
 }

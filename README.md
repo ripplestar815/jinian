@@ -99,12 +99,12 @@ CI 在 `.github/workflows/ci.yml`，推上去会自动跑两个工程的类型�
 
 ## 版本
 
-源码当前为 `1.4.0` / `versionCode 1400`（鸿蒙在 `AppScope/app.json5`，安卓在 `android/app/build.gradle`）。安卓安装包单独发布。[GitHub Releases](https://github.com/ripplestar815/jinian/releases)
+源码当前为鸿蒙 `1.5.1` / `versionCode 1501`（`AppScope/app.json5`，开发中；1.4.1 / 1401 已提审）、安卓 `1.4.1` / `versionCode 1401`（`android/app/build.gradle`）。安卓安装包单独发布。[GitHub Releases](https://github.com/ripplestar815/jinian/releases)
 
 ## 已知限制
 
 - 网页版没有系统提醒和原生文件保存（到点提醒只在 App 里有）。
-- 鸿蒙的「后台代理提醒」是受限能力，未开通时自动降级为 App 运行时的本地通知。
+- 鸿蒙的「后台代理提醒」是受限能力，已于 2026-12-10 审批通过，1.5.1 起声明 `ohos.permission.PUBLISH_AGENT_REMINDER`；能力未生效时自动降级为 App 运行时的本地通知。
 - iOS 暂未适配。前端可直接套 Capacitor iOS 壳，提醒改用 `UNUserNotificationCenter` 即可（本地通知上限 64 条，够用），但编译需要 macOS。
 
 ## 协作与分工

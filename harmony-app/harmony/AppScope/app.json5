@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.jinian.app",
     "vendor": "jinian",
-    "versionCode": 1401,
-    "versionName": "1.4.1",
+    "versionCode": 1501,
+    "versionName": "1.5.1",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }
