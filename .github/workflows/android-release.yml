@@ -51,7 +51,8 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          # Capacitor 9 的 CLI 要求 Node >= 24
+          node-version: 24
           cache: npm
           cache-dependency-path: android-app/package-lock.json
 
