@@ -61,10 +61,14 @@ jobs:
           java-version: 21
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        # 不用 android-actions/setup-android@v3：它还会装已被 Google 下架的 'tools' 包，
+        # sdkmanager 直接报 Failed to find package 'tools'（v4 才修掉）。
+        # ubuntu-latest 自带 Android SDK 与 cmdline-tools，这里只补许可。
+        run: yes | sdkmanager --licenses > /dev/null || true
 
       - name: Install SDK platform 37
-        run: sdkmanager --install "platforms;android-37" "build-tools;37.0.0"
+        # API 37 起平台包带 minor 版本，仓库里没有 platforms;android-37，只有 android-37.0
+        run: yes | sdkmanager --install "platforms;android-37.0" "build-tools;37.0.0"
 
       - name: Install dependencies
         run: npm ci
