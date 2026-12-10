@@ -2776,16 +2776,24 @@ details.reminder > summary::-webkit-details-marker {
 }
 /* ---------- 手绘风时间选择器 ---------- */
 
-.time-picker {
+.time-picker,
+.date-picker {
   position: relative;
   display: inline-flex;
 }
 
-.time-trigger {
+.time-trigger,
+.picker-trigger {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   font-variant-numeric: tabular-nums;
+}
+
+/* 自定义入口：虚线框 + 纸色，和实心马克笔的推荐 chip 区分开 */
+.picker-trigger {
+  border-style: dashed;
+  background: var(--paper);
 }
 
 .time-trigger-icon {
@@ -2829,6 +2837,15 @@ details.reminder > summary::-webkit-details-marker {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
+}
+
+/* 日期弹层：年 / 月 / 日三列，年份数字长所以给宽一点 */
+.date-pop {
+  width: min(312px, calc(100vw - 32px));
+}
+
+.date-cols {
+  grid-template-columns: 1.4fr 1fr 1fr;
 }
 
 .time-col {

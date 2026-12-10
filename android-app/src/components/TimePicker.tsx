@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { safeInsets } from '../lib/safe-area';
 
 interface Props {
   /** 当前时间，格式 'HH:mm'（与 draft.reminder.time 一致） */
@@ -44,11 +45,14 @@ export function TimePicker({ value, onChange }: Props) {
       const width = pop.offsetWidth;
       const height = pop.offsetHeight;
       const gap = 8;
-      const up = window.innerHeight - rect.bottom < height + gap + 8;
+      // 避开状态栏 / 底部手势区（Edge-to-Edge 沉浸式）
+      const { top: safeTop, bottom: safeBottom } = safeInsets();
+      const minTop = Math.max(8, safeTop + 8);
+      const maxBottom = window.innerHeight - safeBottom - 8;
+      const up = maxBottom - rect.bottom < height + gap + 8;
       const left = Math.min(Math.max(8, rect.left), window.innerWidth - width - 8);
-      const top = up
-        ? Math.max(8, rect.top - height - gap)
-        : Math.min(rect.bottom + gap, window.innerHeight - height - 8);
+      const wanted = up ? rect.top - height - gap : rect.bottom + gap;
+      const top = Math.min(Math.max(wanted, minTop), Math.max(minTop, maxBottom - height));
       setPos({ left, top });
     };
     place();
@@ -89,6 +93,23 @@ export function TimePicker({ value, onChange }: Props) {
     };
   }, [open]);
 
+  /**
+   * 系统返回键 / 侧滑：弹层打开时先收弹层，别把整个日程面板关掉。
+   * 临时接管 __qdBack，关闭后把原来的处理函数还回去（App 平时自己接管）。
+   */
+  useEffect(() => {
+    if (!open) return;
+    const previous = window.__qdBack;
+    window.__qdBack = () => {
+      setOpen(false);
+      return 'handled';
+    };
+    return () => {
+      if (previous) window.__qdBack = previous;
+      else delete window.__qdBack;
+    };
+  }, [open]);
+
   const pick = (nextHour: string, nextMinute: string, close = true) => {
     onChange(`${nextHour}:${nextMinute}`);
     if (close) setOpen(false);
@@ -99,7 +120,7 @@ export function TimePicker({ value, onChange }: Props) {
       <button
         type="button"
         ref={triggerRef}
-        className="chip time-trigger"
+        className="chip picker-trigger"
         aria-label={`提醒时间 ${value}`}
         aria-haspopup="dialog"
         aria-expanded={open}
