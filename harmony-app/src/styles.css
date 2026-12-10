@@ -3121,28 +3121,15 @@ details.reminder > summary::-webkit-details-marker {
   background: var(--paper-card);
   color: var(--ink);
   border: var(--stroke) solid var(--ink);
-  border-radius: var(--r-ctl);
+  border-radius: var(--r-frame);
   box-shadow: 3px 4px 0 rgba(43, 41, 39, 0.14);
+  filter: url(#rough-sm);
 }
 
 .time-pop-head {
   margin-bottom: 8px;
   font-family: var(--font-hand);
   font-weight: 600;
-}
-
-.time-quick {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 10px;
-}
-
-.time-quick .chip {
-  min-height: 36px;
-  min-width: 52px;
-  padding: 0 10px;
-  font-size: 13px;
 }
 
 .time-cols {
@@ -3161,7 +3148,7 @@ details.reminder > summary::-webkit-details-marker {
   -webkit-overflow-scrolling: touch;
   padding: 4px;
   border: 1.5px dashed var(--rule);
-  border-radius: calc(var(--r-ctl) / 2);
+  border-radius: var(--r-chip);
 }
 
 .time-col-label {
@@ -3173,7 +3160,7 @@ details.reminder > summary::-webkit-details-marker {
 .time-cell {
   min-height: 40px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-chip);
   background: transparent;
   color: var(--ink);
   font-family: var(--font-hand);

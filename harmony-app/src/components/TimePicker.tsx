@@ -9,7 +9,6 @@ interface Props {
 
 const HOURS = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'));
 const MINUTES = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0'));
-const QUICK = ['08:00', '09:00', '12:00', '18:00', '21:00'];
 
 function splitTime(value: string): { hour: string; minute: string } {
   const match = /^(\d{2}):(\d{2})$/.exec(value);
@@ -125,9 +124,9 @@ export function TimePicker({ value, onChange }: Props) {
     };
   }, [open]);
 
-  const pick = (nextHour: string, nextMinute: string, close = true) => {
+  // 选时 / 选分都只更新值，弹层留给「确定」收起，避免选完分钟直接被关掉
+  const pick = (nextHour: string, nextMinute: string) => {
     onChange(`${nextHour}:${nextMinute}`);
-    if (close) setOpen(false);
   };
 
   return (
@@ -162,20 +161,6 @@ export function TimePicker({ value, onChange }: Props) {
             >
               <div className="time-pop-head">选择提醒时间</div>
 
-              <div className="time-quick" role="group" aria-label="常用时段">
-                {QUICK.map((time) => (
-                  <button
-                    key={time}
-                    type="button"
-                    className="chip"
-                    aria-pressed={time === value}
-                    onClick={() => pick(time.slice(0, 2), time.slice(3))}
-                  >
-                    {time}
-                  </button>
-                ))}
-              </div>
-
               <div className="time-cols">
                 <div className="time-col" role="listbox" aria-label="小时">
                   <span className="time-col-label">小时</span>
@@ -186,7 +171,7 @@ export function TimePicker({ value, onChange }: Props) {
                       className="time-cell"
                       role="option"
                       aria-selected={h === hour}
-                      onClick={() => pick(h, minute, false)}
+                      onClick={() => pick(h, minute)}
                     >
                       {h}
                     </button>
@@ -209,7 +194,7 @@ export function TimePicker({ value, onChange }: Props) {
                 </div>
               </div>
 
-              <p className="time-hint">先点小时，再滑分钟；点「确定」随时收起。</p>
+              <p className="time-hint">先点小时，再选分钟；选好点「确定」收起。</p>
 
               <div className="time-actions">
                 <button
