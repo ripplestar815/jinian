@@ -1172,23 +1172,7 @@ html[data-bg='custom'] .app::after {
   flex-wrap: wrap;
 }
 
-.date-native {
-  border: var(--stroke) solid var(--ink);
-  border-radius: var(--r-chip);
-  background: var(--paper);
-  padding: 8px 10px;
-  font-size: 14px;
-  min-height: 44px;
-  color: var(--ink);
-  transition: border-color var(--dur-fast) linear;
-  filter: url(#rough-sm);
-}
-
-.date-native:focus {
-  border-color: var(--focus-color);
-}
-
-/* 持续天数：先手填，再给常用值，一行一个层次，避免挤在一起 */
+/* 持续天数：手填，结束日与天数互相联动 */
 .dur-manual {
   display: flex;
   align-items: center;
@@ -1209,19 +1193,6 @@ html[data-bg='custom'] .app::after {
   color: var(--ink);
   transition: border-color var(--dur-fast) linear;
   filter: url(#rough-sm);
-}
-
-/* 常用天数固定四列，320 宽也排成一行，不会掉一个到下一行 */
-.dur-quick {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-  margin-top: 10px;
-}
-
-.dur-quick .chip {
-  min-width: 0;
-  padding: 0 6px;
 }
 
 .dur-input:focus {
@@ -3092,4 +3063,109 @@ details.reminder > summary::-webkit-details-marker {
   line-height: 1.65;
   color: var(--pencil);
   text-align: center;
+}
+
+/* ---------- 手绘风时间选择器（1.5.1 起，替代原生 input[type=time]） ---------- */
+
+.time-picker,
+.date-picker {
+  position: relative;
+  display: inline-flex;
+}
+
+/* 自定义入口：虚线框 + 纸色，和实心马克笔的推荐 chip 区分开 */
+.picker-trigger {
+  display: inline-flex;
+  align-items: center;
+  border-style: dashed;
+  background: var(--paper);
+  font-variant-numeric: tabular-nums;
+}
+
+.time-pop {
+  position: fixed;
+  z-index: 60;
+  width: min(272px, calc(100vw - 32px));
+  padding: 12px;
+  background: var(--paper-card);
+  color: var(--ink);
+  border: var(--stroke) solid var(--ink);
+  border-radius: var(--r-frame);
+  box-shadow: 3px 4px 0 rgba(43, 41, 39, 0.14);
+  filter: url(#rough-sm);
+}
+
+.time-pop-head {
+  margin-bottom: 8px;
+  font-family: var(--font-hand);
+  font-weight: 600;
+}
+
+.time-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+/* 日期弹层：年 / 月 / 日三列，年份数字长所以给宽一点 */
+.date-pop {
+  width: min(312px, calc(100vw - 32px));
+}
+
+.date-cols {
+  grid-template-columns: 1.4fr 1fr 1fr;
+}
+
+.time-col {
+  display: flex;
+  flex-direction: column;
+  max-height: 168px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  padding: 4px;
+  border: 1.5px dashed var(--rule);
+  border-radius: var(--r-chip);
+}
+
+.time-col-label {
+  padding: 2px 4px;
+  font-size: 11px;
+  color: var(--pencil);
+}
+
+.time-cell {
+  min-height: 40px;
+  border: 0;
+  border-radius: var(--r-chip);
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-hand);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.time-cell[aria-selected='true'] {
+  background: var(--marker-yellow);
+  color: var(--on-marker);
+  font-weight: 600;
+}
+
+.time-hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--pencil);
+}
+
+.time-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
+.time-confirm {
+  min-width: 96px;
+  font-weight: 600;
 }
