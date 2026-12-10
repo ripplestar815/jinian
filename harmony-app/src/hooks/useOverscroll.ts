@@ -72,10 +72,10 @@ export function useOverscroll() {
     };
 
     const onTouchStart = (event: TouchEvent) => {
-      // 时间选择器（尤其分钟列）在弹层里自己滚动：
-      // 起点落在 .time-pop 内时直接放行，避免全局越界接管 preventDefault 掉滚动
+      // 时间 / 日期选择器在弹层里自己滚动：
+      // 起点落在 .time-pop / .date-pop 内时直接放行，避免全局越界接管 preventDefault 掉滚动
       const origin = event.target instanceof Element ? event.target : null;
-      if (origin?.closest('.time-pop')) return;
+      if (origin?.closest('.time-pop, .date-pop')) return;
       clearSettle();
       if (event.touches.length !== 1) {
         finishDrag();

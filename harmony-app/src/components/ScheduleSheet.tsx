@@ -3,7 +3,7 @@ import type { CSSProperties } from 'react';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { nextWeekday, parseScheduleInput } from '../lib/parse';
 import type { ParseError } from '../lib/parse';
-import { addDays, formatMD, formatYMD, fromISO, toISO } from '../lib/date';
+import { addDays, diffDays, formatMD, formatYMD, fromISO, toISO } from '../lib/date';
 import {
   DEFAULT_PRIORITY,
   PRIORITY_LABEL,
@@ -18,6 +18,7 @@ import { isNativePlatform } from '../lib/platform/env';
 import { describeReminder, reminderSlotOf } from '../lib/reminders';
 import { buildScheduleDetail } from '../lib/schedule-detail';
 import { TimePicker } from './TimePicker';
+import { DatePicker } from './DatePicker';
 
 interface Draft {
   id: string | null;
@@ -130,11 +131,15 @@ export function ScheduleSheet({
   const [showTitleError, setShowTitleError] = useState(false);
   const [permissionBusy, setPermissionBusy] = useState(false);
   const [reminderPermissionError, setReminderPermissionError] = useState<string | null>(null);
+  /** 手选的结束日；非法（早于开始日 / 超上限）时先留在这里并报错 */
+  const [endOverride, setEndOverride] = useState<string | null>(null);
+  const [endError, setEndError] = useState<string | null>(null);
   const reminderNative = isNativePlatform();
   const sheetRef = useRef<HTMLElement | null>(null);
   const rawRef = useRef<HTMLInputElement | null>(null);
   const titleRef = useRef<HTMLInputElement | null>(null);
-  const startRef = useRef<HTMLInputElement | null>(null);
+  const startRef = useRef<HTMLButtonElement | null>(null);
+  const endRef = useRef<HTMLButtonElement | null>(null);
   const durationRef = useRef<HTMLInputElement | null>(null);
   const editButtonRef = useRef<HTMLButtonElement | null>(null);
   const isCreate = !initial;
@@ -175,6 +180,9 @@ export function ScheduleSheet({
   const titleValid = draft.title.trim().length > 0;
   const dateBlocked =
     draft.parseError?.code === 'invalid-date' || draft.parseError?.code === 'conflict';
+  /** 结束日由「开始日 + 天数」推出来；用户手选过就以手选的为准 */
+  const endDate =
+    endOverride ?? (durationValid ? addDays(draft.startDate, durationDays - 1) : draft.startDate);
 
   const preview = useMemo(() => {
     if (!durationValid) return '持续天数为 1–3650 之间的整数';
@@ -185,6 +193,8 @@ export function ScheduleSheet({
 
   function handleRaw(value: string) {
     const result = parseScheduleInput(value, today);
+    setEndOverride(null);
+    setEndError(null);
     setDraft((d) => {
       const next: Draft = {
         ...d,
@@ -212,11 +222,34 @@ export function ScheduleSheet({
   }
 
   function pickStart(iso: string) {
+    setEndOverride(null);
+    setEndError(null);
     setDraft((d) => ({ ...d, startDate: iso, startDirty: true, parseError: null }));
   }
 
-  function pickDuration(n: number) {
-    setDraft((d) => ({ ...d, durationText: String(n), durationDirty: true }));
+  /** 手填天数：结束日跟着挪 */
+  function typeDuration(text: string) {
+    setEndOverride(null);
+    setEndError(null);
+    setDraft((d) => ({ ...d, durationText: text, durationDirty: true }));
+  }
+
+  /** 手选结束日：天数跟着算（含开始日） */
+  function pickEnd(iso: string) {
+    const days = diffDays(draft.startDate, iso) + 1;
+    if (days < 1) {
+      setEndOverride(iso);
+      setEndError('结束日不能早于开始日');
+      return;
+    }
+    if (days > 3650) {
+      setEndOverride(iso);
+      setEndError('持续天数最多 3650 天');
+      return;
+    }
+    setEndOverride(null);
+    setEndError(null);
+    setDraft((d) => ({ ...d, durationText: String(days), durationDirty: true }));
   }
 
   function setReminder(patch: Partial<Schedule['reminder']>) {
@@ -280,10 +313,11 @@ export function ScheduleSheet({
   }
 
   async function handleSave() {
-    if (!titleValid || dateBlocked || !durationValid) {
+    if (!titleValid || dateBlocked || !durationValid || endError) {
       setShowTitleError(true);
       if (!titleValid) focusField(titleRef.current);
       else if (dateBlocked) focusField(startRef.current);
+      else if (endError) focusField(endRef.current);
       else focusField(durationRef.current);
       return;
     }
@@ -666,17 +700,13 @@ export function ScheduleSheet({
               >
                 下周六
               </button>
-              <input
-                ref={startRef}
-                type="date"
-                className="date-native"
+              <DatePicker
                 value={draft.startDate}
-                aria-label="选择开始日期"
-                aria-invalid={dateBlocked}
-                aria-describedby={dateBlocked ? 'start-error' : undefined}
-                onChange={(e) => {
-                  if (e.target.value) pickStart(e.target.value);
-                }}
+                onChange={pickStart}
+                label="开始日"
+                invalid={dateBlocked}
+                describedBy={dateBlocked ? 'start-error' : undefined}
+                triggerRef={startRef}
               />
             </div>
             {draft.parseError &&
@@ -687,50 +717,52 @@ export function ScheduleSheet({
             ) : null}
           </div>
 
-          <div className="field">
-            <label className="field-label" htmlFor="duration-input">
-              持续天数
-            </label>
-            <div className="dur-manual">
-              <input
-                id="duration-input"
-                ref={durationRef}
-                className="dur-input"
-                inputMode="numeric"
-                value={draft.durationText}
-                aria-label="自定义持续天数"
-                aria-invalid={!durationValid}
-                aria-describedby={!durationValid ? 'duration-error' : undefined}
-                onChange={(e) =>
-                  setDraft((d) => ({ ...d, durationText: e.target.value, durationDirty: true }))
-                }
-              />
-              <span className="dur-unit">天</span>
+          <div className="field-row">
+            <div className="field">
+              <span className="field-label">结束日</span>
+              <div className="inline-date">
+                <DatePicker
+                  value={endDate}
+                  onChange={pickEnd}
+                  label="结束日"
+                  invalid={Boolean(endError)}
+                  describedBy={endError ? 'end-error' : undefined}
+                  triggerRef={endRef}
+                />
+              </div>
             </div>
-            <div className="chips dur-quick" role="group" aria-label="常用持续天数">
-              {[1, 7, 14, 21].map((n) => (
-                <button
-                  key={n}
-                  type="button"
-                  className="chip"
-                  aria-pressed={durationValid && durationDays === n}
-                  onClick={() => pickDuration(n)}
-                >
-                  {n} 天
-                </button>
-              ))}
+
+            <div className="field">
+              <label className="field-label" htmlFor="duration-input">
+                持续天数
+              </label>
+              <div className="dur-manual">
+                <input
+                  id="duration-input"
+                  ref={durationRef}
+                  className="dur-input"
+                  inputMode="numeric"
+                  value={draft.durationText}
+                  aria-label="自定义持续天数"
+                  aria-invalid={!durationValid}
+                  aria-describedby={!durationValid ? 'duration-error' : undefined}
+                  onChange={(e) => typeDuration(e.target.value)}
+                />
+                <span className="dur-unit">天</span>
+              </div>
             </div>
-            {!durationValid ? (
-              <p className="err" id="duration-error" role="alert">
-                持续天数需为 1–3650 之间的整数
-              </p>
-            ) : null}
-            {durationValid && durationDays > 1 ? (
-              <p className="hint">
-                含开始日，结束日为 {formatYMD(addDays(draft.startDate, durationDays - 1))}
-              </p>
-            ) : null}
           </div>
+          {endError ? (
+            <p className="err" id="end-error" role="alert">
+              {endError}
+            </p>
+          ) : null}
+          {!durationValid ? (
+            <p className="err" id="duration-error" role="alert">
+              持续天数需为 1–3650 之间的整数
+            </p>
+          ) : null}
+          <p className="hint">改天数或改结束日，另一项会跟着变；结束日含在天数里。</p>
 
           <div className="field">
             <span className="field-label">完成方式</span>
@@ -839,7 +871,13 @@ export function ScheduleSheet({
                   <div className="field">
                     <span className="field-label">提醒时间</span>
                     <div className="inline-date">
-                      {['08:00', '09:00', '12:00', '21:00'].map((time) => (
+                      <TimePicker
+                        value={draft.reminder.time}
+                        onChange={(time) => setReminder({ time })}
+                      />
+                    </div>
+                    <div className="chips" role="group" aria-label="常用提醒时间">
+                      {['09:00', '12:00', '21:00'].map((time) => (
                         <button
                           key={time}
                           type="button"
@@ -850,10 +888,6 @@ export function ScheduleSheet({
                           {time}
                         </button>
                       ))}
-                      <TimePicker
-                        value={draft.reminder.time}
-                        onChange={(time) => setReminder({ time })}
-                      />
                     </div>
                   </div>
 
