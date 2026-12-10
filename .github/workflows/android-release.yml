@@ -63,12 +63,29 @@ jobs:
       - name: Setup Android SDK
         # 不用 android-actions/setup-android@v3：它还会装已被 Google 下架的 'tools' 包，
         # sdkmanager 直接报 Failed to find package 'tools'（v4 才修掉）。
-        # ubuntu-latest 自带 Android SDK 与 cmdline-tools，这里只补许可。
-        run: yes | sdkmanager --licenses > /dev/null || true
+        # runner 自带的 sdkmanager 不一定在 PATH 里，这里定位绝对路径并传给后续步骤。
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          if [ -z "$SDK_ROOT" ] || [ ! -d "$SDK_ROOT" ]; then
+            SDK_ROOT=/usr/local/lib/android/sdk
+          fi
+          SDKMGR=$(command -v sdkmanager || true)
+          if [ -z "$SDKMGR" ]; then
+            SDKMGR=$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -type f -name sdkmanager 2>/dev/null | sort -V | tail -n1)
+          fi
+          if [ -z "$SDKMGR" ]; then
+            echo "::error::找不到 sdkmanager，请检查 runner 的 Android SDK"
+            exit 1
+          fi
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "SDKMGR=$SDKMGR" >> "$GITHUB_ENV"
+          echo "使用 $SDKMGR"
+          yes | "$SDKMGR" --licenses > /dev/null || true
 
       - name: Install SDK platform 37
         # API 37 起平台包带 minor 版本，仓库里没有 platforms;android-37，只有 android-37.0
-        run: yes | sdkmanager --install "platforms;android-37.0" "build-tools;37.0.0"
+        run: yes | "$SDKMGR" --install "platforms;android-37.0" "build-tools;37.0.0"
 
       - name: Install dependencies
         run: npm ci
