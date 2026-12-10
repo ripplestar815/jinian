@@ -482,7 +482,8 @@ export class ReminderBridge {
       content: item.content,
       expiredContent: `已过期 · ${item.title}`,
       notificationId: ReminderBridge.nextNotificationId(),
-      ringDuration: 5,
+      ringDuration: 0, // 0 = 跟随系统通知铃声；>0 会改用代理提醒自带提示音并走闹钟音量
+      slotType: notificationManager.SlotType.SERVICE_INFORMATION,
       snoozeTimes: 2,
       timeInterval: 300,
       wantAgent: {
@@ -516,7 +517,8 @@ export class ReminderBridge {
       content: '看到这条说明到点提醒已经通了。',
       expiredContent: '记念 · 测试提醒已过期',
       notificationId: ReminderBridge.nextNotificationId(),
-      ringDuration: 5,
+      ringDuration: 0, // 0 = 跟随系统通知铃声；>0 会改用代理提醒自带提示音并走闹钟音量
+      slotType: notificationManager.SlotType.SERVICE_INFORMATION,
       snoozeTimes: 1,
       timeInterval: 300,
       wantAgent: { pkgName: BUNDLE, abilityName: ABILITY }
