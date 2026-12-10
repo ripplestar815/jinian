@@ -17,6 +17,7 @@ import { newId } from '../lib/id';
 import { isNativePlatform } from '../lib/platform/env';
 import { describeReminder, reminderSlotOf } from '../lib/reminders';
 import { buildScheduleDetail } from '../lib/schedule-detail';
+import { TimePicker } from './TimePicker';
 
 interface Draft {
   id: string | null;
@@ -849,14 +850,9 @@ export function ScheduleSheet({
                           {time}
                         </button>
                       ))}
-                      <input
-                        type="time"
-                        className="date-native"
+                      <TimePicker
                         value={draft.reminder.time}
-                        aria-label="提醒时间"
-                        onChange={(e) => {
-                          if (e.target.value) setReminder({ time: e.target.value });
-                        }}
+                        onChange={(time) => setReminder({ time })}
                       />
                     </div>
                   </div>
