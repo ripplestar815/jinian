@@ -18,6 +18,7 @@ import { isNativePlatform } from '../lib/platform/env';
 import { describeReminder, reminderSlotOf } from '../lib/reminders';
 import { buildScheduleDetail } from '../lib/schedule-detail';
 import { TimePicker } from './TimePicker';
+import { DatePicker } from './DatePicker';
 
 interface Draft {
   id: string | null;
@@ -144,7 +145,7 @@ export function ScheduleSheet({
   const sheetRef = useRef<HTMLElement | null>(null);
   const rawRef = useRef<HTMLInputElement | null>(null);
   const titleRef = useRef<HTMLInputElement | null>(null);
-  const startRef = useRef<HTMLInputElement | null>(null);
+  const startRef = useRef<HTMLButtonElement | null>(null);
   const durationRef = useRef<HTMLInputElement | null>(null);
   const isCreate = !initial;
 
@@ -514,17 +515,13 @@ export function ScheduleSheet({
               >
                 下周六
               </button>
-              <input
-                ref={startRef}
-                type="date"
-                className="date-native"
+              <DatePicker
                 value={draft.startDate}
-                aria-label="选择开始日期"
-                aria-invalid={dateBlocked}
-                aria-describedby={dateBlocked ? 'start-error' : undefined}
-                onChange={(e) => {
-                  if (e.target.value) pickStart(e.target.value);
-                }}
+                onChange={pickStart}
+                label="开始日"
+                invalid={dateBlocked}
+                describedBy={dateBlocked ? 'start-error' : undefined}
+                triggerRef={startRef}
               />
             </div>
             {draft.parseError &&
@@ -687,7 +684,13 @@ export function ScheduleSheet({
                   <div className="field">
                     <span className="field-label">提醒时间</span>
                     <div className="inline-date">
-                      {['08:00', '09:00', '12:00', '21:00'].map((time) => (
+                      <TimePicker
+                        value={draft.reminder.time}
+                        onChange={(time) => setReminder({ time })}
+                      />
+                    </div>
+                    <div className="chips" role="group" aria-label="常用提醒时间">
+                      {['09:00', '12:00', '21:00'].map((time) => (
                         <button
                           key={time}
                           type="button"
@@ -698,10 +701,6 @@ export function ScheduleSheet({
                           {time}
                         </button>
                       ))}
-                      <TimePicker
-                        value={draft.reminder.time}
-                        onChange={(time) => setReminder({ time })}
-                      />
                     </div>
                   </div>
 
