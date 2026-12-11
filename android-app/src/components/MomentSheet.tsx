@@ -23,6 +23,7 @@ export function MomentSheet({ initial, onClose, onSaved, onDelete }: Props) {
   const [photos, setPhotos] = useState<string[]>(() => (initial ? momentPhotos(initial) : []));
   const [note, setNote] = useState(initial?.note ?? '');
   const [processing, setProcessing] = useState(false);
+  const [progressText, setProgressText] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -71,14 +72,18 @@ export function MomentSheet({ initial, onClose, onSaved, onDelete }: Props) {
     setError(files.length > room ? `一篇随感最多 ${MAX_MOMENT_PHOTOS} 张，多出来的没有加。` : null);
     try {
       const added: string[] = [];
-      for (const file of picked) {
-        added.push(await fileToPhoto(file));
+      for (let i = 0; i < picked.length; i += 1) {
+        setProgressText(`正在处理第 ${i + 1}/${picked.length} 张…`);
+        added.push(await fileToPhoto(picked[i]));
+        // 让出主线程，给 WebView 回收上一张的临时对象与纹理缓存
+        await new Promise((r) => setTimeout(r, 30));
       }
       setPhotos((prev) => [...prev, ...added].slice(0, MAX_MOMENT_PHOTOS));
     } catch (e) {
       setError(e instanceof Error ? e.message : '照片处理失败，换一张试试');
     } finally {
       setProcessing(false);
+      setProgressText('');
     }
   }
 
@@ -299,7 +304,7 @@ export function MomentSheet({ initial, onClose, onSaved, onDelete }: Props) {
                     onClick={() => fileRef.current?.click()}
                   >
                     <MomentsIcon className="entry-photo-add-icon" />
-                    <span>{processing ? '处理中…' : '加照片'}</span>
+                    <span>{processing ? progressText || '处理中…' : '加照片'}</span>
                   </button>
                 ) : null}
               </div>
@@ -312,7 +317,7 @@ export function MomentSheet({ initial, onClose, onSaved, onDelete }: Props) {
                 onClick={() => fileRef.current?.click()}
               >
                 <MomentsIcon className="photo-pick-icon" />
-                <span>{processing ? '正在处理照片…' : '从相册选择照片（可多选）'}</span>
+                <span>{processing ? progressText || '正在处理照片…' : '从相册选择照片（可多选）'}</span>
               </button>
             )}
 
