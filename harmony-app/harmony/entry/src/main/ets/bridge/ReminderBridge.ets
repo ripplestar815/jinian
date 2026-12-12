@@ -33,6 +33,8 @@ interface PlanDate {
 /** 网页侧 ReminderPlanItem 的对应结构 */
 interface PlanItem {
   id: string;
+  /** 所属日程 id；通知点进来时用它定位并高亮那条日程 */
+  scheduleId: string;
   title: string;
   content: string;
   year: number;
@@ -301,7 +303,7 @@ export class ReminderBridge {
       if (delay <= 0 || delay > LOCAL_MAX_AHEAD_MS) {
         continue;
       }
-      const ok: boolean = await ReminderBridge.publishAt(item.title, item.content, item.id, at);
+      const ok: boolean = await ReminderBridge.publishAt(item.title, item.content, item.scheduleId, at);
       if (ok) {
         count += 1;
       }
@@ -489,7 +491,7 @@ export class ReminderBridge {
       wantAgent: {
         pkgName: BUNDLE,
         abilityName: ABILITY,
-        parameters: { 'qdScheduleId': item.id }
+        parameters: { 'qdScheduleId': item.scheduleId }
       }
     };
     if (item.daily) {

@@ -13,6 +13,7 @@ import { MomentsIcon } from './Icons';
 import { ThemeToggle } from './ThemeToggle';
 import { platform } from '../lib/platform/env';
 import { openNativeNotificationSettings } from '../lib/platform/native';
+import { TimePicker } from './TimePicker';
 
 interface ReminderSyncView {
   published: number;
@@ -38,6 +39,12 @@ interface Props {
   /** 当前环境是否支持系统提醒（只有 App 里有） */
   reminderNative: boolean;
   reminders: ReminderSyncView | null;
+  /** 通知总开关（关闭后不登记任何提醒） */
+  notifyEnabled: boolean;
+  /** 每日提醒时间，新建日程的默认值 */
+  notifyTime: string;
+  onChangeNotifyEnabled: (next: boolean) => void;
+  onChangeNotifyTime: (time: string) => void;
   onRequestNotification: () => Promise<boolean>;
   onTestReminder: () => Promise<void>;
 }
@@ -56,6 +63,10 @@ export function SettingsView({
   onOpenTrash,
   reminderNative,
   reminders,
+  notifyEnabled,
+  notifyTime,
+  onChangeNotifyEnabled,
+  onChangeNotifyTime,
   onRequestNotification,
   onTestReminder,
 }: Props) {
@@ -376,6 +387,46 @@ export function SettingsView({
           {reminderNative ? (
             <>
               <div className="settings-row">
+                <span>通知</span>
+                <span className="settings-value">{notifyEnabled ? '开启' : '关闭'}</span>
+              </div>
+              <div className="settings-chips" role="group" aria-label="通知总开关">
+                <button
+                  type="button"
+                  className="chip"
+                  aria-pressed={notifyEnabled}
+                  onClick={() => onChangeNotifyEnabled(true)}
+                >
+                  开启
+                </button>
+                <button
+                  type="button"
+                  className="chip"
+                  aria-pressed={!notifyEnabled}
+                  onClick={() => onChangeNotifyEnabled(false)}
+                >
+                  关闭
+                </button>
+              </div>
+              {notifyEnabled ? (
+                <>
+                  <div className="settings-row">
+                    <span>每日提醒时间</span>
+                    <span className="settings-value">{notifyTime}</span>
+                  </div>
+                  <div className="inline-date">
+                    <TimePicker value={notifyTime} onChange={onChangeNotifyTime} />
+                  </div>
+                  <p className="settings-hint">
+                    新建日程默认在这个时间每天提醒；单条日程可以在新建或编辑时单独改时间。
+                  </p>
+                </>
+              ) : (
+                <p className="settings-hint">
+                  已关闭：所有日程都不再提醒，新建日程默认也不会开启提醒。
+                </p>
+              )}
+              <div className="settings-row">
                 <span>已排提醒</span>
                 <span className="settings-value">
                   {reminders === null
@@ -392,7 +443,7 @@ export function SettingsView({
                 </span>
               </div>
               <div className="settings-actions">
-                {reminders && !reminders.allowed ? (
+                {notifyEnabled && reminders && !reminders.allowed ? (
                   <button
                     type="button"
                     className="btn-ghost"
@@ -463,7 +514,7 @@ export function SettingsView({
             onClick={handleVersionTap}
           >
             <span>版本</span>
-            <span className="settings-value">1.5.1 · 单机版</span>
+            <span className="settings-value">1.6.0 · 单机版</span>
           </div>
           <div className="settings-row">
             <span>存储</span>

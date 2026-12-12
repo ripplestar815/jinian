@@ -1,15 +1,30 @@
 import { endDateOf, fromISO } from './date.ts';
+import { urgencyOf } from './urgency.ts';
 import type { Memo, Moment, Schedule } from '../types.ts';
 
-/** 当前及未来：紧急程度降序（10 → 1）→ 结束日较早 → 较新创建 → ID 稳定 */
-export function sortByPriority(a: Schedule, b: Schedule): number {
-  const rank = b.priority - a.priority;
-  if (rank !== 0) return rank;
+/** 同级内的次序：结束日较早 → 较新创建 → ID 稳定收尾 */
+function tieBreak(a: Schedule, b: Schedule): number {
   const ea = endDateOf(a.startDate, a.durationDays);
   const eb = endDateOf(b.startDate, b.durationDays);
   if (ea !== eb) return ea < eb ? -1 : 1;
   if (a.createdAt !== b.createdAt) return b.createdAt - a.createdAt;
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+/** 当前及未来：按初始紧急程度降序（10 → 1） */
+export function sortByPriority(a: Schedule, b: Schedule): number {
+  const rank = b.priority - a.priority;
+  if (rank !== 0) return rank;
+  return tieBreak(a, b);
+}
+
+/** 当前及未来：按「当前紧急度」降序（初始等级 + 临近到期自动提升） */
+export function byCurrentPriority(today: string) {
+  return (a: Schedule, b: Schedule): number => {
+    const rank = urgencyOf(b, today).current - urgencyOf(a, today).current;
+    if (rank !== 0) return rank;
+    return tieBreak(a, b);
+  };
 }
 
 /** 过去：结束日从近到远；同日仍按紧急程度降序 */
@@ -52,8 +67,7 @@ export function sortCompletedMemos(a: Memo, b: Memo): number {
   const ca = a.completedAt ?? 0;
   const cb = b.completedAt ?? 0;
   if (ca !== cb) return cb - ca;
-  if (a.updatedAt !== b.updatedAt) return b.updatedAt - a.updatedAt;
-  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  return sortMemos(a, b);
 }
 
 export function firstLine(body: string): string {
@@ -65,14 +79,17 @@ export function firstLine(body: string): string {
 }
 
 export function memoDisplayTitle(memo: Memo): string {
-  const t = memo.title.trim();
-  return t || firstLine(memo.body);
+  return memo.title.trim() || firstLine(memo.body);
 }
 
 export function memoExcerpt(memo: Memo): string {
-  if (!memo.title.trim()) {
-    const lines = memo.body.split('\n').map((l) => l.trim()).filter(Boolean);
-    return lines.slice(1).join(' ').trim();
-  }
-  return memo.body.trim();
+  return memo.title.trim()
+    ? memo.body.trim()
+    : memo.body
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .slice(1)
+        .join(' ')
+        .trim();
 }

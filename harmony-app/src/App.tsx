@@ -34,6 +34,11 @@ import {
 } from './lib/platform/native';
 import type { LaunchIntentPayload } from './lib/platform/native';
 import { buildReminderPlan, reminderPlanSignature } from './lib/reminders';
+import {
+  markNotifyPermissionAsked,
+  readNotifyPrefs,
+  useNotifyPrefs,
+} from './lib/notify-prefs';
 import { EXIT_HINT, EXIT_WINDOW_MS, planBack } from './lib/back';
 import {
   applyRestore,
@@ -50,7 +55,7 @@ import { getDeviceId, getDeviceName } from './lib/device';
 import { readPreference } from './lib/theme';
 import { loadTrash, purgeExpired } from './lib/trash';
 import {
-  sortByPriority,
+  byCurrentPriority,
   sortCompleted,
   sortCompletedMemos,
   sortMemos,
@@ -140,6 +145,8 @@ export default function App() {
   const [reminderSync, setReminderSync] = useState<ReminderSyncState | null>(null);
   /** 权限刚开启时递增，驱动提醒计划立即补同步 */
   const [reminderNonce, setReminderNonce] = useState(0);
+  /** 通知总开关 + 每日提醒时间（新建日程的默认值） */
+  const notifyPrefs = useNotifyPrefs();
 
   /** 上次成功下发给原生侧的提醒计划签名（含 today），无实质变化不重排原生闹钟 */
   const prevReminderSigRef = useRef<string | null>(null);
@@ -183,6 +190,38 @@ export default function App() {
     }
   }, []);
 
+  /**
+   * 隐私同意后（App 才会挂载）自动申请一次通知授权，为「新建日程默认开启提醒」打底。
+   * 只自动问一次：拒绝后不再每次启动都弹，用户可在设置里手动开启。
+   */
+  useEffect(() => {
+    if (!ready || !isNativePlatform() || !notifyPrefs.enabled) return;
+    if (readNotifyPrefs().asked) return;
+    markNotifyPermissionAsked();
+    void requestNotificationPermission();
+  }, [ready, notifyPrefs.enabled, requestNotificationPermission]);
+
+  /** 设置页的总开关：关闭时清空系统提醒；重新打开时补申请权限并立即重排 */
+  const changeNotifyEnabled = useCallback(
+    (next: boolean) => {
+      notifyPrefs.setEnabled(next);
+      prevReminderSigRef.current = null;
+      setReminderNonce((n) => n + 1);
+      if (next && isNativePlatform()) {
+        markNotifyPermissionAsked();
+        void requestNotificationPermission();
+      }
+    },
+    [notifyPrefs, requestNotificationPermission],
+  );
+
+  const changeNotifyTime = useCallback(
+    (time: string) => {
+      notifyPrefs.setTime(time);
+    },
+    [notifyPrefs],
+  );
+
   /** 设置页的「发测试提醒」：1 分钟后真的弹一条，确认通知链路通 */
   const sendTestReminder = useCallback(async () => {
     if (!isNativePlatform()) throw new Error('网页版没有系统通知，装到手机上再试');
@@ -191,9 +230,15 @@ export default function App() {
   }, [showToast]);
 
   // 提醒计划计算与签名防抖：仅当提醒条目实质变化、自然日切换或刚获得通知权限时才下发原生重排
+  // 通知总开关关闭时下发空计划，由原生侧清空已登记的提醒
   const reminderPlan = useMemo(
-    () => (isNativePlatform() && ready ? buildReminderPlan(schedules, { today }) : null),
-    [ready, schedules, today],
+    () =>
+      isNativePlatform() && ready
+        ? notifyPrefs.enabled
+          ? buildReminderPlan(schedules, { today })
+          : []
+        : null,
+    [ready, schedules, today, notifyPrefs.enabled],
   );
 
   useEffect(() => {
@@ -385,8 +430,8 @@ export default function App() {
       }
     }
 
-    todayItems.sort(sortByPriority);
-    upcoming.sort(sortByPriority);
+    todayItems.sort(byCurrentPriority(today));
+    upcoming.sort(byCurrentPriority(today));
     expired.sort(sortPast);
     completed.sort(sortCompleted);
 
@@ -896,9 +941,13 @@ export default function App() {
               onRestoreFiles={handleRestoreFiles}
               onOpenTrash={() => openSheet({ kind: 'trash' })}
               reminderNative={isNativePlatform()}
-            reminders={reminderSync}
-            onRequestNotification={requestNotificationPermission}
-            onTestReminder={sendTestReminder}
+              reminders={reminderSync}
+              notifyEnabled={notifyPrefs.enabled}
+              notifyTime={notifyPrefs.time}
+              onChangeNotifyEnabled={changeNotifyEnabled}
+              onChangeNotifyTime={changeNotifyTime}
+              onRequestNotification={requestNotificationPermission}
+              onTestReminder={sendTestReminder}
             />
           ) : null}
         </div>
