@@ -1,25 +1,32 @@
-import { addDays, endDateOf, formatMD, formatRange, toISO } from './date.ts';
+import { addDays, diffDays, endDateOf, toISO } from './date.ts';
+import { halfDateOf, urgencyOf } from './urgency.ts';
 import type { ReminderTiming, Schedule } from '../types.ts';
 
 /**
  * 到点提醒的计算层（纯函数，不碰 DOM / IndexedDB）：
  * 把「日程 + 提醒配置」换算成「要给系统登记的提醒时刻」，
- * 再交给原生侧用 reminderAgentManager 登记成后台代理提醒。
+ * 再交给原生侧用 AlarmManager 精确闹钟 + 通知发出。
  *
- * 约定：
- * - 整体完成（once）：只在开始日（或提前一天）提醒一次；
- * - 每天打卡（daily）：用一条「每天重复」的提醒，从最近一个还没打卡、且时间还没过的日子开始，
- *   到结束日（或结束日提前一天）为止 —— 系统侧只占 1 个提醒名额；
- * - 已过期 / 已完成 / 已删除 / 已打卡的日子都不排提醒。
+ * 约定（1.6.0 起按完成方式分开，与鸿蒙端口径一致）：
+ * - 每天打卡：一条「每天重复」的提醒，从最近一个还没打卡、时间还没过的日子到结束日；
+ * - 整体完成：平时不提醒，只在「任务过半」发一条一次性提醒，
+ *   最后 3 天（含到期当天）每天一条一次性倒计时提醒，文案带当前自动提升的紧急度；
+ * - 只登记首次触发在最近 REMINDER_WINDOW_DAYS 天内的条目，省系统名额
+ *   （与鸿蒙端同口径：每端最多 29 条，留 1 条给设置页的测试提醒）。
  */
 
-/** 系统侧每个应用最多 30 条代理提醒；留 1 条给设置页的测试提醒 */
 export const MAX_REMINDERS = 29;
+/** 只登记这么多天以内要响的提醒；更远的等临近了再补登记 */
+export const REMINDER_WINDOW_DAYS = 14;
+/** 整体完成的倒计时天数：还剩 3 / 2 / 1 天 + 到期当天 */
+export const COUNTDOWN_DAYS = 3;
 
-/** 给原生侧的提醒条目（对应 reminderAgentManager.ReminderRequestCalendar） */
+/** 给原生侧的提醒条目（安卓 ReminderScheduler / 鸿蒙 ReminderBridge 各自解析） */
 export interface ReminderPlanItem {
-  /** 日程 id，仅用于排查 */
+  /** 唯一标识：日程 id + 触发日 */
   id: string;
+  /** 所属日程 id；通知点进来时用它定位日程 */
+  scheduleId: string;
   title: string;
   content: string;
   year: number;
@@ -35,10 +42,9 @@ export interface ReminderPlanItem {
 
 /** 计算出来的提醒（带首次触发时间戳，供排序与界面展示） */
 export interface ReminderSlot extends ReminderPlanItem {
-  scheduleId: string;
-  /** YYYY-MM-DD（已含提前量） */
+  /** YYYY-MM-DD */
   date: string;
-  /** 首次触发时间戳 */
+  /** 触发时间戳 */
   at: number;
 }
 
@@ -53,7 +59,7 @@ export function parseReminderTime(text: string): { hour: number; minute: number 
   return { hour, minute };
 }
 
-/** 提前一天就把日期整体挪一天 */
+/** 提前一天就把日期整体挪一天（只给每天打卡的历史数据用） */
 function shiftDay(iso: string, timing: ReminderTiming): string {
   return timing === 'prev-day' ? addDays(iso, -1) : iso;
 }
@@ -68,80 +74,105 @@ function partsOf(iso: string): { year: number; month: number; day: number } {
   return { year, month, day };
 }
 
-function contentOf(schedule: Schedule): string {
+function dailyContentOf(schedule: Schedule): string {
   const details = (schedule.details ?? '').trim();
-  if (schedule.completionMode === 'daily') {
-    return details ? `每天打卡 · ${details.slice(0, 40)}` : '每天打卡';
-  }
-  const range = formatRange(schedule.startDate, schedule.durationDays);
-  if (!details) return range;
-  // 单日且有详情时省略「· 1 天」，避免提醒正文重复
-  const head = schedule.durationDays === 1 ? formatMD(schedule.startDate) : range;
-  return `${head} · ${details.slice(0, 40)}`;
+  return details ? `每天打卡 · ${details.slice(0, 40)}` : '每天打卡';
 }
 
-/** 单条日程 → 一条提醒；不需要提醒时返回 null */
-export function reminderSlotOf(
+/** 倒计时文案：还剩 N 天 / 今天到期，后面跟上当天生效的自动提升 */
+function countdownContentOf(schedule: Schedule, day: string, end: string): string {
+  const left = diffDays(day, end);
+  const head = left <= 0 ? '今天到期' : `还剩 ${left} 天`;
+  const { boost } = urgencyOf(schedule, day);
+  return boost > 0 ? `${head} · 紧急度 +${boost}` : head;
+}
+
+/** 单条日程 → 它全部的提醒条目（按时间升序）；不需要提醒时返回空数组 */
+export function reminderSlotsOf(
   schedule: Schedule,
   options: { now?: number; today?: string } = {},
-): ReminderSlot | null {
+): ReminderSlot[] {
   const reminder = schedule.reminder;
-  if (!reminder?.enabled) return null;
-  if (schedule.deletedAt !== null) return null;
-  if (schedule.completedAt !== null) return null;
-  if (!schedule.startDate) return null;
+  if (!reminder?.enabled) return [];
+  if (schedule.deletedAt !== null) return [];
+  if (schedule.completedAt !== null) return [];
+  if (!schedule.startDate) return [];
 
   const now = options.now ?? Date.now();
   const today = options.today ?? toISO(new Date(now));
   const { hour, minute } = parseReminderTime(reminder.time);
-  const firstDay = shiftDay(schedule.startDate, reminder.timing);
-  const lastDay = shiftDay(endDateOf(schedule.startDate, schedule.durationDays), reminder.timing);
+  const end = endDateOf(schedule.startDate, schedule.durationDays);
 
-  const build = (day: string, daily: boolean, until: string | null): ReminderSlot => {
-    const at = atOf(day, hour, minute);
-    return {
-      id: `${schedule.id}@${day}`,
-      scheduleId: schedule.id,
-      title: schedule.title,
-      content: contentOf(schedule),
-      date: day,
-      ...partsOf(day),
-      hour,
-      minute,
-      daily,
-      until: until === null ? null : partsOf(until),
-      at,
-    };
-  };
+  const build = (day: string, content: string, daily: boolean, until: string | null): ReminderSlot => ({
+    id: `${schedule.id}@${day}`,
+    scheduleId: schedule.id,
+    title: schedule.title,
+    content,
+    date: day,
+    ...partsOf(day),
+    hour,
+    minute,
+    daily,
+    until: until === null ? null : partsOf(until),
+    at: atOf(day, hour, minute),
+  });
 
-  if (schedule.completionMode !== 'daily') {
-    const at = atOf(firstDay, hour, minute);
-    if (at <= now) return null;
-    return build(firstDay, false, null);
+  if (schedule.completionMode === 'daily') {
+    // 每天打卡：从「今天 / 开始日」里较晚的那天起，跳过已打卡和已经过了时间的日子
+    const firstDay = shiftDay(schedule.startDate, reminder.timing);
+    const lastDay = shiftDay(end, reminder.timing);
+    let cursor = firstDay > today ? firstDay : today;
+    while (cursor <= lastDay) {
+      const checked = schedule.completedDays.includes(cursor);
+      if (!checked && atOf(cursor, hour, minute) > now) break;
+      cursor = addDays(cursor, 1);
+    }
+    if (cursor > lastDay) return [];
+    return [build(cursor, dailyContentOf(schedule), true, lastDay)];
   }
 
-  // 每天打卡：从「今天 / 开始日」里较晚的那天起，跳过已打卡和已经过了时间的日子
-  let cursor = firstDay > today ? firstDay : today;
-  while (cursor <= lastDay) {
-    const checked = schedule.completedDays.includes(cursor);
-    if (!checked && atOf(cursor, hour, minute) > now) break;
-    cursor = addDays(cursor, 1);
+  // 整体完成：倒计时每天一条一次性提醒（不会早于开始日）
+  const slots: ReminderSlot[] = [];
+  for (let left = COUNTDOWN_DAYS; left >= 0; left--) {
+    const day = addDays(end, -left);
+    if (day < schedule.startDate) continue;
+    if (atOf(day, hour, minute) <= now) continue;
+    slots.push(build(day, countdownContentOf(schedule, day, end), false, null));
   }
-  if (cursor > lastDay) return null;
-  return build(cursor, true, lastDay);
+
+  // 过半提醒：只在这一天落在倒计时之外时才单独发（短任务的过半日已经在倒计时里）
+  const half = halfDateOf(schedule);
+  if (half < addDays(end, -COUNTDOWN_DAYS) && atOf(half, hour, minute) > now) {
+    slots.push(build(half, '过半了 · 紧急度自动 +1', false, null));
+  }
+
+  return slots.sort((a, b) => a.at - b.at);
 }
 
-/** 全部日程 → 提醒计划：按触发时间排序，最多 MAX_REMINDERS 条 */
+/** 单条日程 → 最近的一条提醒；没有则为 null */
+export function reminderSlotOf(
+  schedule: Schedule,
+  options: { now?: number; today?: string } = {},
+): ReminderSlot | null {
+  return reminderSlotsOf(schedule, options)[0] ?? null;
+}
+
+/** 全部日程 → 提醒计划：只留窗口内的，按触发时间排序，最多 MAX_REMINDERS 条 */
 export function buildReminderPlan(
   schedules: Schedule[],
-  options: { now?: number; today?: string; limit?: number } = {},
+  options: { now?: number; today?: string; limit?: number; windowDays?: number } = {},
 ): ReminderSlot[] {
+  const now = options.now ?? Date.now();
+  const today = options.today ?? toISO(new Date(now));
+  const horizon = addDays(today, Math.max(0, Math.trunc(options.windowDays ?? REMINDER_WINDOW_DAYS)));
+
   const slots: ReminderSlot[] = [];
   for (const schedule of schedules) {
-    const slot = reminderSlotOf(schedule, options);
-    if (slot) slots.push(slot);
+    for (const slot of reminderSlotsOf(schedule, { now, today })) {
+      if (slot.date <= horizon) slots.push(slot);
+    }
   }
-  slots.sort((a, b) => a.at - b.at || a.scheduleId.localeCompare(b.scheduleId));
+  slots.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
   const limit = Math.max(1, Math.trunc(options.limit ?? MAX_REMINDERS));
   return slots.slice(0, limit);
 }

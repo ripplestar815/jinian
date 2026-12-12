@@ -115,18 +115,19 @@ check('打卡结束', scheduleStatus(daily, '2026-12-15'), {
 // ---- 提醒 ----
 check('提醒关闭', reminderTextOf(make({})), '关闭');
 check(
-  '提醒当天',
+  '整体完成：倒计时提醒',
   reminderTextOf(
     make({ reminder: { enabled: true, timing: 'same-day', time: '21:00', status: 'scheduled' } }),
   ),
-  '当天 21:00',
+  '倒计时 3 天 · 21:00',
 );
 check(
-  '提醒提前一天',
-  reminderTextOf(
-    make({ reminder: { enabled: true, timing: 'prev-day', time: '09:00', status: 'scheduled' } }),
-  ),
-  '提前一天 09:00',
+  '每天打卡：每天提醒',
+  reminderTextOf({
+    ...daily,
+    reminder: { enabled: true, timing: 'same-day', time: '09:00', status: 'scheduled' },
+  }),
+  '每天 09:00',
 );
 
 const nowBeforeReminder = new Date(2026, 11, 7, 7, 0).getTime();
@@ -134,7 +135,7 @@ const reminderOnce = make({
   reminder: { enabled: true, timing: 'same-day', time: '09:00', status: 'scheduled' },
 });
 check(
-  '下一次提醒：今天',
+  '下一次提醒：今天到期',
   nextReminderTextOf(reminderOnce, '2026-12-07', nowBeforeReminder),
   '今天 09:00',
 );
@@ -148,6 +149,16 @@ check(
   nextReminderTextOf({ ...reminderOnce, completedAt: doneAt }, '2026-12-07', nowBeforeReminder),
   null,
 );
+
+// ---- 紧急度自动提升 ----
+check('剩余 2 天自动 +1', buildScheduleDetail(make({ durationDays: 3 }), '2026-12-07').urgencyText, '初始 5 级 → 当前 6 级（剩余 2 天 · 自动 +1）');
+check('今天到期自动 +3', buildScheduleDetail(make({}), '2026-12-07').urgencyText, '初始 5 级 → 当前 8 级（今天到期 · 自动 +3）');
+check(
+  '已过期按最低显示',
+  buildScheduleDetail(make({ startDate: '2026-12-01', durationDays: 3 }), '2026-12-07').urgencyText,
+  '已过期 · 按最低显示',
+);
+check('打卡任务不提升', buildScheduleDetail(daily, '2026-12-08').urgencyText, '5 级');
 
 // ---- 详情整体 ----
 const detail = buildScheduleDetail(

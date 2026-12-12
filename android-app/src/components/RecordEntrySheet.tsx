@@ -9,6 +9,7 @@ import { MAX_RECORD_PHOTOS } from '../lib/records';
 import type { RecordEntry, RecordSection } from '../types';
 import { MomentsIcon } from './Icons';
 import { PhotoViewer } from './PhotoViewer';
+import { DatePicker } from './DatePicker';
 
 interface Props {
   section: RecordSection;
@@ -34,7 +35,7 @@ export function RecordEntrySheet({ section, initial, today, onClose, onSaved, on
   /** 点开某张照片全屏看（下标） */
   const [zoom, setZoom] = useState<number | null>(null);
   const sheetRef = useRef<HTMLElement | null>(null);
-  const dateRef = useRef<HTMLInputElement | null>(null);
+  const dateRef = useRef<HTMLButtonElement | null>(null);
   const textRef = useRef<HTMLTextAreaElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const isCreate = !initial;
@@ -181,17 +182,15 @@ export function RecordEntrySheet({ section, initial, today, onClose, onSaved, on
             </h2>
             <div className="field-row">
               <div className="field">
-                <label className="field-label" htmlFor="record-date">
-                  日期
-                </label>
-                <input
-                  id="record-date"
-                  ref={dateRef}
-                  className="text-input"
-                  type="date"
-                  value={date}
-                  onChange={(event) => setDate(event.target.value)}
-                />
+                <span className="field-label">日期</span>
+                <div className="inline-date">
+                  <DatePicker
+                    value={date}
+                    onChange={setDate}
+                    label="记录日期"
+                    triggerRef={dateRef}
+                  />
+                </div>
               </div>
               <div className="field">
                 <label className="field-label" htmlFor="record-value">
@@ -200,9 +199,8 @@ export function RecordEntrySheet({ section, initial, today, onClose, onSaved, on
                 <input
                   id="record-value"
                   className="text-input"
-                  type="number"
+                  type="text"
                   inputMode="decimal"
-                  step="any"
                   value={valueText}
                   placeholder={section.unit || '选填'}
                   onChange={(event) => setValueText(event.target.value)}

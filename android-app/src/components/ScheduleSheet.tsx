@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { useDialogFocus } from '../hooks/useDialogFocus';
-import { nextWeekday, parseScheduleInput } from '../lib/parse';
+import { parseScheduleInput } from '../lib/parse';
 import type { ParseError } from '../lib/parse';
-import { addDays, formatMD, formatYMD, fromISO, toISO } from '../lib/date';
+import { addDays, diffDays, formatMD, formatYMD } from '../lib/date';
 import {
   DEFAULT_PRIORITY,
   PRIORITY_LABEL,
@@ -11,13 +11,9 @@ import {
   bandNameOf,
   levelVar,
 } from '../lib/priority';
-import { defaultReminder } from '../types';
+import { newScheduleReminder } from '../types';
 import type { CompletionMode, Priority, Schedule } from '../types';
-import {
-  buildDefaultReminder,
-  readReminderDefaults,
-} from '../lib/reminder-defaults';
-import type { ReminderDefaults } from '../lib/reminder-defaults';
+import { useNotifyPrefs } from '../lib/notify-prefs';
 import { newId } from '../lib/id';
 import { isNativePlatform } from '../lib/platform/env';
 import { describeReminder, reminderSlotOf } from '../lib/reminders';
@@ -38,13 +34,6 @@ interface Draft {
   startDirty: boolean;
   durationDirty: boolean;
   reminder: Schedule['reminder'];
-  /** 用户是否手动改过提醒；手动改过后不再跟随一句话里的时刻自动联动 */
-  reminderDirty: boolean;
-  /**
-   * 当前提醒值是否仍停留在「全局默认策略」上（用户没手动改过、句子也没写时刻）。
-   * true 时切换完成方式 / 紧急度 / 持续天数会自动重算默认提醒；false 则严格不动。
-   */
-  reminderFromDefault: boolean;
   parseError: ParseError;
   yearInferred: boolean;
 }
@@ -70,29 +59,10 @@ interface Props {
   onRequestPermission?: () => Promise<boolean>;
 }
 
-/** 持续天数草稿 → 参与默认提醒计算的值（无效输入按 1 天算，反正不影响判定） */
-function durationOfDraft(text: string): number {
-  const n = Number.parseInt(text, 10);
-  return Number.isInteger(n) && n >= 1 ? n : 1;
-}
-
-function createDraft(today: string, raw: string, defaults: ReminderDefaults): Draft {
+function createDraft(today: string, raw = '', notify: { enabled: boolean; time: string }): Draft {
   const parsed = raw ? parseScheduleInput(raw, today) : null;
-  // 一句话里写了时刻：用户意图优先，提醒来自句子而不是默认策略
-  let reminder: Schedule['reminder'];
-  let reminderFromDefault: boolean;
-  if (parsed?.reminderTime) {
-    reminder = {
-      ...defaultReminder(),
-      enabled: true,
-      status: 'pending' as const,
-      time: parsed.reminderTime,
-    };
-    reminderFromDefault = false;
-  } else {
-    reminder = buildDefaultReminder('once', DEFAULT_PRIORITY, parsed?.durationDays ?? 1, defaults);
-    reminderFromDefault = true;
-  }
+  // 新建默认开启提醒，时间先跟随「设置 → 提醒 → 每日提醒时间」，单条可在面板里改
+  const reminder = newScheduleReminder(notify.time, true);
   return {
     id: null,
     raw,
@@ -106,8 +76,6 @@ function createDraft(today: string, raw: string, defaults: ReminderDefaults): Dr
     startDirty: false,
     durationDirty: false,
     reminder,
-    reminderFromDefault,
-    reminderDirty: false,
     parseError: parsed?.error ?? null,
     yearInferred: parsed?.yearInferred ?? false,
   };
@@ -127,18 +95,9 @@ function fromSchedule(s: Schedule): Draft {
     startDirty: true,
     durationDirty: true,
     reminder: { ...s.reminder },
-    reminderDirty: true,
-    // 编辑已有日程：严格保留原有 reminder，任何默认值都不覆盖
-    reminderFromDefault: false,
     parseError: null,
     yearInferred: false,
   };
-}
-
-function shiftYear(iso: string, delta: number): string {
-  const d = fromISO(iso);
-  d.setFullYear(d.getFullYear() + delta);
-  return toISO(d);
 }
 
 export function ScheduleSheet({
@@ -152,64 +111,44 @@ export function ScheduleSheet({
   onRequestPermission,
 }: Props) {
   const key = initial ? initial.id : 'create';
-  /** 本次打开抽屉时的全局默认提醒策略；设置页改过之后重开抽屉即读到新值 */
-  const reminderDefaults = useMemo(() => readReminderDefaults(), []);
+  const notify = useNotifyPrefs();
   const [draft, setDraft] = useState<Draft>(() => {
-    if (prefill !== undefined) return createDraft(today, prefill, reminderDefaults);
-    const cached = DRAFTS.get(key);
-    if (cached) {
-      // 草稿恢复时：提醒值还停在默认策略上（用户没动过）就跟随当前默认重算，
-      // 手动改过或来自句子的提醒原样保留
-      return cached.reminderFromDefault
-        ? {
-            ...cached,
-            reminder: buildDefaultReminder(
-              cached.completionMode,
-              cached.priority,
-              durationOfDraft(cached.durationText),
-              reminderDefaults,
-            ),
-          }
-        : cached;
-    }
-    return initial ? fromSchedule(initial) : createDraft(today, '', reminderDefaults);
+    const defaults = { enabled: notify.enabled, time: notify.time };
+    if (prefill !== undefined) return createDraft(today, prefill, defaults);
+    return DRAFTS.get(key) ?? (initial ? fromSchedule(initial) : createDraft(today, '', defaults));
   });
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  /** 新建直接进编辑；查看已有日程先只读，点「编辑」才渲染输入框 */
-  const [isEditing, setIsEditing] = useState(!initial);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  /** 只读详情的数据与文案全部来自纯函数，双端展示口径一致 */
-  const detail = useMemo(
-    () => (!initial || isEditing ? null : buildScheduleDetail(initial, today)),
-    [initial, isEditing, today],
-  );
-  const progressPercent = detail?.progress
-    ? Math.min(100, Math.round((detail.progress.done / detail.progress.total) * 100))
-    : 0;
   const [showTitleError, setShowTitleError] = useState(false);
   const [permissionBusy, setPermissionBusy] = useState(false);
   const [reminderPermissionError, setReminderPermissionError] = useState<string | null>(null);
+  /** 手选的结束日；非法（早于开始日 / 超上限）时先留在这里并报错 */
+  const [endOverride, setEndOverride] = useState<string | null>(null);
+  const [endError, setEndError] = useState<string | null>(null);
   const reminderNative = isNativePlatform();
   const sheetRef = useRef<HTMLElement | null>(null);
   const rawRef = useRef<HTMLInputElement | null>(null);
   const titleRef = useRef<HTMLInputElement | null>(null);
   const startRef = useRef<HTMLButtonElement | null>(null);
+  const endRef = useRef<HTMLButtonElement | null>(null);
   const durationRef = useRef<HTMLInputElement | null>(null);
+  const editButtonRef = useRef<HTMLButtonElement | null>(null);
   const isCreate = !initial;
+  /** 点开已有的日程先看详情，点「编辑」才进表单（和随感预览一致） */
+  const [mode, setMode] = useState<'view' | 'edit'>(() => (initial ? 'view' : 'edit'));
+  const viewing = !isCreate && mode === 'view';
+  const detail = useMemo(
+    () => (viewing && initial ? buildScheduleDetail(initial, today) : null),
+    [viewing, initial, today],
+  );
 
   useEffect(() => {
-    DRAFTS.set(key, draft);
-  }, [key, draft]);
+    // 只看详情不往草稿缓存里写，免得把打开时的快照留成后续「编辑」的旧值
+    if (!viewing) DRAFTS.set(key, draft);
+  }, [key, draft, viewing]);
 
-  useDialogFocus(sheetRef, isCreate ? rawRef : titleRef, isCreate || isEditing);
-
-  // 查看模式点「编辑」后，把焦点交给标题，但不主动弹软键盘以外的字段
-  useEffect(() => {
-    if (isCreate || !isEditing) return;
-    const timer = window.setTimeout(() => titleRef.current?.focus(), 60);
-    return () => window.clearTimeout(timer);
-  }, [isCreate, isEditing]);
+  useDialogFocus(sheetRef, viewing ? editButtonRef : isCreate ? rawRef : titleRef);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -233,6 +172,9 @@ export function ScheduleSheet({
   const titleValid = draft.title.trim().length > 0;
   const dateBlocked =
     draft.parseError?.code === 'invalid-date' || draft.parseError?.code === 'conflict';
+  /** 结束日由「开始日 + 天数」推出来；用户手选过就以手选的为准 */
+  const endDate =
+    endOverride ?? (durationValid ? addDays(draft.startDate, durationDays - 1) : draft.startDate);
 
   const preview = useMemo(() => {
     if (!durationValid) return '持续天数为 1–3650 之间的整数';
@@ -243,87 +185,64 @@ export function ScheduleSheet({
 
   function handleRaw(value: string) {
     const result = parseScheduleInput(value, today);
-    setDraft((d) => {
-      const next: Draft = {
-        ...d,
-        raw: value,
-        title: d.titleDirty ? d.title : result.title,
-        // 只保留「用户手动选过」的日期/天数；把带日期的句子改成不带日期的句子时，
-        // 自动解析出来的旧日期要回到今天，而不是留在草稿里
-        startDate: d.startDirty ? d.startDate : (result.startDate ?? today),
-        durationText: d.durationDirty
-          ? d.durationText
-          : result.durationDays
-            ? String(result.durationDays)
-            : '1',
-        parseError: result.error,
-        yearInferred: result.yearInferred,
-      };
-      // 提醒没被手动改过时：句子里写了时刻就跟句子，没写就回到默认策略
-      if (!d.reminderDirty) {
-        if (result.reminderTime) {
-          next.reminder = {
-            ...d.reminder,
-            enabled: true,
-            status: 'pending',
-            time: result.reminderTime,
-          };
-          next.reminderFromDefault = false;
-        } else {
-          next.reminder = buildDefaultReminder(
-            next.completionMode,
-            next.priority,
-            durationOfDraft(next.durationText),
-            reminderDefaults,
-          );
-          next.reminderFromDefault = true;
-        }
-      }
-      return next;
-    });
+    setEndOverride(null);
+    setEndError(null);
+    setDraft((d) => ({
+      ...d,
+      raw: value,
+      title: d.titleDirty ? d.title : result.title,
+      // 只保留「用户手动选过」的日期/天数；把带日期的句子改成不带日期的句子时，
+      // 自动解析出来的旧日期要回到今天，而不是留在草稿里
+      startDate: d.startDirty ? d.startDate : (result.startDate ?? today),
+      durationText: d.durationDirty
+        ? d.durationText
+        : result.durationDays
+          ? String(result.durationDays)
+          : '1',
+      parseError: result.error,
+      yearInferred: result.yearInferred,
+    }));
   }
 
   function pickStart(iso: string) {
+    setEndOverride(null);
+    setEndError(null);
     setDraft((d) => ({ ...d, startDate: iso, startDirty: true, parseError: null }));
   }
 
-  /**
-   * 完成方式 / 紧急度 / 持续天数变化时，若提醒值仍停在默认策略上（用户没动过提醒），
-   * 自动按新条件重算推荐提醒；编辑已有日程或用户改过提醒则严格不动。
-   */
-  function patchDraft(patch: Partial<Draft>) {
-    setDraft((d) => {
-      const next: Draft = { ...d, ...patch };
-      if (!initial && next.reminderFromDefault) {
-        next.reminder = buildDefaultReminder(
-          next.completionMode,
-          next.priority,
-          durationOfDraft(next.durationText),
-          reminderDefaults,
-        );
-      }
-      return next;
-    });
+  /** 手填天数：结束日跟着挪 */
+  function typeDuration(text: string) {
+    setEndOverride(null);
+    setEndError(null);
+    setDraft((d) => ({ ...d, durationText: text, durationDirty: true }));
   }
 
-  function pickDuration(n: number) {
-    patchDraft({ durationText: String(n), durationDirty: true });
-  }
-
-  function setReminder(patch: Partial<Schedule['reminder']>) {
-    setDraft((d) => ({
-      ...d,
-      reminderDirty: true,
-      // 手动改过提醒后，不再跟随默认策略联动
-      reminderFromDefault: false,
-      reminder: { ...d.reminder, ...patch },
-    }));
+  /** 手选结束日：天数跟着算（含开始日） */
+  function pickEnd(iso: string) {
+    const days = diffDays(draft.startDate, iso) + 1;
+    if (days < 1) {
+      setEndOverride(iso);
+      setEndError('结束日不能早于开始日');
+      return;
+    }
+    if (days > 3650) {
+      setEndOverride(iso);
+      setEndError('持续天数最多 3650 天');
+      return;
+    }
+    setEndOverride(null);
+    setEndError(null);
+    setDraft((d) => ({ ...d, durationText: String(days), durationDirty: true }));
   }
 
   /** 开启提醒时顺手申请一次通知权限；关掉时清掉提示 */
   async function toggleReminder() {
     const next = !draft.reminder.enabled;
-    setReminder({ enabled: next, status: next ? 'pending' : 'off' });
+    if (next && !notify.enabled) return;
+    setDraft((d) => ({
+      ...d,
+      reminder: { ...d.reminder, enabled: next, status: next ? 'pending' : 'off' },
+    }));
     if (!next) {
       setReminderPermissionError(null);
       return;
@@ -344,7 +263,7 @@ export function ScheduleSheet({
 
   /** 保存前先按当前草稿预览「第一次什么时候响」 */
   const reminderPreview = useMemo(() => {
-    if (!draft.reminder.enabled || !durationValid) return null;
+    if (!draft.reminder.enabled || !durationValid || !notify.enabled) return null;
     const pseudo: Schedule = {
       id: 'preview',
       title: draft.title.trim() || '这条日程',
@@ -361,10 +280,11 @@ export function ScheduleSheet({
       deletedAt: null,
     };
     const slot = reminderSlotOf(pseudo, { today });
-    return slot
-      ? `首次提醒：${describeReminder(slot, today)}`
-      : '这个时间已经过去，改个更晚的时间才会提醒';
-  }, [draft, durationValid, durationDays, initial, today]);
+    if (slot) return `首次提醒：${describeReminder(slot, today)} · ${slot.content}`;
+    return pseudo.completionMode === 'daily'
+      ? '今天的提醒时间已过，这条日程不会再提醒'
+      : '最近的提醒时间已过，这条日程不会再提醒';
+  }, [draft, durationValid, durationDays, initial, today, notify.enabled]);
 
   function focusField(el: HTMLElement | null) {
     if (!el) return;
@@ -373,10 +293,11 @@ export function ScheduleSheet({
   }
 
   async function handleSave() {
-    if (!titleValid || dateBlocked || !durationValid) {
+    if (!titleValid || dateBlocked || !durationValid || endError) {
       setShowTitleError(true);
       if (!titleValid) focusField(titleRef.current);
       else if (dateBlocked) focusField(startRef.current);
+      else if (endError) focusField(endRef.current);
       else focusField(durationRef.current);
       return;
     }
@@ -441,7 +362,176 @@ export function ScheduleSheet({
     }
   }
 
-  const weekdayChip = nextWeekday(today, 6, 1);
+  // 详情：只读。要改再点「编辑」进编辑表单，避免点开一条日程就被塞进输入态
+  if (viewing && initial && detail) {
+    const progressPercent = detail.progress
+      ? Math.min(100, Math.round((detail.progress.done / detail.progress.total) * 100))
+      : 0;
+
+    return (
+      <>
+        <div className="backdrop" onClick={onClose} />
+        <section
+          ref={sheetRef}
+          className="sheet schedule-view"
+          role="dialog"
+          aria-modal="true"
+          aria-label="查看日程"
+        >
+          <div className="sheet-head">
+            <span className="sheet-title">日程详情</span>
+            <div className="sheet-head-actions">
+              <button type="button" className="sheet-close" onClick={onClose} aria-label="关闭">
+                ✕
+              </button>
+            </div>
+          </div>
+
+          <div className="sheet-body detail-view-body">
+            <div className="detail-hero">
+              <h2 className="detail-title">{initial.title}</h2>
+              <p className="detail-status" data-tone={detail.status.tone}>
+                <span className="detail-status-mark" aria-hidden="true" />
+                <span className="detail-status-label">{detail.status.label}</span>
+                <span className="detail-status-detail">{detail.status.detail}</span>
+              </p>
+            </div>
+
+            <section className="detail-block">
+              <h3 className="detail-head">详细说明</h3>
+              {initial.details.trim() ? (
+                <p className="detail-text">{initial.details}</p>
+              ) : (
+                <p className="detail-text is-empty">没有写详细说明。</p>
+              )}
+            </section>
+
+            <section className="detail-block">
+              <h3 className="detail-head">时间</h3>
+              <dl className="detail-kv">
+                <div className="detail-kv-row">
+                  <dt>开始</dt>
+                  <dd>{detail.startText}</dd>
+                </div>
+                {detail.endText ? (
+                  <div className="detail-kv-row">
+                    <dt>结束</dt>
+                    <dd>{detail.endText}</dd>
+                  </div>
+                ) : null}
+                <div className="detail-kv-row">
+                  <dt>持续</dt>
+                  <dd>{detail.durationText}</dd>
+                </div>
+              </dl>
+            </section>
+
+            <section className="detail-block">
+              <h3 className="detail-head">完成</h3>
+              <dl className="detail-kv">
+                <div className="detail-kv-row">
+                  <dt>方式</dt>
+                  <dd>{detail.modeText}</dd>
+                </div>
+                {detail.progress ? (
+                  <div className="detail-kv-row">
+                    <dt>打卡</dt>
+                    <dd>
+                      已打卡 {detail.progress.done}/{detail.progress.total} 天
+                    </dd>
+                  </div>
+                ) : null}
+              </dl>
+              {detail.progress ? (
+                <div
+                  className="detail-progress"
+                  role="img"
+                  aria-label={`打卡进度 ${detail.progress.done}/${detail.progress.total} 天`}
+                >
+                  <span className="detail-progress-track">
+                    <span className="detail-progress-fill" style={{ width: `${progressPercent}%` }} />
+                  </span>
+                  <span className="detail-progress-text">{progressPercent}%</span>
+                </div>
+              ) : null}
+            </section>
+
+            <section className="detail-block">
+              <h3 className="detail-head">紧急程度</h3>
+              <p
+                className="lv-current"
+                style={{ '--lv': levelVar(detail.urgency.current) } as CSSProperties}
+              >
+                <span className="lv-current-mark" aria-hidden="true" />
+                <span>
+                  {detail.urgencyText} · {PRIORITY_LABEL[detail.urgency.current]} · 归入「
+                  {bandNameOf(detail.urgency.current)}」分区
+                </span>
+              </p>
+            </section>
+
+            <section className="detail-block">
+              <h3 className="detail-head">提醒</h3>
+              <dl className="detail-kv">
+                <div className="detail-kv-row">
+                  <dt>状态</dt>
+                  <dd>{initial.reminder.enabled ? '已开启' : '关闭'}</dd>
+                </div>
+                {initial.reminder.enabled ? (
+                  <div className="detail-kv-row">
+                    <dt>时间</dt>
+                    <dd>{detail.reminderText}</dd>
+                  </div>
+                ) : null}
+                {detail.nextReminderText ? (
+                  <div className="detail-kv-row">
+                    <dt>下一次</dt>
+                    <dd>{detail.nextReminderText}</dd>
+                  </div>
+                ) : null}
+              </dl>
+              {!reminderNative ? (
+                <p className="hint">网页版没有系统通知，提醒只在手机 App 里生效。</p>
+              ) : null}
+              {initial.reminder.enabled && !detail.nextReminderText ? (
+                <p className="hint">
+                  {initial.completedAt !== null
+                    ? '这条日程已完成，不会再提醒。'
+                    : detail.urgency.reason === 'overdue'
+                      ? '这条日程已过期，不会再提醒。'
+                      : '最近的提醒时间已经过去，不会再提醒。'}
+                </p>
+              ) : null}
+            </section>
+
+            <p className="detail-foot">{detail.footText}</p>
+          </div>
+
+          <div className="save-bar detail-view-bar">
+            <button
+              ref={editButtonRef}
+              type="button"
+              className="btn-primary"
+              onClick={() => setMode('edit')}
+            >
+              编辑
+            </button>
+            {saveError ? <p className="err">{saveError}</p> : null}
+            <div className="sheet-actions">
+              <button type="button" className="btn-danger" onClick={handleDelete} disabled={saving}>
+                {confirmDelete ? '再次点击确认删除' : '删除这条日程'}
+              </button>
+              {confirmDelete ? (
+                <button type="button" className="btn-plain" onClick={() => setConfirmDelete(false)}>
+                  取消
+                </button>
+              ) : null}
+            </div>
+          </div>
+        </section>
+      </>
+    );
+  }
 
   return (
     <>
@@ -451,12 +541,10 @@ export function ScheduleSheet({
         className="sheet"
         role="dialog"
         aria-modal="true"
-        aria-label={isCreate ? '新建日程' : isEditing ? '编辑日程' : '日程详情'}
+        aria-label={isCreate ? '新建日程' : '编辑日程'}
       >
         <div className="sheet-head">
-          <span className="sheet-title">
-            {isCreate ? '新建日程' : isEditing ? '编辑日程' : '查看日程'}
-          </span>
+          <span className="sheet-title">{isCreate ? '新建日程' : '编辑日程'}</span>
           <div className="sheet-head-actions">
             {isCreate ? (
               <button
@@ -473,11 +561,6 @@ export function ScheduleSheet({
                 改为备忘
               </button>
             ) : null}
-            {!isCreate && !isEditing ? (
-              <button type="button" className="chip" onClick={() => setIsEditing(true)}>
-                编辑
-              </button>
-            ) : null}
             <button type="button" className="sheet-close" onClick={onClose} aria-label="关闭">
               ✕
             </button>
@@ -485,8 +568,6 @@ export function ScheduleSheet({
         </div>
 
         <div className="sheet-body">
-        {isEditing ? (
-        <>
         <section className="sheet-section">
           <h2 className="sec-head">
             <span className="sec-num">01</span>
@@ -503,7 +584,7 @@ export function ScheduleSheet({
                 ref={rawRef}
                 className="text-input lg"
                 value={draft.raw}
-                placeholder="下周六英语六级"
+                placeholder="复习英语六级"
                 autoComplete="off"
                 onChange={(e) => handleRaw(e.target.value)}
                 onKeyDown={(e) => {
@@ -553,7 +634,7 @@ export function ScheduleSheet({
               placeholder="地点、要带的东西、链接…"
               onChange={(e) => setDraft((d) => ({ ...d, details: e.target.value }))}
             />
-            <p className="hint">保存后点开这条日程即可查看和修改。</p>
+            <p className="hint">保存后点开这条日程即可查看详情，需要修改时点「编辑」。</p>
           </div>
         </section>
 
@@ -564,17 +645,16 @@ export function ScheduleSheet({
           </h2>
 
           <div className="field">
-            <div className="field-head">
-              <span className="field-label">开始日</span>
-              <button
-                type="button"
-                className="chip flat"
-                onClick={() => pickStart(shiftYear(draft.startDate, 1))}
-              >
-                +1 年
-              </button>
-            </div>
+            <span className="field-label">开始日</span>
             <div className="inline-date">
+              <DatePicker
+                value={draft.startDate}
+                onChange={pickStart}
+                label="开始日"
+                invalid={dateBlocked}
+                describedBy={dateBlocked ? 'start-error' : undefined}
+                triggerRef={startRef}
+              />
               <button
                 type="button"
                 className="chip"
@@ -591,22 +671,6 @@ export function ScheduleSheet({
               >
                 明天
               </button>
-              <button
-                type="button"
-                className="chip"
-                aria-pressed={draft.startDate === weekdayChip}
-                onClick={() => pickStart(weekdayChip)}
-              >
-                下周六
-              </button>
-              <DatePicker
-                value={draft.startDate}
-                onChange={pickStart}
-                label="开始日"
-                invalid={dateBlocked}
-                describedBy={dateBlocked ? 'start-error' : undefined}
-                triggerRef={startRef}
-              />
             </div>
             {draft.parseError &&
             (draft.parseError.code === 'invalid-date' || draft.parseError.code === 'conflict') ? (
@@ -616,50 +680,52 @@ export function ScheduleSheet({
             ) : null}
           </div>
 
-          <div className="field">
-            <label className="field-label" htmlFor="duration-input">
-              持续天数
-            </label>
-            <div className="dur-manual">
-              <input
-                id="duration-input"
-                ref={durationRef}
-                className="dur-input"
-                inputMode="numeric"
-                value={draft.durationText}
-                aria-label="自定义持续天数"
-                aria-invalid={!durationValid}
-                aria-describedby={!durationValid ? 'duration-error' : undefined}
-                onChange={(e) =>
-                  patchDraft({ durationText: e.target.value, durationDirty: true })
-                }
-              />
-              <span className="dur-unit">天</span>
+          <div className="field-row">
+            <div className="field">
+              <span className="field-label">结束日</span>
+              <div className="inline-date">
+                <DatePicker
+                  value={endDate}
+                  onChange={pickEnd}
+                  label="结束日"
+                  invalid={Boolean(endError)}
+                  describedBy={endError ? 'end-error' : undefined}
+                  triggerRef={endRef}
+                />
+              </div>
             </div>
-            <div className="chips dur-quick" role="group" aria-label="常用持续天数">
-              {[1, 7, 14, 21].map((n) => (
-                <button
-                  key={n}
-                  type="button"
-                  className="chip"
-                  aria-pressed={durationValid && durationDays === n}
-                  onClick={() => pickDuration(n)}
-                >
-                  {n} 天
-                </button>
-              ))}
+
+            <div className="field">
+              <label className="field-label" htmlFor="duration-input">
+                持续天数
+              </label>
+              <div className="dur-manual">
+                <input
+                  id="duration-input"
+                  ref={durationRef}
+                  className="dur-input"
+                  inputMode="numeric"
+                  value={draft.durationText}
+                  aria-label="自定义持续天数"
+                  aria-invalid={!durationValid}
+                  aria-describedby={!durationValid ? 'duration-error' : undefined}
+                  onChange={(e) => typeDuration(e.target.value)}
+                />
+                <span className="dur-unit">天</span>
+              </div>
             </div>
-            {!durationValid ? (
-              <p className="err" id="duration-error" role="alert">
-                持续天数需为 1–3650 之间的整数
-              </p>
-            ) : null}
-            {durationValid && durationDays > 1 ? (
-              <p className="hint">
-                含开始日，结束日为 {formatYMD(addDays(draft.startDate, durationDays - 1))}
-              </p>
-            ) : null}
           </div>
+          {endError ? (
+            <p className="err" id="end-error" role="alert">
+              {endError}
+            </p>
+          ) : null}
+          {!durationValid ? (
+            <p className="err" id="duration-error" role="alert">
+              持续天数需为 1–3650 之间的整数
+            </p>
+          ) : null}
+          <p className="hint">改天数或改结束日，另一项会跟着变；结束日含在天数里。</p>
 
           <div className="field">
             <span className="field-label">完成方式</span>
@@ -671,7 +737,7 @@ export function ScheduleSheet({
                   type="button"
                   className="chip"
                   aria-pressed={draft.completionMode === mode}
-                  onClick={() => patchDraft({ completionMode: mode })}
+                  onClick={() => setDraft((d) => ({ ...d, completionMode: mode }))}
                 >
                   {mode === 'once' ? '整体完成' : '每天打卡'}
                 </button>
@@ -702,7 +768,7 @@ export function ScheduleSheet({
                 className="lv"
                 aria-pressed={draft.priority === lv}
                 style={{ '--lv': levelVar(lv) } as CSSProperties}
-                onClick={() => patchDraft({ priority: lv })}
+                onClick={() => setDraft((d) => ({ ...d, priority: lv }))}
               >
                 <span className="lv-num">{lv}</span>
                 <span className="lv-label">{PRIORITY_LABEL[lv]}</span>
@@ -717,6 +783,11 @@ export function ScheduleSheet({
               」分区
             </span>
           </p>
+          {draft.completionMode === 'once' ? (
+            <p className="hint">
+              这是初始等级。临近到期时系统会自动提高：过半 +1 · 剩 2 天 +1 · 剩 1 天 +2 · 到期 +3。
+            </p>
+          ) : null}
         </section>
 
         <section className="sheet-section">
@@ -724,18 +795,29 @@ export function ScheduleSheet({
             <span className="sec-num">04</span>
             <span className="sec-name">提醒</span>
             <span className="sec-note">
-              {draft.reminder.enabled ? (reminderNative ? '到点弹通知' : '仅 App 内') : '关闭'}
+              {!notify.enabled
+                ? '通知总开关已关'
+                : draft.reminder.enabled
+                  ? reminderNative
+                    ? '到点弹通知'
+                    : '仅 App 内'
+                  : '关闭'}
             </span>
           </h2>
 
           {reminderNative ? (
             <>
-              <div className="chips" role="group" aria-label="提醒开关">
+              {!notify.enabled ? (
+                <p className="hint">
+                  通知总开关已在「设置 → 提醒」关闭，所有日程都不会提醒；打开总开关后恢复。
+                </p>
+              ) : null}
+              <div className="chips" role="group" aria-label="提醒开关与时间">
                 <button
                   type="button"
                   className="chip"
                   aria-pressed={draft.reminder.enabled}
-                  disabled={permissionBusy}
+                  disabled={permissionBusy || (!notify.enabled && !draft.reminder.enabled)}
                   onClick={() => void toggleReminder()}
                 >
                   {permissionBusy
@@ -744,55 +826,30 @@ export function ScheduleSheet({
                       ? '已开启提醒'
                       : '开启提醒'}
                 </button>
+                {draft.reminder.enabled ? (
+                  <TimePicker
+                    value={draft.reminder.time}
+                    onChange={(time) =>
+                      setDraft((d) => ({
+                        ...d,
+                        reminder: { ...d.reminder, time },
+                      }))
+                    }
+                  />
+                ) : null}
               </div>
 
               {draft.reminder.enabled ? (
                 <>
-                  <div className="field">
-                    <span className="field-label">什么时候提醒</span>
-                    <div className="chips" role="group" aria-label="提醒时机">
-                      {(['same-day', 'prev-day'] as const).map((timing) => (
-                        <button
-                          key={timing}
-                          type="button"
-                          className="chip"
-                          aria-pressed={draft.reminder.timing === timing}
-                          onClick={() => setReminder({ timing })}
-                        >
-                          {timing === 'same-day' ? '当天' : '提前一天'}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="field">
-                    <span className="field-label">提醒时间</span>
-                    <div className="inline-date">
-                      <TimePicker
-                        value={draft.reminder.time}
-                        onChange={(time) => setReminder({ time })}
-                      />
-                    </div>
-                    <div className="chips" role="group" aria-label="常用提醒时间">
-                      {['09:00', '12:00', '21:00'].map((time) => (
-                        <button
-                          key={time}
-                          type="button"
-                          className="chip"
-                          aria-pressed={draft.reminder.time === time}
-                          onClick={() => setReminder({ time })}
-                        >
-                          {time}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {reminderPreview ? <p className="hint">{reminderPreview}</p> : null}
-                  <p className="hint">
-                    到点由系统弹通知，App 不在前台也会响；每天打卡的日程每天提醒一次。全部提醒最多排 29
-                    条，按最近的排。
-                  </p>
+                  {notify.enabled && reminderPreview ? (
+                    <p className="hint">{reminderPreview}</p>
+                  ) : null}
+                  {notify.enabled ? (
+                    <p className="hint">
+                      到点由系统弹通知，App 不在前台也会响；每天 {draft.reminder.time} 提醒一次，直到做完或到期。
+                      不在这里改，就沿用「设置 → 提醒」里的每日时间；全部提醒最多排 29 条，按最近的排。
+                    </p>
+                  ) : null}
                   {reminderPermissionError ? (
                     <p className="err" role="alert">
                       {reminderPermissionError}
@@ -800,7 +857,7 @@ export function ScheduleSheet({
                   ) : null}
                 </>
               ) : (
-                <p className="hint">开启后到点弹系统通知；App 没在运行时也会提醒。</p>
+                <p className="hint">开启后每天弹系统通知；App 没在运行时也会提醒。</p>
               )}
             </>
           ) : (
@@ -809,126 +866,8 @@ export function ScheduleSheet({
             </p>
           )}
         </section>
-        </>
-        ) : detail ? (
-          <section className="sheet-section sheet-read detail-view-body">
-            <div className="detail-hero">
-              <h2 className="detail-title">{initial!.title.trim() || '未命名日程'}</h2>
-              <p className="detail-status" data-tone={detail.status.tone}>
-                <span className="detail-status-mark" aria-hidden="true" />
-                <span className="detail-status-label">{detail.status.label}</span>
-                <span className="detail-status-detail">{detail.status.detail}</span>
-              </p>
-            </div>
-
-            <section className="detail-block">
-              <h3 className="detail-head">详细说明</h3>
-              {initial!.details.trim() ? (
-                <p className="detail-text">{initial!.details}</p>
-              ) : (
-                <p className="detail-text is-empty">没有写详细说明。</p>
-              )}
-            </section>
-
-            <section className="detail-block">
-              <h3 className="detail-head">时间</h3>
-              <dl className="detail-kv">
-                <div className="detail-kv-row">
-                  <dt>开始</dt>
-                  <dd>{detail.startText}</dd>
-                </div>
-                {detail.endText ? (
-                  <div className="detail-kv-row">
-                    <dt>结束</dt>
-                    <dd>{detail.endText}</dd>
-                  </div>
-                ) : null}
-                <div className="detail-kv-row">
-                  <dt>持续</dt>
-                  <dd>{detail.durationText}</dd>
-                </div>
-              </dl>
-            </section>
-
-            <section className="detail-block">
-              <h3 className="detail-head">完成</h3>
-              <dl className="detail-kv">
-                <div className="detail-kv-row">
-                  <dt>方式</dt>
-                  <dd>{detail.modeText}</dd>
-                </div>
-                {detail.progress ? (
-                  <div className="detail-kv-row">
-                    <dt>打卡</dt>
-                    <dd>
-                      已打卡 {detail.progress.done}/{detail.progress.total} 天
-                    </dd>
-                  </div>
-                ) : null}
-              </dl>
-              {detail.progress ? (
-                <div
-                  className="detail-progress"
-                  role="img"
-                  aria-label={`打卡进度 ${detail.progress.done}/${detail.progress.total} 天`}
-                >
-                  <span className="detail-progress-track">
-                    <span
-                      className="detail-progress-fill"
-                      style={{ width: `${progressPercent}%` }}
-                    />
-                  </span>
-                  <span className="detail-progress-text">{progressPercent}%</span>
-                </div>
-              ) : null}
-            </section>
-
-            <section className="detail-block">
-              <h3 className="detail-head">紧急程度</h3>
-              <p className="lv-current" style={{ '--lv': levelVar(initial!.priority) } as CSSProperties}>
-                <span className="lv-current-mark" aria-hidden="true" />
-                <span>
-                  {initial!.priority} 级 · {PRIORITY_LABEL[initial!.priority]} · 归入「
-                  {bandNameOf(initial!.priority)}」分区
-                </span>
-              </p>
-            </section>
-
-            <section className="detail-block">
-              <h3 className="detail-head">提醒</h3>
-              <dl className="detail-kv">
-                <div className="detail-kv-row">
-                  <dt>状态</dt>
-                  <dd>{initial!.reminder.enabled ? '已开启' : '关闭'}</dd>
-                </div>
-                {initial!.reminder.enabled ? (
-                  <div className="detail-kv-row">
-                    <dt>时间</dt>
-                    <dd>{detail.reminderText}</dd>
-                  </div>
-                ) : null}
-                {detail.nextReminderText ? (
-                  <div className="detail-kv-row">
-                    <dt>下一次</dt>
-                    <dd>{detail.nextReminderText}</dd>
-                  </div>
-                ) : null}
-              </dl>
-              {initial!.reminder.enabled && !detail.nextReminderText ? (
-                <p className="hint">
-                  {initial!.completedAt !== null
-                    ? '这条日程已完成，不会再提醒。'
-                    : '提醒时间已经过去，不会再提醒。'}
-                </p>
-              ) : null}
-            </section>
-
-            <p className="detail-foot">{detail.footText}</p>
-          </section>
-        ) : null}
         </div>
 
-        {isEditing ? (
         <div className="save-bar">
           <div className="preview">{preview}</div>
           <button type="button" className="btn-primary" disabled={saving} onClick={handleSave}>
@@ -948,21 +887,6 @@ export function ScheduleSheet({
             </div>
           ) : null}
         </div>
-        ) : !isCreate ? (
-          <div className="save-bar detail-view-bar">
-            {saveError ? <p className="err">{saveError}</p> : null}
-            <div className="sheet-actions">
-              <button type="button" className="btn-danger" onClick={handleDelete} disabled={saving}>
-                {confirmDelete ? '再次点击确认删除' : '删除这条日程'}
-              </button>
-              {confirmDelete ? (
-                <button type="button" className="btn-plain" onClick={() => setConfirmDelete(false)}>
-                  取消
-                </button>
-              ) : null}
-            </div>
-          </div>
-        ) : null}
       </section>
     </>
   );
