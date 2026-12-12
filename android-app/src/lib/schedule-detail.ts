@@ -1,5 +1,7 @@
 import { diffDays, endDateOf, formatFoot, formatFull, formatMD, toISO } from './date.ts';
 import { describeReminder, reminderSlotOf } from './reminders.ts';
+import { urgencyOf, urgencyTextOf } from './urgency.ts';
+import type { Urgency } from './urgency.ts';
 import type { Schedule } from '../types.ts';
 
 /**
@@ -35,10 +37,14 @@ export interface ScheduleDetail {
   modeText: string;
   /** 每天打卡的打卡进度；整体完成为 null */
   progress: ScheduleProgress | null;
-  /** 提醒配置：「关闭」或「当天 09:00」 */
+  /** 提醒配置：「关闭」/「每天 09:00」/「倒计时 3 天 · 09:00」 */
   reminderText: string;
   /** 下一次提醒，例如「明天 09:00」；没有则为 null */
   nextReminderText: string | null;
+  /** 当前紧急度（初始等级 + 临近到期自动提升） */
+  urgency: Urgency;
+  /** 「初始 5 级 → 当前 7 级（剩余 1 天 · 自动 +2）」 */
+  urgencyText: string;
   /** 创建于 12 月 9 日 18:39 · 最后修改 20:09 */
   footText: string;
 }
@@ -113,11 +119,11 @@ export function scheduleStatus(schedule: Schedule, today: string): ScheduleStatu
   return { label: '已过期', detail: `原定 ${formatMD(end)} 结束`, tone: 'expired' };
 }
 
-/** 提醒配置的一句话：关闭 / 当天 09:00 / 提前一天 09:00 */
+/** 提醒配置的一句话：关闭 / 每天 09:00（打卡）/ 倒计时 3 天 · 09:00（整体完成） */
 export function reminderTextOf(schedule: Schedule): string {
   if (!schedule.reminder.enabled) return '关闭';
-  const timing = schedule.reminder.timing === 'prev-day' ? '提前一天' : '当天';
-  return `${timing} ${schedule.reminder.time}`;
+  const time = schedule.reminder.time;
+  return schedule.completionMode === 'daily' ? `每天 ${time}` : `倒计时 3 天 · ${time}`;
 }
 
 export function nextReminderTextOf(
@@ -137,6 +143,7 @@ export function buildScheduleDetail(
 ): ScheduleDetail {
   const total = spanDays(schedule);
   const end = endDateOf(schedule.startDate, total);
+  const urgency = urgencyOf(schedule, today);
   return {
     status: scheduleStatus(schedule, today),
     startText: formatFull(schedule.startDate),
@@ -146,6 +153,8 @@ export function buildScheduleDetail(
     progress: schedule.completionMode === 'daily' ? dailyProgress(schedule) : null,
     reminderText: reminderTextOf(schedule),
     nextReminderText: nextReminderTextOf(schedule, today, now),
+    urgency,
+    urgencyText: urgencyTextOf(urgency),
     footText: formatFoot(schedule.createdAt, schedule.updatedAt),
   };
 }

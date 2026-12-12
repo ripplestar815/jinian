@@ -87,6 +87,12 @@ export interface RecordEntry extends Tracked {
   photos: string[];
 }
 
+/** 兜底值：缺字段 / 旧数据不给默认开启提醒 */
 export function defaultReminder(): ReminderConfig {
   return { enabled: false, timing: 'same-day', time: '09:00', status: 'off' };
+}
+
+/** 新建日程的默认提醒：开关跟随通知总开关，时间取设置里的每日提醒时间 */
+export function newScheduleReminder(time: string, enabled: boolean): ReminderConfig {
+  return { enabled, timing: 'same-day', time, status: enabled ? 'pending' : 'off' };
 }

@@ -78,6 +78,12 @@ final class ReminderScheduler {
                 if (item == null) continue;
                 String id = item.optString("id", "");
                 if (id.isEmpty()) continue;
+                // 通知点进来要定位的日程 id；旧格式计划没有这个字段，就从「日程id@日期」里截
+                String scheduleId = item.optString("scheduleId", "");
+                if (scheduleId.isEmpty()) {
+                    int split = id.indexOf('@');
+                    scheduleId = split > 0 ? id.substring(0, split) : id;
+                }
                 String title = item.optString("title", "记念");
                 String content = item.optString("content", "");
                 boolean daily = item.optBoolean("daily", false);
@@ -115,7 +121,7 @@ final class ReminderScheduler {
                     continue;
                 }
 
-                if (scheduleOne(context, id, title, content, at.getTimeInMillis(), daily, until)) {
+                if (scheduleOne(context, scheduleId, title, content, at.getTimeInMillis(), daily, until)) {
                     count++;
                 }
             }

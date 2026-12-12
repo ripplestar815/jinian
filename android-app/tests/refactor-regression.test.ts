@@ -29,7 +29,7 @@ test('describeReminder 保留中文与时间之间的空格', () => {
     today: '2026-12-08',
   });
   assert.equal(plan.length, 1);
-  assert.equal(plan[0].content, '12 月 8 日 · 绕湖两圈');
+  assert.equal(plan[0].content, '今天到期 · 紧急度 +3');
   assert.equal(describeReminder(plan[0], '2026-12-08'), '今天 09:00');
   assert.equal(describeReminder(plan[0], '2026-12-07'), '明天 09:00');
   assert.equal(describeReminder(plan[0], '2026-12-01'), '12 月 8 日 09:00');

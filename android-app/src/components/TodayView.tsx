@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { dailyDoneCount, plannedDays } from '../lib/completion';
 import { WEEKDAY_CN, diffDays, formatRange, weekdayIdx } from '../lib/date';
 import { PRIORITY_LABEL } from '../lib/priority';
+import { urgencyOf } from '../lib/urgency';
 import { BandGroups } from './Bands';
 import { ListRow, withReminder } from './ListRow';
 import { ThemeToggle } from './ThemeToggle';
@@ -82,22 +83,26 @@ export function TodayView({
           </div>
           <BandGroups
             items={schedules}
+            levelOf={(s) => urgencyOf(s, today).current}
             renderRow={(s) => {
               const dayIndex = diffDays(s.startDate, today) + 1;
               const isDaily = s.completionMode === 'daily';
+              const urgency = urgencyOf(s, today);
               const base = isDaily
                 ? `第 ${dayIndex} 天 · ${dailyDoneCount(s)}/${plannedDays(s)} 天`
                 : s.durationDays > 1
                   ? `${formatRange(s.startDate, s.durationDays)} · 第 ${dayIndex} 天`
                   : '';
-              const meta = withReminder(base, s.reminder);
+              const meta = withReminder(base, s.reminder, s.completionMode);
               const hasDetails = s.details.trim().length > 0;
               const label = [
                 s.title,
                 meta || '今天',
                 isDaily ? '每天打卡' : '',
                 hasDetails ? '含详细说明' : '',
-                `紧急程度 ${s.priority} 级，${PRIORITY_LABEL[s.priority]}`,
+                urgency.current !== urgency.base
+                  ? `紧急程度 ${urgency.current} 级（初始 ${urgency.base} 级，临近到期自动提升），${PRIORITY_LABEL[urgency.current]}`
+                  : `紧急程度 ${urgency.current} 级，${PRIORITY_LABEL[urgency.current]}`,
               ]
                 .filter(Boolean)
                 .join('，');
@@ -107,7 +112,8 @@ export function TodayView({
                   title={s.title}
                   label={label}
                   meta={meta}
-                  priority={s.priority}
+                  priority={urgency.current}
+                  basePriority={urgency.base}
                   hasDetails={hasDetails}
                   completed={false}
                   checked={false}
