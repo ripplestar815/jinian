@@ -27,6 +27,7 @@ export function RecordEntrySheet({ section, initial, today, onClose, onSaved, on
   const [text, setText] = useState(initial?.text ?? '');
   const [photos, setPhotos] = useState<string[]>(initial?.photos ?? []);
   const [processing, setProcessing] = useState(false);
+  const [progressText, setProgressText] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -63,12 +64,16 @@ export function RecordEntrySheet({ section, initial, today, onClose, onSaved, on
       setError(`一条记录最多 ${MAX_RECORD_PHOTOS} 张照片`);
       return;
     }
+    const toAdd = picked.slice(0, room);
     setProcessing(true);
     setError(null);
     try {
       const added: string[] = [];
-      for (const file of picked.slice(0, room)) {
-        added.push(await fileToPhoto(file, RECORD_PHOTO_OPTIONS));
+      for (let i = 0; i < toAdd.length; i += 1) {
+        setProgressText(`正在处理第 ${i + 1}/${toAdd.length} 张…`);
+        added.push(await fileToPhoto(toAdd[i], RECORD_PHOTO_OPTIONS));
+        // 让出主线程，给 WebView 回收上一张的临时对象与纹理缓存
+        await new Promise((r) => setTimeout(r, 30));
       }
       setPhotos((prev) => [...prev, ...added].slice(0, MAX_RECORD_PHOTOS));
       if (picked.length > room) setError(`一条记录最多 ${MAX_RECORD_PHOTOS} 张，多出来的没有加。`);
@@ -76,6 +81,7 @@ export function RecordEntrySheet({ section, initial, today, onClose, onSaved, on
       setError(e instanceof Error ? e.message : '照片处理失败，换一张试试');
     } finally {
       setProcessing(false);
+      setProgressText('');
     }
   }
 
@@ -243,7 +249,7 @@ export function RecordEntrySheet({ section, initial, today, onClose, onSaved, on
                   onClick={() => fileRef.current?.click()}
                 >
                   <MomentsIcon className="entry-photo-add-icon" />
-                  <span>{processing ? '处理中…' : '加照片'}</span>
+                  <span>{processing ? progressText || '处理中…' : '加照片'}</span>
                 </button>
               ) : null}
             </div>
