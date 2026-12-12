@@ -60,6 +60,9 @@ import {
 import type { Memo, Moment, RecordEntry, RecordSection, Schedule } from './types';
 import { useOverscroll } from './hooks/useOverscroll';
 
+/** 首启通知权限引导标记：记过后本次安装不再自动申请，避免每次打开都弹窗 */
+const NOTIF_PROMPTED_KEY = 'quick-do-notif-prompted';
+
 type SheetState =
   | { kind: 'schedule'; initial: Schedule | null; prefill?: string }
   | { kind: 'memo'; initial: Memo | null; prefill?: { title: string; body: string } }
@@ -182,6 +185,42 @@ export default function App() {
       return false;
     }
   }, []);
+
+  /**
+   * 首启通知权限引导（仅原生平台）：<App /> 只在通过 PrivacyGate 同意隐私政策后挂载，
+   * 所以这里的时机天然合规——绝不会在隐私门禁阶段提前索要系统权限。
+   * 首屏渲染稳定后延迟 600ms 申请一次；原生侧会先查已授权（已开就直接返回，不弹窗）。
+   * 无论允许或拒绝都记 quick-do-notif-prompted = '1'，之后启动不再自动申请；
+   * 用户改变主意仍可到「设置 → 提醒」里手动开启。
+   */
+  useEffect(() => {
+    if (!isNativePlatform()) return;
+    let prompted = false;
+    try {
+      prompted = localStorage.getItem(NOTIF_PROMPTED_KEY) === '1';
+    } catch {
+      prompted = false;
+    }
+    if (prompted) return;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          // 双保险：timer 触发时再查一次标记，避免并发排到两个引导
+          if (localStorage.getItem(NOTIF_PROMPTED_KEY) === '1') return;
+          await requestNotificationPermission();
+        } catch {
+          /* 申请失败也记为已引导，避免反复骚扰 */
+        } finally {
+          try {
+            localStorage.setItem(NOTIF_PROMPTED_KEY, '1');
+          } catch {
+            /* 隐私模式写不进去：下次启动再引导一次，可接受 */
+          }
+        }
+      })();
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [requestNotificationPermission]);
 
   /** 设置页的「发测试提醒」：1 分钟后真的弹一条，确认通知链路通 */
   const sendTestReminder = useCallback(async () => {

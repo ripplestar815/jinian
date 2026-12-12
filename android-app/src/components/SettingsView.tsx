@@ -17,6 +17,9 @@ import {
 } from '../lib/font-scale';
 import { MomentsIcon } from './Icons';
 import { ThemeToggle } from './ThemeToggle';
+import { TimePicker } from './TimePicker';
+import { useReminderDefaults } from '../lib/reminder-defaults';
+import type { DeadlineTimingPreference } from '../lib/reminder-defaults';
 import { platform } from '../lib/platform/env';
 import { openNativeNotificationSettings } from '../lib/platform/native';
 
@@ -54,6 +57,12 @@ const THEME_OPTIONS: Array<{ value: ThemePreference; label: string }> = [
   { value: 'dark', label: '深色' },
 ];
 
+const DEADLINE_TIMING_OPTIONS: Array<{ value: DeadlineTimingPreference; label: string }> = [
+  { value: 'smart-urgent', label: '按紧急度智能提醒' },
+  { value: 'same-day', label: '到期当天' },
+  { value: 'one-day-before', label: '提前 1 天' },
+];
+
 
 export function SettingsView({
   counts,
@@ -68,6 +77,7 @@ export function SettingsView({
 }: Props) {
   const { preference, setPreference } = useTheme();
   const { scale: fontScale, setScale: setFontScale } = useFontScale();
+  const { defaults: reminderDefaults, setDefaults: setReminderDefaults } = useReminderDefaults();
   const { image, blur, veil, chooseImage, removeImage, setBlur, setVeil } = useBackground();
   const bgFileRef = useRef<HTMLInputElement | null>(null);
   const restoreRef = useRef<HTMLInputElement | null>(null);
@@ -488,6 +498,69 @@ export function SettingsView({
               网页版没有系统通知。
             </p>
           )}
+
+          <div className="field">
+            <span className="field-label">新建日程默认开启提醒</span>
+            <div className="settings-chips" role="group" aria-label="新建日程默认开启提醒">
+              <button
+                type="button"
+                className="chip"
+                aria-pressed={reminderDefaults.autoEnable}
+                onClick={() => setReminderDefaults({ autoEnable: true })}
+              >
+                开启
+              </button>
+              <button
+                type="button"
+                className="chip"
+                aria-pressed={!reminderDefaults.autoEnable}
+                onClick={() => setReminderDefaults({ autoEnable: false })}
+              >
+                关闭
+              </button>
+            </div>
+          </div>
+
+          <div className="field">
+            <span className="field-label">每天打卡默认提醒时间</span>
+            <div className="inline-date">
+              <TimePicker
+                value={reminderDefaults.dailyTime}
+                onChange={(time) => setReminderDefaults({ dailyTime: time })}
+              />
+            </div>
+          </div>
+
+          <div className="field">
+            <span className="field-label">持续性日程提醒时机</span>
+            <div className="settings-chips" role="group" aria-label="持续性日程提醒时机">
+              {DEADLINE_TIMING_OPTIONS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  className="chip"
+                  aria-pressed={reminderDefaults.deadlineTiming === option.value}
+                  onClick={() => setReminderDefaults({ deadlineTiming: option.value })}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="field">
+            <span className="field-label">持续性日程提醒时间</span>
+            <div className="inline-date">
+              <TimePicker
+                value={reminderDefaults.deadlineTime}
+                onChange={(time) => setReminderDefaults({ deadlineTime: time })}
+              />
+            </div>
+            <p className="settings-hint">
+              只影响新建日程的默认提醒，已保存的日程不变。「按紧急度智能提醒」= 紧急度 8
+              级及以上或持续 3 天及以上提前一天，其余到期当天。
+            </p>
+          </div>
         </div>
       </section>
 
