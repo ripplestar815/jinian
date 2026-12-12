@@ -15,8 +15,10 @@ interface RowProps {
   /** 读屏用的完整描述（含日期与等级）；不传时由行内文字拼出 */
   label?: string;
   meta?: string;
-  /** 传入即渲染左侧色条与右侧等级列 */
+  /** 传入即渲染左侧色条与右侧等级列（当前紧急度） */
   priority?: Priority;
+  /** 用户设的初始等级；与当前等级不同时在数字旁显示「↑」 */
+  basePriority?: Priority;
   /** 右侧一列的纯文字（备忘用日期） */
   aside?: string;
   date?: RowDate;
@@ -42,6 +44,7 @@ export function ListRow({
   label,
   meta,
   priority,
+  basePriority,
   aside,
   date,
   excerpt,
@@ -57,6 +60,8 @@ export function ListRow({
   const style = priority ? ({ '--lv': levelVar(priority) } as CSSProperties) : undefined;
   const hasCheck = Boolean(onToggleComplete);
   const isChecked = checked ?? completed ?? false;
+  /** 当前等级高于初始等级 = 被系统自动提升 */
+  const boosted = priority !== undefined && basePriority !== undefined && priority > basePriority;
 
   /** 键盘勾选后该行会消失，把焦点交给下一个勾选框，别让用户掉回页面顶部 */
   function handleToggle(event: MouseEvent<HTMLButtonElement>) {
@@ -135,9 +140,20 @@ export function ListRow({
         {priority ? (
           <span
             className="row-level"
-            aria-label={`紧急程度 ${priority} 级，${PRIORITY_LABEL[priority]}`}
+            aria-label={
+              boosted
+                ? `紧急程度 ${priority} 级（初始 ${basePriority} 级，临近到期自动提升），${PRIORITY_LABEL[priority]}`
+                : `紧急程度 ${priority} 级，${PRIORITY_LABEL[priority]}`
+            }
           >
-            <span className="row-level-num">{priority}</span>
+            <span className="row-level-num">
+              {priority}
+              {boosted ? (
+                <span className="row-level-boost" aria-hidden="true">
+                  ↑
+                </span>
+              ) : null}
+            </span>
             <span className="row-level-label">{PRIORITY_LABEL[priority]}</span>
           </span>
         ) : null}
@@ -146,12 +162,13 @@ export function ListRow({
   );
 }
 
-/** 提醒状态拼在日期后面 */
+/** 提醒状态拼在日期后面；整体完成只在倒计时里提醒，打卡每天提醒 */
 export function withReminder(
   meta: string,
-  reminder: { enabled: boolean; time: string; timing: string },
+  reminder: { enabled: boolean; time: string },
+  mode: 'once' | 'daily' = 'once',
 ): string {
   if (!reminder.enabled) return meta;
-  const text = reminder.timing === 'day-before-9' ? '提醒 · 前一天' : `提醒 · ${reminder.time}`;
+  const text = mode === 'daily' ? `每天提醒 · ${reminder.time}` : `倒计时提醒 · ${reminder.time}`;
   return meta ? `${meta} · ${text}` : text;
 }

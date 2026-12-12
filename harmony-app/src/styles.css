@@ -596,6 +596,13 @@ html[data-bg='custom'] .app::after {
   color: var(--lv);
 }
 
+/* 临近到期被系统自动提升：数字旁的小上箭头 */
+.row-level-boost {
+  margin-left: 1px;
+  font-size: 12px;
+  vertical-align: 3px;
+}
+
 .row-level-label {
   font-family: var(--font-hand);
   font-size: 12px;
@@ -987,13 +994,6 @@ html[data-bg='custom'] .app::after {
   margin-top: 16px;
 }
 
-.field-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-}
-
 .field-label {
   font-family: var(--font-hand);
   font-size: 13px;
@@ -1080,20 +1080,6 @@ html[data-bg='custom'] .app::after {
 
 .chip[aria-pressed='true'] {
   background: var(--marker-yellow);
-}
-
-.chip.flat {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  border: 0;
-  background: none;
-  padding: 0 2px;
-  font-size: 13px;
-  color: var(--ink-soft);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  filter: none;
 }
 
 /* ---------- 紧急程度：10 级选择器 ---------- */
@@ -2559,9 +2545,53 @@ details.reminder > summary::-webkit-details-marker {
   opacity: 0.92;
 }
 
+/* 与设置页的虚化/遮罩滑块同一套手绘样式，只是裁剪面板固定深色底 */
 .bgcrop-zoom input[type='range'] {
   width: 100%;
-  accent-color: #ffd98a;
+  height: 24px;
+  margin: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.bgcrop-zoom input[type='range']::-webkit-slider-runnable-track {
+  height: 6px;
+  border: 1.5px solid rgba(255, 253, 246, 0.8);
+  border-radius: 3px;
+  background: rgba(255, 253, 246, 0.16);
+}
+
+.bgcrop-zoom input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 22px;
+  height: 22px;
+  margin-top: -9px;
+  border: 2px solid rgba(255, 253, 246, 0.9);
+  border-radius: 5px 3px 6px 4px;
+  background: #ffd98a;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+.bgcrop-zoom input[type='range']::-moz-range-track {
+  height: 6px;
+  border: 1.5px solid rgba(255, 253, 246, 0.8);
+  border-radius: 3px;
+  background: rgba(255, 253, 246, 0.16);
+}
+
+.bgcrop-zoom input[type='range']::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+  border: 2px solid rgba(255, 253, 246, 0.9);
+  border-radius: 5px 3px 6px 4px;
+  background: #ffd98a;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+.bgcrop-zoom input[type='range']:disabled {
+  opacity: 0.5;
 }
 
 .bgcrop-hint {
@@ -3079,6 +3109,8 @@ details.reminder > summary::-webkit-details-marker {
   align-items: center;
   border-style: dashed;
   background: var(--paper);
+  /* chip 默认用 marker 上的深色字，这里背景换成了纸色，字色也要跟着主题走 */
+  color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
 

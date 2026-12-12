@@ -11,6 +11,7 @@ import {
 } from '../lib/date';
 import { dailyDoneCount, dailyDoneDays, plannedDays } from '../lib/completion';
 import { PRIORITY_LABEL } from '../lib/priority';
+import { urgencyOf } from '../lib/urgency';
 import { BandGroups } from './Bands';
 import { ClearCompleted } from './ClearCompleted';
 import { ListRow, withReminder } from './ListRow';
@@ -95,6 +96,7 @@ export function AllView({
 
   const renderOpenRow = (s: Schedule) => {
     const isDaily = s.completionMode === 'daily';
+    const urgency = urgencyOf(s, today);
     const done = dailyDoneCount(s);
     const total = plannedDays(s);
     const base = isDaily
@@ -102,7 +104,7 @@ export function AllView({
       : s.durationDays > 1
         ? formatRange(s.startDate, s.durationDays)
         : `${singleDayLabel(s.startDate, today)} · 1 天`;
-    const meta = isDaily ? base : withReminder(base, s.reminder);
+    const meta = isDaily ? base : withReminder(base, s.reminder, 'once');
     const hasDetails = s.details.trim().length > 0;
     const todayChecked = isDaily && dailyDoneDays(s).includes(today);
     const canToggle = !isDaily || isActiveOn(s.startDate, s.durationDays, today);
@@ -113,7 +115,11 @@ export function AllView({
       isDaily ? `${range}，每天打卡，已打卡 ${done}/${total} 天` : s.durationDays > 1 ? base : `${formatFull(s.startDate)}，1 天`,
       !isDaily ? withReminder('', s.reminder) : '',
       hasDetails ? '含详细说明' : '',
-      `紧急程度 ${s.priority} 级，${PRIORITY_LABEL[s.priority]}`,
+      urgency.reason === 'overdue'
+        ? `紧急程度 ${urgency.current} 级（已过期，按最低显示），${PRIORITY_LABEL[urgency.current]}`
+        : urgency.current > urgency.base
+          ? `紧急程度 ${urgency.current} 级（初始 ${urgency.base} 级，临近到期自动提升），${PRIORITY_LABEL[urgency.current]}`
+          : `紧急程度 ${urgency.current} 级，${PRIORITY_LABEL[urgency.current]}`,
     ]
       .filter(Boolean)
       .join('，');
@@ -123,7 +129,8 @@ export function AllView({
         title={s.title}
         label={label}
         meta={meta}
-        priority={s.priority}
+        priority={urgency.current}
+        basePriority={urgency.base}
         hasDetails={hasDetails}
         date={dateBlock(s.startDate)}
         completed={false}
@@ -271,7 +278,11 @@ export function AllView({
               <span className="zone-name">待办</span>
               <span className="zone-note">按紧急程度排序</span>
             </div>
-            <BandGroups items={filteredUpcoming} renderRow={renderOpenRow} />
+            <BandGroups
+              items={filteredUpcoming}
+              levelOf={(s) => urgencyOf(s, today).current}
+              renderRow={renderOpenRow}
+            />
             {filteredExpired.length > 0 ? (
               <section className="group">
                 <header className="group-head" data-band="expired">
