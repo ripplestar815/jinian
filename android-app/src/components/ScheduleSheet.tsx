@@ -13,6 +13,11 @@ import {
 } from '../lib/priority';
 import { defaultReminder } from '../types';
 import type { CompletionMode, Priority, Schedule } from '../types';
+import {
+  buildDefaultReminder,
+  readReminderDefaults,
+} from '../lib/reminder-defaults';
+import type { ReminderDefaults } from '../lib/reminder-defaults';
 import { newId } from '../lib/id';
 import { isNativePlatform } from '../lib/platform/env';
 import { describeReminder, reminderSlotOf } from '../lib/reminders';
@@ -35,6 +40,11 @@ interface Draft {
   reminder: Schedule['reminder'];
   /** 用户是否手动改过提醒；手动改过后不再跟随一句话里的时刻自动联动 */
   reminderDirty: boolean;
+  /**
+   * 当前提醒值是否仍停留在「全局默认策略」上（用户没手动改过、句子也没写时刻）。
+   * true 时切换完成方式 / 紧急度 / 持续天数会自动重算默认提醒；false 则严格不动。
+   */
+  reminderFromDefault: boolean;
   parseError: ParseError;
   yearInferred: boolean;
 }
@@ -60,11 +70,29 @@ interface Props {
   onRequestPermission?: () => Promise<boolean>;
 }
 
-function createDraft(today: string, raw = ''): Draft {
+/** 持续天数草稿 → 参与默认提醒计算的值（无效输入按 1 天算，反正不影响判定） */
+function durationOfDraft(text: string): number {
+  const n = Number.parseInt(text, 10);
+  return Number.isInteger(n) && n >= 1 ? n : 1;
+}
+
+function createDraft(today: string, raw: string, defaults: ReminderDefaults): Draft {
   const parsed = raw ? parseScheduleInput(raw, today) : null;
-  const reminder = parsed?.reminderTime
-    ? { ...defaultReminder(), enabled: true, status: 'pending' as const, time: parsed.reminderTime }
-    : defaultReminder();
+  // 一句话里写了时刻：用户意图优先，提醒来自句子而不是默认策略
+  let reminder: Schedule['reminder'];
+  let reminderFromDefault: boolean;
+  if (parsed?.reminderTime) {
+    reminder = {
+      ...defaultReminder(),
+      enabled: true,
+      status: 'pending' as const,
+      time: parsed.reminderTime,
+    };
+    reminderFromDefault = false;
+  } else {
+    reminder = buildDefaultReminder('once', DEFAULT_PRIORITY, parsed?.durationDays ?? 1, defaults);
+    reminderFromDefault = true;
+  }
   return {
     id: null,
     raw,
@@ -78,6 +106,7 @@ function createDraft(today: string, raw = ''): Draft {
     startDirty: false,
     durationDirty: false,
     reminder,
+    reminderFromDefault,
     reminderDirty: false,
     parseError: parsed?.error ?? null,
     yearInferred: parsed?.yearInferred ?? false,
@@ -99,6 +128,8 @@ function fromSchedule(s: Schedule): Draft {
     durationDirty: true,
     reminder: { ...s.reminder },
     reminderDirty: true,
+    // 编辑已有日程：严格保留原有 reminder，任何默认值都不覆盖
+    reminderFromDefault: false,
     parseError: null,
     yearInferred: false,
   };
@@ -121,9 +152,27 @@ export function ScheduleSheet({
   onRequestPermission,
 }: Props) {
   const key = initial ? initial.id : 'create';
+  /** 本次打开抽屉时的全局默认提醒策略；设置页改过之后重开抽屉即读到新值 */
+  const reminderDefaults = useMemo(() => readReminderDefaults(), []);
   const [draft, setDraft] = useState<Draft>(() => {
-    if (prefill !== undefined) return createDraft(today, prefill);
-    return DRAFTS.get(key) ?? (initial ? fromSchedule(initial) : createDraft(today));
+    if (prefill !== undefined) return createDraft(today, prefill, reminderDefaults);
+    const cached = DRAFTS.get(key);
+    if (cached) {
+      // 草稿恢复时：提醒值还停在默认策略上（用户没动过）就跟随当前默认重算，
+      // 手动改过或来自句子的提醒原样保留
+      return cached.reminderFromDefault
+        ? {
+            ...cached,
+            reminder: buildDefaultReminder(
+              cached.completionMode,
+              cached.priority,
+              durationOfDraft(cached.durationText),
+              reminderDefaults,
+            ),
+          }
+        : cached;
+    }
+    return initial ? fromSchedule(initial) : createDraft(today, '', reminderDefaults);
   });
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -210,11 +259,25 @@ export function ScheduleSheet({
         parseError: result.error,
         yearInferred: result.yearInferred,
       };
-      // 提醒没被手动改过时，跟随一句话里的时刻开关
+      // 提醒没被手动改过时：句子里写了时刻就跟句子，没写就回到默认策略
       if (!d.reminderDirty) {
-        next.reminder = result.reminderTime
-          ? { ...d.reminder, enabled: true, status: 'pending', time: result.reminderTime }
-          : defaultReminder();
+        if (result.reminderTime) {
+          next.reminder = {
+            ...d.reminder,
+            enabled: true,
+            status: 'pending',
+            time: result.reminderTime,
+          };
+          next.reminderFromDefault = false;
+        } else {
+          next.reminder = buildDefaultReminder(
+            next.completionMode,
+            next.priority,
+            durationOfDraft(next.durationText),
+            reminderDefaults,
+          );
+          next.reminderFromDefault = true;
+        }
       }
       return next;
     });
@@ -224,14 +287,35 @@ export function ScheduleSheet({
     setDraft((d) => ({ ...d, startDate: iso, startDirty: true, parseError: null }));
   }
 
+  /**
+   * 完成方式 / 紧急度 / 持续天数变化时，若提醒值仍停在默认策略上（用户没动过提醒），
+   * 自动按新条件重算推荐提醒；编辑已有日程或用户改过提醒则严格不动。
+   */
+  function patchDraft(patch: Partial<Draft>) {
+    setDraft((d) => {
+      const next: Draft = { ...d, ...patch };
+      if (!initial && next.reminderFromDefault) {
+        next.reminder = buildDefaultReminder(
+          next.completionMode,
+          next.priority,
+          durationOfDraft(next.durationText),
+          reminderDefaults,
+        );
+      }
+      return next;
+    });
+  }
+
   function pickDuration(n: number) {
-    setDraft((d) => ({ ...d, durationText: String(n), durationDirty: true }));
+    patchDraft({ durationText: String(n), durationDirty: true });
   }
 
   function setReminder(patch: Partial<Schedule['reminder']>) {
     setDraft((d) => ({
       ...d,
       reminderDirty: true,
+      // 手动改过提醒后，不再跟随默认策略联动
+      reminderFromDefault: false,
       reminder: { ...d.reminder, ...patch },
     }));
   }
@@ -547,7 +631,7 @@ export function ScheduleSheet({
                 aria-invalid={!durationValid}
                 aria-describedby={!durationValid ? 'duration-error' : undefined}
                 onChange={(e) =>
-                  setDraft((d) => ({ ...d, durationText: e.target.value, durationDirty: true }))
+                  patchDraft({ durationText: e.target.value, durationDirty: true })
                 }
               />
               <span className="dur-unit">天</span>
@@ -587,7 +671,7 @@ export function ScheduleSheet({
                   type="button"
                   className="chip"
                   aria-pressed={draft.completionMode === mode}
-                  onClick={() => setDraft((d) => ({ ...d, completionMode: mode }))}
+                  onClick={() => patchDraft({ completionMode: mode })}
                 >
                   {mode === 'once' ? '整体完成' : '每天打卡'}
                 </button>
@@ -618,7 +702,7 @@ export function ScheduleSheet({
                 className="lv"
                 aria-pressed={draft.priority === lv}
                 style={{ '--lv': levelVar(lv) } as CSSProperties}
-                onClick={() => setDraft((d) => ({ ...d, priority: lv }))}
+                onClick={() => patchDraft({ priority: lv })}
               >
                 <span className="lv-num">{lv}</span>
                 <span className="lv-label">{PRIORITY_LABEL[lv]}</span>
