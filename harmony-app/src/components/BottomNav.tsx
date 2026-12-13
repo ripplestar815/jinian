@@ -17,7 +17,7 @@ interface Props {
   onNew: () => void;
 }
 
-const TABS: Array<{ key: View; label: string; icon: ComponentType<{ className?: string }> }> = [
+export const NAV_TABS: Array<{ key: View; label: string; icon: ComponentType<{ className?: string }> }> = [
   { key: 'today', label: '今天', icon: TodayIcon },
   { key: 'all', label: '全部', icon: AllIcon },
   { key: 'moments', label: '随感', icon: MomentsIcon },
@@ -31,7 +31,7 @@ function Tab({
   active,
   onClick,
 }: {
-  tab: (typeof TABS)[number];
+  tab: (typeof NAV_TABS)[number];
   active: boolean;
   onClick: () => void;
 }) {
@@ -52,14 +52,14 @@ function Tab({
 export function BottomNav({ view, onChange, onNew }: Props) {
   return (
     <nav className="nav">
-      {TABS.slice(0, 3).map((tab) => (
+      {NAV_TABS.slice(0, 3).map((tab) => (
         <Tab key={tab.key} tab={tab} active={view === tab.key} onClick={() => onChange(tab.key)} />
       ))}
       <button type="button" className="nav-new" onClick={onNew} aria-label="新建日程、备忘或随感">
         <PlusIcon className="nav-new-icon" />
         <span className="nav-new-label">新建</span>
       </button>
-      {TABS.slice(3).map((tab) => (
+      {NAV_TABS.slice(3).map((tab) => (
         <Tab key={tab.key} tab={tab} active={view === tab.key} onClick={() => onChange(tab.key)} />
       ))}
     </nav>
