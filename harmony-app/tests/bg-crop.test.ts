@@ -4,6 +4,7 @@ import {
   MIN_OUTPUT_EDGE,
   clampCropZoom,
   cropGeometry,
+  displayAspects,
   outputEdge,
   outputSize,
 } from '../src/lib/bg-crop.ts';
@@ -91,6 +92,15 @@ check('输出长边等于目标', size.height, MAX_OUTPUT_EDGE);
 const broken = cropGeometry({ ...portrait, imageWidth: 0 });
 check('原图宽为 0 时返回空几何', broken.drawWidth, 0);
 check('原图宽为 0 时裁剪矩形为 0', broken.sourceWidth, 0);
+
+// 横竖取景框比例：与当前方向无关，长边/短边成对出现
+const aspects = displayAspects(1120, 736);
+check('横屏取景比例是长边比短边', round(aspects.wide), round(1120 / 736));
+check('竖屏取景比例是短边比长边', round(aspects.tall), round(736 / 1120));
+const rotated = displayAspects(736, 1120);
+check('旋转后横屏比例不变', round(rotated.wide), round(aspects.wide));
+check('旋转后竖屏比例不变', round(rotated.tall), round(aspects.tall));
+check('坏尺寸不产生 NaN', Number.isFinite(displayAspects(0, 0).wide), true);
 
 if (failed > 0) {
   throw new Error(`${failed} 项未通过`);

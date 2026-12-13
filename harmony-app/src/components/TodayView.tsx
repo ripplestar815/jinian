@@ -1,10 +1,12 @@
 import { useEffect } from 'react';
+import type { ReactNode } from 'react';
 import { dailyDoneCount, plannedDays } from '../lib/completion';
 import { WEEKDAY_CN, diffDays, formatRange, weekdayIdx } from '../lib/date';
 import { PRIORITY_LABEL } from '../lib/priority';
 import { urgencyOf } from '../lib/urgency';
 import { BandGroups } from './Bands';
 import { ListRow, withReminder } from './ListRow';
+import { OverviewToggle } from './OverviewToggle';
 import { ThemeToggle } from './ThemeToggle';
 import type { Schedule } from '../types';
 
@@ -18,6 +20,11 @@ interface Props {
   loading: boolean;
   /** 从通知点进来时要高亮的那条日程 */
   flashId?: string | null;
+  /** 竖屏/手机：在页内展开今日概览 */
+  overviewOpen?: boolean;
+  showOverviewToggle?: boolean;
+  onToggleOverview?: () => void;
+  overviewContent?: ReactNode;
 }
 
 export function TodayView({
@@ -29,6 +36,10 @@ export function TodayView({
   onNew,
   loading,
   flashId,
+  overviewOpen = false,
+  showOverviewToggle = false,
+  onToggleOverview,
+  overviewContent = null,
 }: Props) {
   const weekday = WEEKDAY_CN[weekdayIdx(today)];
   const month = String(Number(today.slice(5, 7)));
@@ -61,12 +72,19 @@ export function TodayView({
           {month} 月 {day} 日
         </h1>
         <div className="head-sub">
-          {weekday} · {today.slice(0, 4)}
+          <span>
+            {weekday} · {today.slice(0, 4)}
+          </span>
+          {showOverviewToggle ? (
+            <OverviewToggle open={overviewOpen} onToggle={onToggleOverview ?? (() => {})} />
+          ) : null}
         </div>
         <div className="head-rule" />
       </header>
 
-      {!loading && schedules.length === 0 ? (
+      {overviewOpen ? (
+        overviewContent
+      ) : !loading && schedules.length === 0 ? (
         <div className="empty">
           <p className="empty-text">
             {completedToday > 0 ? `今天的日程都完成了（${completedToday} 条）` : '今天没有安排'}
@@ -77,7 +95,7 @@ export function TodayView({
         </div>
       ) : (
         <section className="zone">
-          <div className="zone-head">
+          <div className="zone-head" data-jump="today-pending">
             <span className="zone-name">今天有效</span>
             <span className="zone-note">按紧急程度排序</span>
           </div>

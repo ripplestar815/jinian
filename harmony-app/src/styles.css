@@ -15,6 +15,15 @@
  * 颜色、字体、间距、动效全部取自 src/styles/tokens.css。
  */
 
+/* 今日一句专用手写体：霞鹜文楷 Lite（SIL OFL 1.1），按名句用字裁剪，体积约 110KB */
+@font-face {
+  font-family: 'QuoteHand';
+  src: url('./assets/quote-hand.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -84,11 +93,16 @@ html[data-bg='custom'] .app::before {
   position: absolute;
   inset: 0;
   z-index: 0;
-  background-image: var(--custom-bg-image);
+  background-image: var(--custom-bg-tall, var(--custom-bg-wide));
   background-position: center;
   background-size: cover;
   filter: blur(var(--custom-bg-blur, 12px));
   transform: scale(1.08);
+}
+
+/* 平板横屏用另一张宽幅图；手机只有一张，始终走上面那条 */
+html[data-bg='custom'][data-bg-view='wide'] .app::before {
+  background-image: var(--custom-bg-wide, var(--custom-bg-tall));
 }
 
 html[data-bg='custom'] .app::after {
@@ -182,6 +196,10 @@ html[data-bg='custom'] .app::after {
 }
 
 .head-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   margin-top: 10px;
   font-size: 13px;
   line-height: 1.5;
@@ -3200,4 +3218,595 @@ details.reminder > summary::-webkit-details-marker {
 .time-confirm {
   min-width: 96px;
   font-weight: 600;
+}
+
+/* ================= 平板布局（窗口 CSS 像素：600 / 840） ================= */
+
+/* 竖屏平板：背景铺满，内容列放宽并居中 */
+.app[data-layout='medium'] {
+  max-width: none;
+}
+
+.app[data-layout='medium'] .main {
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+/* 横屏平板：左侧导航 + 中间列表 + 右侧详情/概览 */
+.app[data-layout='expanded'] {
+  max-width: none;
+  flex-direction: row;
+}
+
+.app[data-layout='expanded'] .main {
+  flex: none;
+  width: clamp(340px, 34vw, 440px);
+  border-right: var(--stroke) solid var(--ink);
+}
+
+.app[data-layout='expanded'][data-pane='single'] .main {
+  flex: 1 1 auto;
+  width: auto;
+  max-width: 760px;
+  margin: 0 auto;
+  border-right: 0;
+}
+
+html[data-layout='medium'] .sheet {
+  max-width: 640px;
+}
+
+/* 横屏弹层改成居中对话框，而不是从底部升起的手机抽屉 */
+html[data-layout='expanded'] .sheet {
+  left: 50%;
+  right: auto;
+  top: 50%;
+  bottom: auto;
+  width: min(560px, calc(100vw - 96px));
+  max-width: 560px;
+  max-height: min(86dvh, 940px);
+  margin: 0;
+  border: var(--stroke) solid var(--ink);
+  border-radius: var(--r-frame);
+  transform: translate(-50%, -50%);
+  animation: dialog-in var(--dur-base) var(--ease-out) both;
+}
+
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+/* ---------- 左侧竖向导航 ---------- */
+
+.nav-rail {
+  flex: none;
+  width: 92px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 8px 18px;
+  overflow-y: auto;
+  background: var(--paper-card);
+  border-right: var(--stroke) solid var(--ink);
+}
+
+.nav-rail-brand {
+  padding: 2px 0 8px;
+  font-family: var(--font-hand);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-align: center;
+  color: var(--ink);
+}
+
+.nav-rail-new {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: 56px;
+  border: var(--stroke) solid var(--ink);
+  border-radius: var(--r-ctl);
+  background: var(--btn);
+  color: var(--btn-text);
+  font-family: var(--font-hand);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  box-shadow: var(--shadow-pop);
+  filter: url(#rough-sm);
+}
+
+.nav-rail-new-icon {
+  width: 20px;
+  height: 20px;
+}
+
+.nav-rail-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.nav-rail-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 9px 2px;
+  border: 0;
+  border-radius: var(--r-ctl);
+  background: none;
+  color: var(--pencil);
+  font-family: var(--font-hand);
+  font-size: 11px;
+  line-height: 1.1;
+  transition: color var(--dur-fast) linear, background-color var(--dur-fast) linear;
+}
+
+.nav-rail-tab.active {
+  color: var(--ink);
+  background: var(--marker-blue);
+  font-weight: 600;
+  box-shadow: var(--shadow-pop);
+}
+
+.nav-rail-icon {
+  width: 20px;
+  height: 20px;
+}
+
+/* ---------- 右侧详情 / 今日概览 ---------- */
+
+.side-pane {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 24px 28px 40px;
+}
+
+.pane-card {
+  position: relative;
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 22px 24px 26px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+/* 和列表卡片同一套手绘框：伪元素负责抖边，内容保持清晰 */
+.pane-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--paper-card);
+  border: var(--stroke) solid var(--ink);
+  border-radius: var(--r-frame);
+  box-shadow: var(--shadow-card);
+  filter: url(#rough);
+}
+
+.pane-card > * {
+  position: relative;
+}
+
+.pane-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1.5px dashed var(--rule);
+}
+
+.pane-sub {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--pencil);
+}
+
+.pane-edit {
+  flex: none;
+  width: auto;
+  height: 42px;
+  padding: 0 20px;
+  font-size: 14px;
+}
+
+.pane-detail .detail-view-body {
+  padding-top: 0;
+}
+
+/* 今日概览：卡片 + 底部一句，整块占满右侧高度 */
+.overview-wrap {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.overview-wrap > .pane-card {
+  flex: none;
+}
+
+.ov-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ov-year {
+  font-family: var(--font-hand);
+  font-size: 13px;
+  color: var(--pencil);
+}
+
+.overview .ov-date {
+  margin: 4px 0 0;
+  font-family: var(--font-hand);
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink);
+}
+
+.ov-weekday {
+  margin-left: 6px;
+  font-size: 15px;
+  font-weight: 400;
+  color: var(--ink-soft);
+}
+
+.ov-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.ov-stat {
+  position: relative;
+  padding: 12px 8px 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.ov-stat::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--paper);
+  border: 1.5px solid var(--ink);
+  border-radius: var(--r-ctl);
+  box-shadow: var(--shadow-pop);
+  filter: url(#rough-sm);
+  transition: background-color var(--dur-fast) linear;
+}
+
+.ov-stat > * {
+  position: relative;
+}
+
+.ov-stat:hover::before,
+.ov-stat:focus-visible::before {
+  background: var(--marker-yellow);
+}
+
+.ov-stat b {
+  display: block;
+  font-family: var(--font-hand);
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.1;
+  color: var(--ink);
+}
+
+.ov-stat span {
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+/* 最近 5 周完成方格：7 列（周一到周日）× 5 行 */
+.heatmap {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1.5px dashed var(--rule);
+}
+
+.heatmap-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.heatmap-title {
+  font-family: var(--font-hand);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ink-soft);
+}
+
+.heatmap-total {
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.heatmap-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 30px));
+  justify-content: center;
+  gap: 5px;
+  margin-top: 10px;
+  font-size: 10.5px;
+  color: var(--pencil);
+  text-align: center;
+}
+
+.heatmap-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 30px));
+  justify-content: center;
+  gap: 5px;
+  margin-top: 4px;
+}
+
+.heatmap-cell {
+  width: 100%;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 1.3px solid var(--ink);
+  border-radius: 3px 2px 4px 2px;
+  background: var(--paper);
+  transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) linear;
+}
+
+.heatmap-cell.lv-1 {
+  background: color-mix(in srgb, var(--marker-yellow) 28%, var(--paper));
+}
+
+.heatmap-cell.lv-2 {
+  background: color-mix(in srgb, var(--marker-yellow) 52%, var(--paper));
+}
+
+.heatmap-cell.lv-3 {
+  background: color-mix(in srgb, var(--marker-yellow) 76%, var(--paper));
+}
+
+.heatmap-cell.lv-4 {
+  background: var(--btn-active);
+}
+
+.heatmap-cell.is-future {
+  border-style: dashed;
+  opacity: 0.35;
+}
+
+.heatmap-cell.is-picked {
+  outline: 2px solid var(--focus-color);
+  outline-offset: 1px;
+}
+
+button.heatmap-cell:hover {
+  transform: translateY(-1px);
+}
+
+.heatmap-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+  font-size: 11.5px;
+  color: var(--pencil);
+}
+
+.heatmap-legend {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 8px;
+  font-size: 10.5px;
+  color: var(--pencil);
+}
+
+.heatmap-legend .heatmap-cell {
+  display: block;
+  width: 10px;
+  height: 10px;
+  aspect-ratio: auto;
+  border-width: 1px;
+}
+
+/* 今日一句：无边框、满墨色 + 纸色光晕，直接铺在背景上 */
+.quote-block {
+  width: 100%;
+  max-width: 520px;
+  margin-top: auto;
+  margin-inline: auto;
+  padding: 28px 12px 10px;
+  text-align: center;
+}
+
+.quote-text {
+  margin: 0;
+  font-family: 'QuoteHand', var(--font-hand);
+  font-size: 18.5px;
+  line-height: 1.9;
+  color: var(--ink);
+  cursor: pointer;
+  text-shadow: 0 0 12px var(--paper), 0 0 3px var(--paper);
+  animation: quote-in 600ms var(--ease-out) both;
+}
+
+.quote-text[data-lang='en'] {
+  font-size: 18px;
+  letter-spacing: 0.01em;
+}
+
+.quote-source {
+  margin-top: 10px;
+  font-family: 'QuoteHand', var(--font-hand);
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  text-shadow: 0 0 8px var(--paper);
+}
+
+@keyframes quote-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .quote-text {
+    animation: none;
+  }
+}
+
+/* 点概览数字跳转后，目标分区闪一下 */
+.jump-flash {
+  animation: jump-flash 1.4s var(--ease-out);
+}
+
+@keyframes jump-flash {
+  0%,
+  100% {
+    background-color: transparent;
+  }
+  22% {
+    background-color: var(--band-yellow);
+  }
+}
+
+/* 平板设置页：横屏、竖屏各一个独立槽位 */
+.bg-slots {
+  display: grid;
+  gap: 14px;
+}
+
+.bg-slot {
+  padding: 12px;
+  border: 1.5px dashed var(--rule);
+  border-radius: var(--r-ctl);
+}
+
+.bg-slot-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.bg-slot-name {
+  font-family: var(--font-hand);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.bg-slot-empty {
+  width: 100%;
+  min-height: 84px;
+  margin-top: 10px;
+  border: 1.5px dashed var(--rule);
+  border-radius: var(--r-ctl);
+  background: transparent;
+  color: var(--pencil);
+  font-family: var(--font-hand);
+  font-size: 13px;
+}
+
+.bg-slot .bg-preview {
+  margin-top: 10px;
+}
+
+.bg-preview-wide {
+  width: 280px;
+  max-width: 100%;
+  aspect-ratio: 16 / 10;
+}
+
+.bg-preview-tall {
+  width: 120px;
+  aspect-ratio: 3 / 4;
+}
+
+.bg-slot .settings-hint {
+  margin-top: 8px;
+}
+
+
+/* 页头小手绘日历：竖屏/手机上打开今日概览 */
+.overview-toggle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--r-ctl);
+  background: var(--paper-card);
+  color: var(--ink);
+  box-shadow: var(--shadow-pop);
+  filter: url(#rough-sm);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--dur-fast) linear;
+}
+
+.overview-toggle svg {
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+
+.overview-toggle.active {
+  background: var(--marker-yellow);
+}
+
+/* 触摸设备上 tap 会把 :hover 粘住，只在真正支持悬停的设备上给悬停色 */
+@media (hover: hover) {
+  .overview-toggle:hover {
+    background: var(--marker-yellow);
+  }
+}
+
+/* 竖屏/手机里展开的概览：不占满高度，引语跟在卡片后 */
+.overview-inline {
+  min-height: 0;
+  margin-top: 22px;
+}
+
+.overview-inline .quote-block {
+  margin-top: 28px;
+  padding-bottom: 10px;
 }

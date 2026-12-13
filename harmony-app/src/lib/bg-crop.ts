@@ -51,6 +51,18 @@ export function clampCropZoom(zoom: number): number {
   return Math.min(MAX_CROP_ZOOM, Math.max(MIN_CROP_ZOOM, zoom));
 }
 
+/**
+ * 由应用区域宽高得到横屏、竖屏两个取景框的宽高比。
+ * 用长边/短边而不是写死 16:10，平板、分屏、自由窗口都能通用。
+ */
+export function displayAspects(width: number, height: number): { wide: number; tall: number } {
+  const w = Number.isFinite(width) && width > 0 ? width : 1;
+  const h = Number.isFinite(height) && height > 0 ? height : 1;
+  const long = Math.max(w, h);
+  const short = Math.min(w, h);
+  return { wide: long / short, tall: short / long };
+}
+
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
