@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 import {
   WEEKDAY_CN,
   addDays,
@@ -15,6 +16,7 @@ import { urgencyOf } from '../lib/urgency';
 import { BandGroups } from './Bands';
 import { ClearCompleted } from './ClearCompleted';
 import { ListRow, withReminder } from './ListRow';
+import { OverviewToggle } from './OverviewToggle';
 import { ThemeToggle } from './ThemeToggle';
 import type { Schedule } from '../types';
 
@@ -34,6 +36,11 @@ interface Props {
   loading: boolean;
   /** 从通知点进来时要高亮的那条日程 */
   flashId?: string | null;
+  /** 竖屏/手机：在页内展开今日概览 */
+  overviewOpen?: boolean;
+  showOverviewToggle?: boolean;
+  onToggleOverview?: () => void;
+  overviewContent?: ReactNode;
 }
 
 function dateBlock(startDate: string) {
@@ -63,6 +70,10 @@ export function AllView({
   onNew,
   loading,
   flashId,
+  overviewOpen = false,
+  showOverviewToggle = false,
+  onToggleOverview,
+  overviewContent = null,
 }: Props) {
   // 从通知进来：把高亮的那一行滚到屏幕中间。
   // 冷启动时 IndexedDB 列表可能晚于首帧，等 loading 结束、列表长度变化后再滚一次；
@@ -208,11 +219,20 @@ export function AllView({
         </div>
         <h1 className="head-title">全部日程</h1>
         <div className="head-sub">
-          待办 {openTotal} 条 · 已完成 {completed.length} 条
+          <span>
+            待办 {openTotal} 条 · 已完成 {completed.length} 条
+          </span>
+          {showOverviewToggle ? (
+            <OverviewToggle open={overviewOpen} onToggle={onToggleOverview ?? (() => {})} />
+          ) : null}
         </div>
         <div className="head-rule" />
       </header>
 
+      {overviewOpen ? (
+        overviewContent
+      ) : (
+        <>
       <div className="tabs" role="tablist">
         <button
           type="button"
@@ -307,7 +327,7 @@ export function AllView({
         </div>
       ) : (
         <section className="zone">
-          <div className="zone-head">
+          <div className="zone-head" data-jump="all-completed">
             <span className="zone-name">已完成</span>
             <div className="zone-head-tools">
               <span className="zone-note">按完成时间排序</span>
@@ -316,6 +336,8 @@ export function AllView({
           </div>
           <div className="list">{filteredCompleted.map(renderCompletedRow)}</div>
         </section>
+      )}
+        </>
       )}
     </>
   );

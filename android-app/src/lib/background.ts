@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 
 const IMAGE_KEY = 'quick-do-bg-image';
+/** 平板横屏用的宽幅图；手机只存上面那张 */
+const WIDE_KEY = 'quick-do-bg-wide';
 const TUNING_KEY = 'quick-do-bg-settings';
 
 export const DEFAULT_BG_BLUR = 12;
@@ -9,7 +11,10 @@ export const MAX_BG_BLUR = 24;
 export const MAX_BG_VEIL = 80;
 
 export interface BackgroundSettings {
+  /** 竖屏（也是手机唯一的）背景图 */
   image: string | null;
+  /** 平板横屏背景图；没有就退回 image */
+  wide: string | null;
   /** 虚化半径 px */
   blur: number;
   /** 纸色遮罩百分比，越大文字越清楚 */
@@ -21,12 +26,8 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 export function readBackground(): BackgroundSettings {
-  let image: string | null = null;
-  try {
-    image = localStorage.getItem(IMAGE_KEY);
-  } catch {
-    image = null;
-  }
+  const image = readStoredImage(IMAGE_KEY);
+  const wide = readStoredImage(WIDE_KEY);
   let blur = DEFAULT_BG_BLUR;
   let veil = DEFAULT_BG_VEIL;
   try {
@@ -43,21 +44,33 @@ export function readBackground(): BackgroundSettings {
   } catch {
     /* 用默认值 */
   }
-  return { image, blur, veil };
+  return { image, wide, blur, veil };
+}
+
+function readStoredImage(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
 }
 
 export function applyBackground(settings: BackgroundSettings): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
-  if (!settings.image) {
+  const tall = settings.image ?? settings.wide;
+  const wide = settings.wide ?? settings.image;
+  if (!tall && !wide) {
     delete root.dataset.bg;
-    root.style.removeProperty('--custom-bg-image');
+    root.style.removeProperty('--custom-bg-tall');
+    root.style.removeProperty('--custom-bg-wide');
     root.style.removeProperty('--custom-bg-blur');
     root.style.removeProperty('--custom-bg-veil');
     return;
   }
   root.dataset.bg = 'custom';
-  root.style.setProperty('--custom-bg-image', `url("${settings.image}")`);
+  if (tall) root.style.setProperty('--custom-bg-tall', `url("${tall}")`);
+  if (wide) root.style.setProperty('--custom-bg-wide', `url("${wide}")`);
   root.style.setProperty('--custom-bg-blur', `${settings.blur}px`);
   root.style.setProperty('--custom-bg-veil', String(settings.veil / 100));
 }
@@ -71,9 +84,17 @@ function writeTuning(blur: number, veil: number): void {
 }
 
 function writeImage(image: string | null): void {
+  writeStoredImage(IMAGE_KEY, image);
+}
+
+function writeWide(wide: string | null): void {
+  writeStoredImage(WIDE_KEY, wide);
+}
+
+function writeStoredImage(key: string, image: string | null): void {
   try {
-    if (image) localStorage.setItem(IMAGE_KEY, image);
-    else localStorage.removeItem(IMAGE_KEY);
+    if (image) localStorage.setItem(key, image);
+    else localStorage.removeItem(key);
   } catch {
     throw new Error('背景图太大，浏览器放不下，换一张小一点的试试');
   }
@@ -88,8 +109,30 @@ export function useBackground() {
 
   const chooseImage = useCallback((image: string) => {
     writeImage(image);
+    // 手机的单图模式不保留旧的横屏图，避免旋转时串图
+    writeWide(null);
     setSettings((current) => {
-      const next = { ...current, image };
+      const next = { ...current, image, wide: null };
+      applyBackground(next);
+      return next;
+    });
+  }, []);
+
+  /** 平板：只换竖屏那张，横屏那张保留 */
+  const chooseTall = useCallback((tall: string) => {
+    writeImage(tall);
+    setSettings((current) => {
+      const next = { ...current, image: tall };
+      applyBackground(next);
+      return next;
+    });
+  }, []);
+
+  /** 平板：只换横屏那张，竖屏那张保留 */
+  const chooseWide = useCallback((wide: string) => {
+    writeWide(wide);
+    setSettings((current) => {
+      const next = { ...current, wide };
       applyBackground(next);
       return next;
     });
@@ -97,8 +140,9 @@ export function useBackground() {
 
   const removeImage = useCallback(() => {
     writeImage(null);
+    writeWide(null);
     setSettings((current) => {
-      const next = { ...current, image: null };
+      const next = { ...current, image: null, wide: null };
       applyBackground(next);
       return next;
     });
@@ -124,5 +168,5 @@ export function useBackground() {
     });
   }, []);
 
-  return { ...settings, chooseImage, removeImage, setBlur, setVeil };
+  return { ...settings, chooseImage, chooseTall, chooseWide, removeImage, setBlur, setVeil };
 }

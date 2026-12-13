@@ -1,11 +1,15 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { cropGeometry, outputEdge, renderCrop } from '../lib/bg-crop';
+import { cropGeometry, displayAspects, outputEdge, renderCrop } from '../lib/bg-crop';
 import type { CropInput } from '../lib/bg-crop';
+
+export type CropTarget = 'wide' | 'tall';
 
 interface Props {
   /** 刚选的图片（object URL） */
   src: string;
+  /** 这次裁的是横屏还是竖屏背景 */
+  target: CropTarget;
   /** 确认后交出的 data URL；写存储失败时要 throw，组件会压一档再试 */
   onPick: (dataUrl: string) => Promise<void>;
   onCancel: () => void;
@@ -13,14 +17,14 @@ interface Props {
 
 /** 预览框最多占屏幕的比例 */
 const MAX_FRAME_W_RATIO = 0.9;
-const MAX_FRAME_H_RATIO = 0.6;
-const MAX_FRAME_W = 420;
+const MAX_FRAME_H_RATIO = 0.56;
+const MAX_FRAME_W = 560;
 
 /**
- * 选完背景图后的裁剪界面：拖动选位置、滑块缩放，确认后按「屏幕物理像素」
- * 把这一块渲染成 JPEG 存下来，所以显示出来是清晰的、而且不会自动居中裁。
+ * 选完背景图后的裁剪界面：拖动选位置、滑块缩放，确认后按目标方向的屏幕
+ * 物理像素把这一块渲染成 JPEG 存下来。横屏、竖屏各走一次，互不影响。
  */
-export function BackgroundCropper({ src, onPick, onCancel }: Props) {
+export function BackgroundCropper({ src, target, onPick, onCancel }: Props) {
   const [image, setImage] = useState<HTMLImageElement | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -59,20 +63,19 @@ export function BackgroundCropper({ src, onPick, onCancel }: Props) {
     };
   }, [src]);
 
-  // 预览框跟应用列同宽高比，塞进屏幕中间
+  // 预览框按目标方向的宽高比塞进屏幕中间
   useLayoutEffect(() => {
     const measure = () => {
       const app = document.querySelector('.app');
       const rect = app?.getBoundingClientRect();
-      const aspect =
-        rect && rect.width > 0 && rect.height > 0
-          ? rect.width / rect.height
-          : window.innerWidth / window.innerHeight;
+      const appWidth = rect && rect.width > 0 ? rect.width : window.innerWidth;
+      const appHeight = rect && rect.height > 0 ? rect.height : window.innerHeight;
       if (rect && rect.width > 0 && rect.height > 0) {
         setAppSize({ width: rect.width, height: rect.height });
       } else {
         setAppSize({ width: window.innerWidth, height: window.innerHeight });
       }
+      const aspect = displayAspects(appWidth, appHeight)[target];
       const availW = Math.min(window.innerWidth * MAX_FRAME_W_RATIO, MAX_FRAME_W);
       const availH = window.innerHeight * MAX_FRAME_H_RATIO;
       let width = availW;
@@ -86,7 +89,7 @@ export function BackgroundCropper({ src, onPick, onCancel }: Props) {
     measure();
     window.addEventListener('resize', measure);
     return () => window.removeEventListener('resize', measure);
-  }, []);
+  }, [target]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -156,8 +159,8 @@ export function BackgroundCropper({ src, onPick, onCancel }: Props) {
     };
     // 分辨率按背景实际区域算（一屏物理像素），预览框小也不影响清晰度
     const edge = outputEdge(
-      appSize.width || frame.width,
-      appSize.height || frame.height,
+      Math.max(appSize.width, appSize.height) || frame.width,
+      Math.min(appSize.width, appSize.height) || frame.height,
       window.devicePixelRatio,
     );
     try {
@@ -182,7 +185,7 @@ export function BackgroundCropper({ src, onPick, onCancel }: Props) {
   return createPortal(
     <div className="bgcrop" role="dialog" aria-modal="true" aria-label="选择背景区域">
       <div className="bgcrop-head">
-        <span className="bgcrop-title">选择要显示的部分</span>
+        <span className="bgcrop-title">{target === 'wide' ? '横屏背景' : '竖屏背景'}</span>
         <button
           type="button"
           className="bgcrop-close"
@@ -235,7 +238,11 @@ export function BackgroundCropper({ src, onPick, onCancel }: Props) {
             onChange={(event) => setZoom(Number(event.target.value))}
           />
         </label>
-        <p className="bgcrop-hint">拖动图片选择要显示的部分，滑块放大缩小。</p>
+        <p className="bgcrop-hint">
+          {target === 'wide'
+            ? '拖动图片，选择平板横屏时要显示的部分。'
+            : '拖动图片，选择竖屏时要显示的部分。'}
+        </p>
         {error ? (
           <p className="bgcrop-err" role="alert">
             {error}
