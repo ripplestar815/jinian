@@ -31,14 +31,17 @@
 
           // 自定义背景也赶在首屏前挂上，避免先闪一下默认纸面
           var bgImage = localStorage.getItem('quick-do-bg-image');
-          if (bgImage) {
+          var bgWide = localStorage.getItem('quick-do-bg-wide');
+          if (bgImage || bgWide) {
             var bg = {};
             try {
               bg = JSON.parse(localStorage.getItem('quick-do-bg-settings') || '{}') || {};
             } catch (e2) {}
             var root = document.documentElement;
             root.dataset.bg = 'custom';
-            root.style.setProperty('--custom-bg-image', 'url("' + bgImage + '")');
+            root.dataset.bgView = window.innerWidth > window.innerHeight ? 'wide' : 'tall';
+            root.style.setProperty('--custom-bg-tall', 'url("' + (bgImage || bgWide) + '")');
+            root.style.setProperty('--custom-bg-wide', 'url("' + (bgWide || bgImage) + '")');
             root.style.setProperty(
               '--custom-bg-blur',
               (typeof bg.blur === 'number' ? bg.blur : 12) + 'px',
@@ -48,6 +51,11 @@
               String((typeof bg.veil === 'number' ? bg.veil : 58) / 100),
             );
           }
+
+          // 布局断点先定好，平板首帧不走手机窄列
+          var w = window.innerWidth;
+          document.documentElement.dataset.layout =
+            w >= 840 ? 'expanded' : w >= 600 ? 'medium' : 'compact';
         } catch (e) {}
       })();
     </script>

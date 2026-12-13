@@ -4,6 +4,7 @@ import App from './App';
 import { PrivacyGate } from './components/PrivacyGate';
 import { applyBackground, readBackground } from './lib/background';
 import { hasConsent, recordConsent } from './lib/consent';
+import { layoutModeOf } from './lib/layout';
 import { POLICY_VERSION } from './lib/privacy';
 import { isNativePlatform } from './lib/platform/env';
 import { exitApp } from './lib/platform/native';
@@ -19,6 +20,11 @@ import './styles.css';
  * 自定义背景是用户内容，要等同意之后再读。
  */
 applyTheme(initialTheme());
+
+// 首帧就按窗口宽度摆好布局和壁纸方向，避免平板先闪一下手机窄列
+document.documentElement.dataset.layout = layoutModeOf(window.innerWidth);
+document.documentElement.dataset.bgView =
+  window.innerWidth > window.innerHeight ? 'wide' : 'tall';
 
 /** 已同意过的老用户走原来的快速路径：先铺背景再挂载，避免闪一下 */
 const initialConsent = hasConsent(POLICY_VERSION);

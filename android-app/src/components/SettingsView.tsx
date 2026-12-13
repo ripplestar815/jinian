@@ -6,6 +6,7 @@ import {
   useBackground,
 } from '../lib/background';
 import { BackgroundCropper } from './BackgroundCropper';
+import type { CropTarget } from './BackgroundCropper';
 import { PrivacyPolicyText } from './PrivacyPolicyText';
 import { useTheme } from '../lib/theme';
 import type { ThemePreference } from '../lib/theme';
@@ -49,6 +50,8 @@ interface Props {
   notifyEnabled: boolean;
   /** 每日提醒时间，新建日程的默认值 */
   notifyTime: string;
+  /** 平板：横屏和竖屏各裁一张背景；手机仍是一张 */
+  dualWallpaper: boolean;
   onChangeNotifyEnabled: (next: boolean) => void;
   onChangeNotifyTime: (time: string) => void;
   onRequestNotification: () => Promise<boolean>;
@@ -71,6 +74,7 @@ export function SettingsView({
   reminders,
   notifyEnabled,
   notifyTime,
+  dualWallpaper,
   onChangeNotifyEnabled,
   onChangeNotifyTime,
   onRequestNotification,
@@ -78,9 +82,13 @@ export function SettingsView({
 }: Props) {
   const { preference, setPreference } = useTheme();
   const { scale: fontScale, setScale: setFontScale } = useFontScale();
-  const { image, blur, veil, chooseImage, removeImage, setBlur, setVeil } = useBackground();
+  const { image, wide, blur, veil, chooseImage, chooseTall, chooseWide, removeImage, setBlur, setVeil } =
+    useBackground();
   const bgFileRef = useRef<HTMLInputElement | null>(null);
   const restoreRef = useRef<HTMLInputElement | null>(null);
+  /** 这次要换的是横屏还是竖屏背景 */
+  const [bgTarget, setBgTarget] = useState<CropTarget>('tall');
+  const bgTargetRef = useRef<CropTarget>('tall');
   /** 选完图先进裁剪界面（object URL），确认后才写进背景 */
   const [bgCropSrc, setBgCropSrc] = useState<string | null>(null);
   const [bgError, setBgError] = useState<string | null>(null);
@@ -180,6 +188,13 @@ export function SettingsView({
     setBgCropSrc(URL.createObjectURL(file));
   }
 
+  /** 先记住这次点的是横屏还是竖屏，再打开系统选图 */
+  function pickBackground(target: CropTarget) {
+    bgTargetRef.current = target;
+    setBgTarget(target);
+    bgFileRef.current?.click();
+  }
+
   function closeCrop() {
     setBgCropSrc((current) => {
       if (current) URL.revokeObjectURL(current);
@@ -189,7 +204,9 @@ export function SettingsView({
 
   /** 裁剪界面确认：写存储可能因为配额失败，会从裁剪界面降档重试一次 */
   async function saveCrop(dataUrl: string) {
-    chooseImage(dataUrl);
+    if (!dualWallpaper) chooseImage(dataUrl);
+    else if (bgTargetRef.current === 'wide') chooseWide(dataUrl);
+    else chooseTall(dataUrl);
     closeCrop();
   }
 
@@ -277,21 +294,116 @@ export function SettingsView({
       <section className="zone">
         <div className="zone-head">
           <span className="zone-name">背景</span>
-          <span className="zone-note">{image ? '自定义图片' : '默认点阵纸'}</span>
+          <span className="zone-note">{image || wide ? '自定义图片' : '默认点阵纸'}</span>
         </div>
         <div className="settings-block">
-          {image ? (
+          {dualWallpaper ? (
+            <>
+              <div className="bg-slots">
+                <section className="bg-slot">
+                  <div className="bg-slot-head">
+                    <span className="bg-slot-name">横屏</span>
+                    <button
+                      type="button"
+                      className="chip"
+                      onClick={() => pickBackground('wide')}
+                    >
+                      {wide ? '更换' : '选择图片'}
+                    </button>
+                  </div>
+                  {wide ? (
+                    <div className="bg-preview bg-preview-wide">
+                      <img src={wide} alt="横屏背景预览" />
+                      <span className="bg-preview-veil" aria-hidden="true" />
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="bg-slot-empty"
+                      onClick={() => pickBackground('wide')}
+                    >
+                      未设置
+                    </button>
+                  )}
+                  {!wide && image ? <p className="settings-hint">暂用竖屏那张</p> : null}
+                </section>
+
+                <section className="bg-slot">
+                  <div className="bg-slot-head">
+                    <span className="bg-slot-name">竖屏</span>
+                    <button
+                      type="button"
+                      className="chip"
+                      onClick={() => pickBackground('tall')}
+                    >
+                      {image ? '更换' : '选择图片'}
+                    </button>
+                  </div>
+                  {image ? (
+                    <div className="bg-preview bg-preview-tall">
+                      <img src={image} alt="竖屏背景预览" />
+                      <span className="bg-preview-veil" aria-hidden="true" />
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="bg-slot-empty"
+                      onClick={() => pickBackground('tall')}
+                    >
+                      未设置
+                    </button>
+                  )}
+                  {!image && wide ? <p className="settings-hint">暂用横屏那张</p> : null}
+                </section>
+              </div>
+
+              {image || wide ? (
+                <>
+                  <label className="settings-slider">
+                    <span>
+                      虚化 <b>{blur}px</b>
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={MAX_BG_BLUR}
+                      step={1}
+                      value={blur}
+                      onChange={(event) => setBlur(Number(event.target.value))}
+                    />
+                  </label>
+                  <label className="settings-slider">
+                    <span>
+                      遮罩 <b>{veil}%</b>
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={MAX_BG_VEIL}
+                      step={2}
+                      value={veil}
+                      onChange={(event) => setVeil(Number(event.target.value))}
+                    />
+                  </label>
+                  <div className="settings-actions">
+                    <button type="button" className="btn-plain" onClick={resetBackground}>
+                      恢复默认
+                    </button>
+                  </div>
+                  <p className="settings-hint">横屏、竖屏各一张，只在本机，不进备份。</p>
+                </>
+              ) : (
+                <p className="settings-hint">不选就是默认点阵纸；两个方向可以各选一张。</p>
+              )}
+            </>
+          ) : image ? (
             <>
               <div className="bg-preview">
                 <img src={image} alt="当前背景预览" />
                 <span className="bg-preview-veil" aria-hidden="true" />
               </div>
               <div className="settings-actions">
-                <button
-                  type="button"
-                  className="chip"
-                  onClick={() => bgFileRef.current?.click()}
-                >
+                <button type="button" className="chip" onClick={() => pickBackground('tall')}>
                   更换图片
                 </button>
                 <button type="button" className="btn-plain" onClick={resetBackground}>
@@ -324,23 +436,19 @@ export function SettingsView({
                   onChange={(event) => setVeil(Number(event.target.value))}
                 />
               </label>
-              <p className="settings-hint">
-                图片只存本机，不进备份。
-              </p>
+              <p className="settings-hint">图片只存本机，不进备份。</p>
             </>
           ) : (
             <>
               <button
                 type="button"
                 className="photo-pick bg-pick"
-                onClick={() => bgFileRef.current?.click()}
+                onClick={() => pickBackground('tall')}
               >
                 <MomentsIcon className="photo-pick-icon" />
                 <span>从相册选择背景图</span>
               </button>
-              <p className="settings-hint">
-                不选就是默认点阵纸。
-              </p>
+              <p className="settings-hint">不选就是默认点阵纸。</p>
             </>
           )}
           <input
@@ -565,6 +673,10 @@ export function SettingsView({
             <span>同步</span>
             <span className="settings-value">单机 · 不联网</span>
           </div>
+          <div className="settings-row">
+            <span>今日一句字体</span>
+            <span className="settings-value">霞鹜文楷 Lite · OFL</span>
+          </div>
           <button
             type="button"
             className="btn-ghost"
@@ -588,7 +700,12 @@ export function SettingsView({
       </section>
 
       {bgCropSrc ? (
-        <BackgroundCropper src={bgCropSrc} onPick={saveCrop} onCancel={closeCrop} />
+        <BackgroundCropper
+          src={bgCropSrc}
+          target={bgTarget}
+          onPick={saveCrop}
+          onCancel={closeCrop}
+        />
       ) : null}
     </>
   );

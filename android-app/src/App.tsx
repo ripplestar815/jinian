@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BottomNav } from './components/BottomNav';
 import type { View } from './components/BottomNav';
+import { NavRail } from './components/NavRail';
+import { TodayOverview } from './components/TodayOverview';
+import { SchedulePane } from './components/SchedulePane';
 import { TodayView } from './components/TodayView';
 import { AllView } from './components/AllView';
 import { MemoView } from './components/MemoView';
@@ -23,7 +26,7 @@ import {
   isOverdueOn,
   isPendingOn,
 } from './lib/completion';
-import { endDateOf, isActiveOn, toISO } from './lib/date';
+import { addDays, endDateOf, isActiveOn, startOfWeek, toISO } from './lib/date';
 import { isNativePlatform } from './lib/platform/env';
 import {
   requestNativeNotificationPermission,
@@ -51,6 +54,13 @@ import {
 } from './lib/backup';
 import type { BackupPayload, RestorePlan } from './lib/backup';
 import { readBackground } from './lib/background';
+import { useLayoutMode } from './lib/layout';
+import {
+  dailyCompletionCounts,
+  heatmapGridOf,
+  streakOf,
+  totalOf,
+} from './lib/stats';
 import { getDeviceId, getDeviceName } from './lib/device';
 import { readPreference } from './lib/theme';
 import { loadTrash, purgeExpired } from './lib/trash';
@@ -66,7 +76,7 @@ import type { Memo, Moment, RecordEntry, RecordSection, Schedule } from './types
 import { useOverscroll } from './hooks/useOverscroll';
 
 type SheetState =
-  | { kind: 'schedule'; initial: Schedule | null; prefill?: string }
+  | { kind: 'schedule'; initial: Schedule | null; prefill?: string; edit?: boolean }
   | { kind: 'memo'; initial: Memo | null; prefill?: { title: string; body: string } }
   | { kind: 'moment'; initial: Moment | null }
   | { kind: 'record-section'; initial: RecordSection | null }
@@ -120,6 +130,12 @@ export default function App() {
   } = useAppData();
 
   const [view, setView] = useState<View>('today');
+  const layout = useLayoutMode();
+  const expanded = layout === 'expanded';
+  /** 平板横屏右侧栏选中的日程；手机与平板竖屏仍走弹层 */
+  const [selectedScheduleId, setSelectedScheduleId] = useState<string | null>(null);
+  /** 竖屏/手机上临时展开今日概览 */
+  const [overviewOpen, setOverviewOpen] = useState(false);
   const viewRef = useRef<View>(view);
   /** 点通知进来时这条日程该落在哪个视图：今天有就今天，否则去「全部」 */
   const launchViewRef = useRef<(id: string) => View>(() => 'today');
@@ -135,6 +151,13 @@ export default function App() {
   const [sheet, setSheet] = useState<SheetState | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [trashCount, setTrashCount] = useState(0);
+  /** 回收站里的日程也参与「最近 5 周」统计（30 天内还在） */
+  const [trashSchedules, setTrashSchedules] = useState<Schedule[]>([]);
+  /** 点今日概览的三个数字后，滚到对应分区并闪一下 */
+  const [jump, setJump] = useState<{
+    target: 'pending' | 'completed' | 'expired';
+    nonce: number;
+  } | null>(null);
   /** 从通知点进来时高亮的那条日程；几秒后自动清空 */
   const [flashId, setFlashId] = useState<string | null>(null);
   const [restoreBusy, setRestoreBusy] = useState(false);
@@ -287,6 +310,11 @@ export default function App() {
       await purgeExpired();
       const list = await loadTrash();
       setTrashCount(list.length);
+      setTrashSchedules(
+        list
+          .filter((entry) => entry.kind === 'schedule')
+          .map((entry) => entry.record as Schedule),
+      );
     } catch {
       /* 读不到就不显示计数，不影响主流程 */
     }
@@ -344,6 +372,7 @@ export default function App() {
         scrolls.current[view] = mainRef.current.scrollTop;
       }
       setSectionId(null);
+      setSelectedScheduleId(null);
       setView(next);
     },
     [view, sectionId, closeSection],
@@ -389,6 +418,11 @@ export default function App() {
     const timer = window.setTimeout(() => setFlashId(null), 3000);
     return () => window.clearTimeout(timer);
   }, [flashId]);
+
+  // 平板横屏：点通知进来直接选中右侧预览
+  useEffect(() => {
+    if (expanded && flashId) setSelectedScheduleId(flashId);
+  }, [expanded, flashId]);
 
   useLayoutEffect(() => {
     const el = mainRef.current;
@@ -438,6 +472,37 @@ export default function App() {
     return { todayItems, upcoming, expired, completed, completedToday };
   }, [schedules, today]);
 
+  const selectedSchedule = useMemo(
+    () =>
+      selectedScheduleId
+        ? schedules.find((schedule) => schedule.id === selectedScheduleId) ?? null
+        : null,
+    [schedules, selectedScheduleId],
+  );
+
+  // 日程被删除 / 不在当前数据里时，右侧栏回到今日概览
+  useEffect(() => {
+    if (selectedScheduleId && !selectedSchedule) setSelectedScheduleId(null);
+  }, [selectedScheduleId, selectedSchedule]);
+
+  useEffect(() => {
+    if (expanded) setOverviewOpen(false);
+  }, [expanded]);
+
+  /** 最近 5 周完成方格阵：活跃日程 + 回收站里 30 天内的日程 */
+  const overview = useMemo(() => {
+    const all = [...schedules, ...trashSchedules];
+    const monday = startOfWeek(today);
+    const windowCounts = dailyCompletionCounts(all, addDays(monday, -28), addDays(monday, 34));
+    // 连续天数可能比 5 周长，单独用近一年的数据算，避免被窗口截断
+    const fullCounts = dailyCompletionCounts(all, addDays(today, -366), today);
+    return {
+      grid: heatmapGridOf(today, windowCounts),
+      total: totalOf(windowCounts),
+      streak: streakOf(fullCounts, today),
+    };
+  }, [schedules, trashSchedules, today]);
+
   const memoLists = useMemo(() => {
     const openMemos: Memo[] = [];
     const completedMemos: Memo[] = [];
@@ -469,6 +534,68 @@ export default function App() {
     setToast(null);
     setSheet(state);
   }, []);
+
+  /** 点一行日程：平板横屏在右侧看详情，其余情况仍打开弹层 */
+  const openSchedule = useCallback(
+    (schedule: Schedule) => {
+      if (expanded) setSelectedScheduleId(schedule.id);
+      else openSheet({ kind: 'schedule', initial: schedule });
+    },
+    [expanded, openSheet],
+  );
+
+  /** 今日概览三个数字：切到对应视图 / 标签页，并滚到对应分区 */
+  const jumpTo = useCallback(
+    (target: 'pending' | 'completed' | 'expired') => {
+      setSelectedScheduleId(null);
+      setOverviewOpen(false);
+      if (target === 'pending') {
+        setAllTab('open');
+        changeView('today');
+      } else {
+        setAllTab(target === 'completed' ? 'completed' : 'open');
+        changeView('all');
+      }
+      setJump({ target, nonce: Date.now() });
+    },
+    [changeView],
+  );
+
+  const renderOverview = (inline: boolean) => (
+    <TodayOverview
+      today={today}
+      pending={scheduleLists.todayItems.length}
+      completedToday={scheduleLists.completedToday}
+      expired={scheduleLists.expired.length}
+      grid={overview.grid}
+      total={overview.total}
+      streak={overview.streak}
+      onJump={jumpTo}
+      inline={inline}
+    />
+  );
+
+  useEffect(() => {
+    if (!jump || !ready) return;
+    const selector =
+      jump.target === 'pending'
+        ? '[data-jump="today-pending"]'
+        : jump.target === 'completed'
+          ? '[data-jump="all-completed"]'
+          : '[data-band="expired"]';
+    const timer = window.setTimeout(() => {
+      const el = document.querySelector<HTMLElement>(selector);
+      if (!el) {
+        mainRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      } else {
+        el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        el.classList.add('jump-flash');
+        window.setTimeout(() => el.classList.remove('jump-flash'), 1500);
+      }
+      setJump(null);
+    }, 140);
+    return () => window.clearTimeout(timer);
+  }, [jump, view, allTab, ready]);
 
   /** 关面板 */
   const closeSheet = useCallback(() => {
@@ -836,7 +963,12 @@ export default function App() {
   }, [memos, removeMemo]);
 
   return (
-    <div className="app">
+    <div
+      className="app"
+      data-layout={layout}
+      data-pane={expanded && (view === 'today' || view === 'all') ? 'split' : 'single'}
+    >
+      {expanded ? <NavRail view={view} onChange={changeView} onNew={openNew} /> : null}
       <main className="main" ref={mainRef}>
         <div className="view" key={view}>
           {loadError ? <p className="err">{loadError}</p> : null}
@@ -846,13 +978,17 @@ export default function App() {
               schedules={scheduleLists.todayItems}
               completedToday={scheduleLists.completedToday}
               loading={!ready}
-              onOpen={(s) => openSheet({ kind: 'schedule', initial: s })}
+              onOpen={openSchedule}
               onToggleDone={(s) => {
                 if (s.completionMode === 'daily') void toggleDay(s, today);
                 else void toggleDone(s, true);
               }}
               onNew={openNew}
               flashId={flashId}
+              overviewOpen={!expanded && overviewOpen}
+              showOverviewToggle={!expanded}
+              onToggleOverview={() => setOverviewOpen((open) => !open)}
+              overviewContent={renderOverview(true)}
             />
           ) : null}
           {view === 'all' ? (
@@ -864,7 +1000,7 @@ export default function App() {
               tab={allTab}
               onTab={setAllTab}
               loading={!ready}
-              onOpen={(s) => openSheet({ kind: 'schedule', initial: s })}
+              onOpen={openSchedule}
               onToggleOpen={(s) => {
                 if (s.completionMode === 'daily') void toggleDay(s, today);
                 else void toggleDone(s, true);
@@ -873,6 +1009,10 @@ export default function App() {
               onClearCompleted={clearCompletedSchedules}
               onNew={openNew}
               flashId={flashId}
+              overviewOpen={!expanded && overviewOpen}
+              showOverviewToggle={!expanded}
+              onToggleOverview={() => setOverviewOpen((open) => !open)}
+              overviewContent={renderOverview(true)}
             />
           ) : null}
           {view === 'memo' ? (
@@ -944,6 +1084,7 @@ export default function App() {
               reminders={reminderSync}
               notifyEnabled={notifyPrefs.enabled}
               notifyTime={notifyPrefs.time}
+              dualWallpaper={layout !== 'compact'}
               onChangeNotifyEnabled={changeNotifyEnabled}
               onChangeNotifyTime={changeNotifyTime}
               onRequestNotification={requestNotificationPermission}
@@ -953,14 +1094,36 @@ export default function App() {
         </div>
       </main>
 
-      <BottomNav view={view} onChange={changeView} onNew={openNew} />
+      {expanded && (view === 'today' || view === 'all') ? (
+        <aside
+          className="side-pane"
+          key={selectedSchedule?.id ?? 'overview'}
+          aria-label={selectedSchedule ? '日程详情' : '今日概览'}
+        >
+          {selectedSchedule ? (
+            <SchedulePane
+              schedule={selectedSchedule}
+              today={today}
+              reminderNative={isNativePlatform()}
+              onEdit={() =>
+                openSheet({ kind: 'schedule', initial: selectedSchedule, edit: true })
+              }
+            />
+          ) : (
+            renderOverview(false)
+          )}
+        </aside>
+      ) : null}
+
+      {!expanded ? <BottomNav view={view} onChange={changeView} onNew={openNew} /> : null}
 
       {sheet?.kind === 'schedule' ? (
         <ScheduleSheet
-          key={sheet.initial?.id ?? 'create'}
+          key={`${sheet.initial?.id ?? 'create'}:${sheet.edit ? 'edit' : 'view'}`}
           initial={sheet.initial}
           today={today}
           prefill={sheet.prefill}
+          startInEdit={sheet.edit}
           onClose={closeSheet}
           onSaved={handleScheduleSaved}
           onDelete={handleScheduleDelete}

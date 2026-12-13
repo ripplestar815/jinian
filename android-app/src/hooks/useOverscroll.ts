@@ -13,7 +13,7 @@ import {
 } from '../lib/overscroll.ts';
 import type { Edge, ScrollMetrics, SettlingItem } from '../lib/overscroll.ts';
 
-const SELECTOR = '.main, .sheet-body, .policy-box';
+const SELECTOR = '.main, .side-pane, .sheet-body, .policy-box';
 
 function metricsOf(node: HTMLElement): ScrollMetrics {
   return {
