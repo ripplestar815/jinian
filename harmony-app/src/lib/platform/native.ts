@@ -44,7 +44,10 @@ async function callNative(
     | 'openNotificationSetting'
     | 'testReminder'
     | 'takeLaunchIntent'
-    | 'savePhotos',
+    | 'savePhotos'
+    | 'pickMovingPhoto'
+    | 'getMovingPhoto'
+    | 'clearMovingPhoto',
   invoke: (bridge: QuickDoNativeBridge, id: string) => void,
   options: { timeoutMs?: number; timeoutMessage: string },
 ): Promise<{ ok: boolean; message: string }> {
@@ -185,6 +188,88 @@ export async function saveNativePhotos(items: Array<{ name: string; dataUrl: str
   const parsed = parseJson<{ saved?: number }>(message, {});
   const saved = typeof parsed.saved === 'number' ? parsed.saved : 0;
   return { saved, canceled: saved === 0 };
+}
+
+export type DynamicWallpaperSlot = 'tall' | 'wide';
+
+export interface DynamicWallpaperMedia {
+  /** https://app.local/__dynamic/...，由原生从沙箱读取 */
+  videoUrl: string;
+  coverUrl: string;
+}
+
+export interface DynamicWallpaperSet {
+  tall: DynamicWallpaperMedia | null;
+  wide: DynamicWallpaperMedia | null;
+}
+
+function mediaItemOf(value: unknown): DynamicWallpaperMedia | null {
+  if (!value || typeof value !== 'object') return null;
+  const item = value as Partial<DynamicWallpaperMedia>;
+  if (typeof item.videoUrl !== 'string' || item.videoUrl.length === 0) return null;
+  return {
+    videoUrl: item.videoUrl,
+    coverUrl: typeof item.coverUrl === 'string' ? item.coverUrl : '',
+  };
+}
+
+function dynamicSetOf(message: string): DynamicWallpaperSet | null {
+  if (!message) return null;
+  const parsed = parseJson<Partial<Record<DynamicWallpaperSlot, unknown>>>(message, {});
+  const tall = mediaItemOf(parsed.tall);
+  const wide = mediaItemOf(parsed.wide);
+  if (!tall && !wide) return null;
+  return { tall, wide };
+}
+
+/** 当前原生壳是否支持动态照片壁纸（旧版壳没有这三个方法） */
+export function supportsNativeMovingPhoto(): boolean {
+  if (!isNativePlatform()) return false;
+  const bridge = nativeBridge();
+  return (
+    !!bridge &&
+    typeof bridge.pickMovingPhoto === 'function' &&
+    typeof bridge.getMovingPhoto === 'function' &&
+    typeof bridge.clearMovingPhoto === 'function'
+  );
+}
+
+/** 原生端：给指定槽位选动态照片并导出短视频；用户取消返回 null */
+export async function pickNativeMovingPhoto(
+  slot: DynamicWallpaperSlot,
+): Promise<DynamicWallpaperSet | null> {
+  const { ok, message } = await callNative(
+    'pickMovingPhoto',
+    (bridge, id) => bridge.pickMovingPhoto?.(slot, id),
+    { timeoutMs: 60_000, timeoutMessage: '读取动态照片超时，请重试' },
+  );
+  if (!ok) throw new Error(message || '读取动态照片失败');
+  return dynamicSetOf(message);
+}
+
+/** 原生端：读取已保存的动态壁纸；没有返回 null */
+export async function loadNativeMovingPhotos(): Promise<DynamicWallpaperSet | null> {
+  try {
+    const { ok, message } = await callNative(
+      'getMovingPhoto',
+      (bridge, id) => bridge.getMovingPhoto?.(id),
+      { timeoutMs: 5000, timeoutMessage: '' },
+    );
+    if (!ok) return null;
+    return dynamicSetOf(message);
+  } catch {
+    return null;
+  }
+}
+
+/** 原生端：删除已保存的动态壁纸 */
+export async function clearNativeMovingPhoto(): Promise<void> {
+  const { ok, message } = await callNative(
+    'clearMovingPhoto',
+    (bridge, id) => bridge.clearMovingPhoto?.(id),
+    { timeoutMs: 5000, timeoutMessage: '清除动态壁纸超时' },
+  );
+  if (!ok) throw new Error(message || '清除动态壁纸失败');
 }
 
 export interface LaunchIntentPayload {

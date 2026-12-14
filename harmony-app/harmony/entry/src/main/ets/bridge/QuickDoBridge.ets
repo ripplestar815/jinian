@@ -1,6 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { fileIo as fs, fileUri, picker } from '@kit.CoreFileKit';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
+import { dataSharePredicates } from '@kit.ArkData';
 import { util } from '@kit.ArkTS';
 import { window } from '@kit.ArkUI';
 import { webview } from '@kit.ArkWeb';
@@ -22,6 +23,16 @@ interface PhotoExportItem {
 
 interface PhotoSaveResult {
   saved: number;
+}
+
+interface DynamicMediaItem {
+  videoUrl: string;
+  coverUrl: string;
+}
+
+interface DynamicMediaSet {
+  tall: DynamicMediaItem | null;
+  wide: DynamicMediaItem | null;
 }
 
 /**
@@ -135,6 +146,220 @@ export class QuickDoBridge {
       return;
     }
     this.applySavePhotos(context, itemsJson, callbackId);
+  }
+
+  /**
+   * 网页调用：QuickDoNative.pickMovingPhoto(slot, callbackId)
+   * slot 为 'tall' | 'wide'。选一张动态照片，把其中的视频和封面按槽位导到沙箱；
+   * 回调 message 是 JSON { tall, wide } 或者空串（用户取消）。
+   */
+  pickMovingPhoto(slot: string, callbackId: string): void {
+    const context = this.context;
+    if (context === null) {
+      this.resolve(callbackId, false, '应用还没准备好，请重试');
+      return;
+    }
+    this.applyPickMovingPhoto(context, slot === 'wide' ? 'wide' : 'tall', callbackId);
+  }
+
+  /** 网页调用：QuickDoNative.getMovingPhoto(callbackId)：读取已保存的横竖屏动态壁纸 */
+  getMovingPhoto(callbackId: string): void {
+    const context = this.context;
+    if (context === null) {
+      this.resolve(callbackId, true, '');
+      return;
+    }
+    this.resolve(callbackId, true, this.dynamicMediaJson(context));
+  }
+
+  /** 网页调用：QuickDoNative.clearMovingPhoto(callbackId)：删除已保存的动态壁纸 */
+  clearMovingPhoto(callbackId: string): void {
+    const context = this.context;
+    if (context === null) {
+      this.resolve(callbackId, false, '应用还没准备好，请重试');
+      return;
+    }
+    this.applyClearMovingPhoto(context, callbackId);
+  }
+
+  private async applyPickMovingPhoto(
+    context: common.UIAbilityContext,
+    slot: string,
+    callbackId: string
+  ): Promise<void> {
+    try {
+      const options = new photoAccessHelper.PhotoSelectOptions();
+      options.MIMEType = photoAccessHelper.PhotoViewMIMETypes.MOVING_PHOTO_IMAGE_TYPE;
+      options.maxSelectNumber = 1;
+
+      const pickerResult = await new photoAccessHelper.PhotoViewPicker().select(options);
+      if (pickerResult.photoUris.length === 0) {
+        this.resolve(callbackId, true, '');
+        return;
+      }
+      const uri: string = pickerResult.photoUris[0];
+
+      // picker 的 URI 带临时授权，可以直接用它取回 PhotoAsset
+      const helper = photoAccessHelper.getPhotoAccessHelper(context);
+      const predicates = new dataSharePredicates.DataSharePredicates();
+      predicates.equalTo(photoAccessHelper.PhotoKeys.URI, uri);
+      const fetchOptions: photoAccessHelper.FetchOptions = {
+        fetchColumns: [photoAccessHelper.PhotoKeys.URI],
+        predicates: predicates
+      };
+      const fetchResult = await helper.getAssets(fetchOptions);
+      const asset = await fetchResult.getFirstObject();
+
+      const movingPhoto = await this.requestMovingPhoto(context, asset);
+      const dir: string = `${context.filesDir}/dynamic-bg`;
+      this.ensureDir(dir);
+      const videoPath: string = `${dir}/${slot}.mp4`;
+      const coverPath: string = `${dir}/${slot}.jpg`;
+      this.createEmptyFile(videoPath);
+      this.createEmptyFile(coverPath);
+
+      await movingPhoto.requestContent(
+        photoAccessHelper.ResourceType.VIDEO_RESOURCE,
+        fileUri.getUriFromPath(videoPath)
+      );
+      try {
+        await movingPhoto.requestContent(
+          photoAccessHelper.ResourceType.IMAGE_RESOURCE,
+          fileUri.getUriFromPath(coverPath)
+        );
+      } catch (error) {
+        // 封面拿不到不影响视频播放，网页侧会用首帧兜底
+      }
+
+      const videoSize: number = fs.statSync(videoPath).size;
+      if (videoSize <= 0) {
+        this.resolve(callbackId, false, '这张动态照片没有可用的视频，换一张试试');
+        return;
+      }
+      // 旧原型的单图文件已经被 tall.mp4 取代，换竖屏时顺手删掉，别白占空间
+      if (slot === 'tall') {
+        this.removeIfExists(`${dir}/bg.mp4`);
+        this.removeIfExists(`${dir}/cover.jpg`);
+      }
+      this.resolve(callbackId, true, this.dynamicMediaJson(context));
+    } catch (error) {
+      const err = error as BusinessError;
+      // 相册选择器取消时部分机型会抛 13900042，按取消处理
+      if (err.code === 13900042) {
+        this.resolve(callbackId, true, '');
+        return;
+      }
+      const message: string = err.message === undefined ? '读取动态照片失败，请重试' : err.message;
+      this.resolve(callbackId, false, message);
+    }
+  }
+
+  private requestMovingPhoto(
+    context: common.UIAbilityContext,
+    asset: photoAccessHelper.PhotoAsset
+  ): Promise<photoAccessHelper.MovingPhoto> {
+    const requestOptions: photoAccessHelper.RequestOptions = {
+      deliveryMode: photoAccessHelper.DeliveryMode.FAST_MODE
+    };
+    return new Promise<photoAccessHelper.MovingPhoto>((resolve, reject) => {
+      photoAccessHelper.MediaAssetManager.requestMovingPhoto(
+        context,
+        asset,
+        requestOptions,
+        {
+          onDataPrepared: (data: photoAccessHelper.MovingPhoto) => {
+            if (data === undefined || data === null) {
+              reject(new Error('没有取到动态照片的视频'));
+            } else {
+              resolve(data);
+            }
+          }
+        }
+      ).catch((error: BusinessError) => {
+        reject(error);
+      });
+    });
+  }
+
+  private applyClearMovingPhoto(context: common.UIAbilityContext, callbackId: string): void {
+    const dir: string = `${context.filesDir}/dynamic-bg`;
+    for (const name of ['bg.mp4', 'cover.jpg', 'tall.mp4', 'tall.jpg', 'wide.mp4', 'wide.jpg']) {
+      try {
+        fs.unlinkSync(`${dir}/${name}`);
+      } catch (error) {
+        // 文件本来就不存在，忽略
+      }
+    }
+    this.resolve(callbackId, true, '');
+  }
+
+  private dynamicMediaJson(context: common.UIAbilityContext): string {
+    const dir: string = `${context.filesDir}/dynamic-bg`;
+    const tall: DynamicMediaItem | null = this.dynamicItemOf(dir, 'tall');
+    const wide: DynamicMediaItem | null = this.dynamicItemOf(dir, 'wide');
+    if (tall === null && wide === null) {
+      return '';
+    }
+    const result: DynamicMediaSet = { tall: tall, wide: wide };
+    return JSON.stringify(result);
+  }
+
+  private dynamicItemOf(dir: string, slot: string): DynamicMediaItem | null {
+    // 兼容上一版原型：当时只存了一张 bg.mp4，按竖屏处理
+    let videoName: string = `${slot}.mp4`;
+    if (slot === 'tall' && !this.fileReady(`${dir}/${videoName}`) && this.fileReady(`${dir}/bg.mp4`)) {
+      videoName = 'bg.mp4';
+    }
+    if (!this.fileReady(`${dir}/${videoName}`)) {
+      return null;
+    }
+    let coverName: string = `${slot}.jpg`;
+    if (!this.fileReady(`${dir}/${coverName}`)) {
+      coverName = videoName === 'bg.mp4' ? 'cover.jpg' : '';
+    }
+    const stamp: number = Date.now();
+    const result: DynamicMediaItem = {
+      videoUrl: `/__dynamic/${videoName}?t=${stamp}`,
+      coverUrl: coverName === '' ? '' : `/__dynamic/${coverName}?t=${stamp}`
+    };
+    return result;
+  }
+
+  private fileReady(path: string): boolean {
+    try {
+      return fs.accessSync(path) && fs.statSync(path).size > 0;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  /** 目录已存在时 mkdirSync 会报 file exists，这里做成幂等 */
+  private ensureDir(dir: string): void {
+    try {
+      fs.mkdirSync(dir, true);
+    } catch (error) {
+      try {
+        if (fs.accessSync(dir)) {
+          return;
+        }
+      } catch (accessError) {
+        // 目录确实不存在，落到下面统一报错
+      }
+      throw new Error('无法创建动态壁纸目录');
+    }
+  }
+
+  private removeIfExists(path: string): void {
+    try {
+      fs.unlinkSync(path);
+    } catch (error) {
+      // 不存在就算了
+    }
+  }
+
+  private createEmptyFile(path: string): void {
+    const file = fs.openSync(path, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+    fs.closeSync(file);
   }
 
   private async applySavePhotos(

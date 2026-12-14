@@ -118,6 +118,53 @@ html[data-bg='custom'] .app::after {
   z-index: 1;
 }
 
+/* 动态照片壁纸（实验）：视频铺在最底层，静态图和虚化让位，只保留纸色遮罩 */
+.app > .dynamic-bg-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  /* 动态壁纸有自己的虚化值，默认 0；放大一点避免虚化后露边 */
+  filter: blur(var(--dynamic-bg-blur, 0px));
+  transform: scale(1.05);
+}
+
+.dynamic-bg-layer video {
+  display: none;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* 横屏有独立素材时按方向切换；没有就用竖屏那条铺满 */
+.dynamic-bg-layer[data-has-wide='false'] video[data-slot='tall'],
+html[data-bg-view='tall'] .dynamic-bg-layer[data-has-wide='true'] video[data-slot='tall'] {
+  display: block;
+}
+
+html[data-bg-view='wide'] .dynamic-bg-layer[data-has-wide='true'] video[data-slot='wide'],
+html[data-bg-view='wide'] .dynamic-bg-layer[data-has-wide='false'] video[data-slot='tall'] {
+  display: block;
+}
+
+html[data-dynamic-bg='on'] .app {
+  background-image: none;
+}
+
+html[data-dynamic-bg='on'] .app::before {
+  display: none;
+}
+
+html[data-dynamic-bg='on'] .app::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: var(--paper);
+  opacity: var(--dynamic-bg-veil, 0.58);
+}
+
 .main {
   flex: 1;
   overflow-y: auto;
@@ -1714,7 +1761,8 @@ details.reminder > summary::-webkit-details-marker {
 }
 
 /* 预览框显示原图，实际虚化/遮罩效果直接看页面背景 */
-.bg-preview img {
+.bg-preview img,
+.bg-preview video {
   display: block;
   width: 100%;
   height: 100%;
@@ -3793,12 +3841,10 @@ button.heatmap-cell:hover {
   background: var(--marker-yellow);
 }
 
-/* 触摸设备上 tap 会把 :hover 粘住，只在真正支持悬停的设备上给悬停色 */
-@media (hover: hover) {
-  .overview-toggle:hover {
-    background: var(--marker-yellow);
-  }
-}
+/*
+ * 这个按钮不做悬停变色：平板带手写笔/鼠标时 (hover: hover) 仍可能匹配，
+ * 触摸 tap 后 :hover 会粘住，看起来像一直开着。黄色只表示概览已展开。
+ */
 
 /* 竖屏/手机里展开的概览：不占满高度，引语跟在卡片后 */
 .overview-inline {
