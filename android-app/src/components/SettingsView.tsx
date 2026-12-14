@@ -19,8 +19,24 @@ import {
 import { MomentsIcon } from './Icons';
 import { ThemeToggle } from './ThemeToggle';
 import { platform } from '../lib/platform/env';
-import { openNativeNotificationSettings } from '../lib/platform/native';
+import {
+  loadNativeMovingPhotos,
+  openNativeNotificationSettings,
+  pickNativeMovingPhoto,
+} from '../lib/platform/native';
+import type { DynamicWallpaperSet, DynamicWallpaperSlot } from '../lib/platform/native';
 import { TimePicker } from './TimePicker';
+import {
+  MAX_DYNAMIC_BLUR,
+  MAX_DYNAMIC_VEIL,
+  applyDynamicTuning,
+  applyDynamicWallpaper,
+  isDynamicWallpaperActive,
+  readDynamicTuning,
+  removeDynamicWallpaper,
+  supportsDynamicWallpaper,
+  writeDynamicTuning,
+} from '../lib/dynamic-bg';
 
 interface ReminderSyncView {
   published: number;
@@ -92,6 +108,11 @@ export function SettingsView({
   /** 选完图先进裁剪界面（object URL），确认后才写进背景 */
   const [bgCropSrc, setBgCropSrc] = useState<string | null>(null);
   const [bgError, setBgError] = useState<string | null>(null);
+  const [dynamicOn, setDynamicOn] = useState(() => isDynamicWallpaperActive());
+  const [dynamicSet, setDynamicSet] = useState<DynamicWallpaperSet | null>(null);
+  const [dynamicTuning, setDynamicTuning] = useState(() => readDynamicTuning());
+  const [dynamicBusy, setDynamicBusy] = useState(false);
+  const [dynamicError, setDynamicError] = useState<string | null>(null);
   const [restoreError, setRestoreError] = useState<string | null>(null);
   const [reminderBusy, setReminderBusy] = useState(false);
   const [reminderError, setReminderError] = useState<string | null>(null);
@@ -109,6 +130,27 @@ export function SettingsView({
     },
     [],
   );
+
+  // 启动时的动态壁纸恢复是异步的，设置页可能先挂载；跟着状态事件同步
+  useEffect(() => {
+    let alive = true;
+    const sync = () => {
+      setDynamicOn(isDynamicWallpaperActive());
+      if (!supportsDynamicWallpaper()) return;
+      loadNativeMovingPhotos()
+        .then((set) => {
+          if (alive) setDynamicSet(set);
+        })
+        .catch(() => {});
+    };
+    sync();
+    window.addEventListener('quick-do:dynamic-bg', sync);
+    return () => {
+      alive = false;
+      window.removeEventListener('quick-do:dynamic-bg', sync);
+    };
+  }, []);
+
   /** 连点版本号 7 次才露出调试用的「发测试提醒」，正常界面/截图里看不到 */
   const versionTaps = useRef(0);
   const [debugMode, setDebugMode] = useState(false);
@@ -217,6 +259,59 @@ export function SettingsView({
     } catch (e) {
       setBgError(e instanceof Error ? e.message : '恢复默认背景失败');
     }
+  }
+
+  async function handlePickDynamic(slot: DynamicWallpaperSlot) {
+    if (dynamicBusy) return;
+    setDynamicBusy(true);
+    setDynamicError(null);
+    try {
+      const set = await pickNativeMovingPhoto(slot);
+      if (!set) return;
+      await applyDynamicWallpaper(set);
+      setDynamicSet(set);
+      setDynamicOn(true);
+    } catch (e) {
+      setDynamicOn(isDynamicWallpaperActive());
+      setDynamicError(e instanceof Error ? e.message : '读取动态照片失败，请重试');
+    } finally {
+      setDynamicBusy(false);
+    }
+  }
+
+  async function handleRemoveDynamic() {
+    if (dynamicBusy) return;
+    setDynamicBusy(true);
+    setDynamicError(null);
+    try {
+      await removeDynamicWallpaper(true);
+      setDynamicSet(null);
+      setDynamicOn(false);
+    } catch (e) {
+      setDynamicError(e instanceof Error ? e.message : '移除动态壁纸失败');
+    } finally {
+      setDynamicBusy(false);
+    }
+  }
+
+  function changeDynamicBlur(value: number) {
+    const next = {
+      ...dynamicTuning,
+      blur: Math.min(MAX_DYNAMIC_BLUR, Math.max(0, Math.round(value))),
+    };
+    setDynamicTuning(next);
+    writeDynamicTuning(next);
+    applyDynamicTuning(next);
+  }
+
+  function changeDynamicVeil(value: number) {
+    const next = {
+      ...dynamicTuning,
+      veil: Math.min(MAX_DYNAMIC_VEIL, Math.max(0, Math.round(value))),
+    };
+    setDynamicTuning(next);
+    writeDynamicTuning(next);
+    applyDynamicTuning(next);
   }
 
   return (
@@ -466,6 +561,148 @@ export function SettingsView({
           ) : null}
         </div>
       </section>
+
+      {supportsDynamicWallpaper() ? (
+        <section className="zone">
+          <div className="zone-head">
+            <span className="zone-name">动态壁纸 · 实验</span>
+            <span className="zone-note">{dynamicOn ? '已开启' : '本机'}</span>
+          </div>
+          <div className="settings-block">
+            <p className="settings-hint">
+              选一张动态照片，取其中的短视频静音循环；默认不虚化，耗电会比静态背景高。
+            </p>
+            {dualWallpaper ? (
+              <div className="bg-slots">
+                {(['wide', 'tall'] as DynamicWallpaperSlot[]).map((slot) => {
+                  const media = dynamicSet?.[slot] ?? null;
+                  const name = slot === 'wide' ? '横屏' : '竖屏';
+                  return (
+                    <section className="bg-slot" key={slot}>
+                      <div className="bg-slot-head">
+                        <span className="bg-slot-name">{name}</span>
+                        <button
+                          type="button"
+                          className="chip"
+                          onClick={() => handlePickDynamic(slot)}
+                          disabled={dynamicBusy}
+                        >
+                          {media ? '更换' : '选择动态照片'}
+                        </button>
+                      </div>
+                      {media ? (
+                        <div
+                          className={`bg-preview ${slot === 'wide' ? 'bg-preview-wide' : 'bg-preview-tall'}`}
+                        >
+                          {media.coverUrl ? (
+                            <img src={media.coverUrl} alt={`${name}动态壁纸封面`} />
+                          ) : (
+                            <video src={media.videoUrl} muted playsInline preload="metadata" />
+                          )}
+                          <span className="bg-preview-veil" aria-hidden="true" />
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="bg-slot-empty"
+                          onClick={() => handlePickDynamic(slot)}
+                          disabled={dynamicBusy}
+                        >
+                          未设置
+                        </button>
+                      )}
+                      {!media && slot === 'wide' && dynamicSet?.tall ? (
+                        <p className="settings-hint">暂用竖屏那段</p>
+                      ) : null}
+                    </section>
+                  );
+                })}
+              </div>
+            ) : dynamicSet?.tall ? (
+              <>
+                <div className="bg-preview">
+                  {dynamicSet.tall.coverUrl ? (
+                    <img src={dynamicSet.tall.coverUrl} alt="当前动态壁纸封面" />
+                  ) : (
+                    <video src={dynamicSet.tall.videoUrl} muted playsInline preload="metadata" />
+                  )}
+                  <span className="bg-preview-veil" aria-hidden="true" />
+                </div>
+                <div className="settings-actions">
+                  <button
+                    type="button"
+                    className="chip"
+                    onClick={() => handlePickDynamic('tall')}
+                    disabled={dynamicBusy}
+                  >
+                    更换动态照片
+                  </button>
+                </div>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="photo-pick bg-pick"
+                onClick={() => handlePickDynamic('tall')}
+                disabled={dynamicBusy}
+              >
+                <MomentsIcon className="photo-pick-icon" />
+                <span>{dynamicBusy ? '处理中…' : '选择动态照片'}</span>
+              </button>
+            )}
+            {dynamicOn ? (
+              <div className="settings-actions">
+                <button
+                  type="button"
+                  className="btn-plain"
+                  onClick={handleRemoveDynamic}
+                  disabled={dynamicBusy}
+                >
+                  移除动态壁纸
+                </button>
+              </div>
+            ) : null}
+            {dynamicOn ? (
+              <>
+                <label className="settings-slider">
+                  <span>
+                    动态虚化 <b>{dynamicTuning.blur}px</b>
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={MAX_DYNAMIC_BLUR}
+                    step={1}
+                    value={dynamicTuning.blur}
+                    onChange={(event) => changeDynamicBlur(Number(event.target.value))}
+                  />
+                </label>
+                <label className="settings-slider">
+                  <span>
+                    动态遮罩 <b>{dynamicTuning.veil}%</b>
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={MAX_DYNAMIC_VEIL}
+                    step={2}
+                    value={dynamicTuning.veil}
+                    onChange={(event) => changeDynamicVeil(Number(event.target.value))}
+                  />
+                </label>
+                <p className="settings-hint">
+                  动态壁纸开启期间，静态背景暂时隐藏；虚化越高越费电，默认不虚化。
+                </p>
+              </>
+            ) : null}
+            {dynamicError ? (
+              <p className="err" role="alert">
+                {dynamicError}
+              </p>
+            ) : null}
+          </div>
+        </section>
+      ) : null}
 
       <section className="zone">
         <div className="zone-head">
