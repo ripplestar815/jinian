@@ -99,7 +99,7 @@ CI 在 `.github/workflows/ci.yml`，推上去会自动跑两个工程的类型�
 
 ## 版本
 
-源码当前为鸿蒙 `1.5.1` / `versionCode 1501`（`AppScope/app.json5`，开发中；1.4.1 / 1401 已提审）、安卓 `1.4.1` / `versionCode 1401`（`android/app/build.gradle`）。安卓安装包单独发布。[GitHub Releases](https://github.com/ripplestar815/jinian/releases)
+源码当前为鸿蒙 `1.6.3` / `versionCode 1603`（`AppScope/app.json5`）、安卓 `1.7.0` / `versionCode 1701`（`android/app/build.gradle`）。安卓安装包单独发布。[GitHub Releases](https://github.com/ripplestar815/jinian/releases)
 
 ## 已知限制
 
