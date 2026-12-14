@@ -176,4 +176,13 @@ public class MainActivity extends BridgeActivity {
             jsBridge.onPermissionResult(granted);
         }
     }
+
+    /** 动态照片壁纸：从系统相册选完照片后交给桥接层导出视频 */
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == QuickDoJsBridge.REQ_MOVING_PHOTO && jsBridge != null) {
+            jsBridge.onMovingPhotoPicked(resultCode, data);
+        }
+    }
 }

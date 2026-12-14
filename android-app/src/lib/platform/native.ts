@@ -1,4 +1,5 @@
 import { App } from '@capacitor/app';
+import { Capacitor } from '@capacitor/core';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { isCapacitor, isNativePlatform, nativeBridge, platform } from './env.ts';
@@ -48,6 +49,9 @@ async function callNative(
     | 'testReminder'
     | 'takeLaunchIntent'
     | 'savePhotos'
+    | 'pickMovingPhoto'
+    | 'getMovingPhoto'
+    | 'clearMovingPhoto'
     | 'openNotificationSettings',
   invoke: (bridge: QuickDoNativeBridge, id: string) => void,
   options: { timeoutMs?: number; timeoutMessage: string },
@@ -200,6 +204,114 @@ export async function openNativeNotificationSettings(): Promise<void> {
     { timeoutMs: 10_000, timeoutMessage: '打开系统设置超时' },
   );
   if (!ok) throw new Error(message || '打开系统设置失败');
+}
+
+export type DynamicWallpaperSlot = 'tall' | 'wide';
+
+export interface DynamicWallpaperMedia {
+  /** capacitor://localhost/_capacitor_file_/...，由原生从沙箱读取 */
+  videoUrl: string;
+  coverUrl: string;
+}
+
+export interface DynamicWallpaperSet {
+  tall: DynamicWallpaperMedia | null;
+  wide: DynamicWallpaperMedia | null;
+}
+
+/**
+ * 原生回的是沙箱里的绝对路径，WebView 不能直接读；
+ * 交给 Capacitor 的本地服务换成能 fetch 的地址。
+ */
+function toWebUrl(path: string): string {
+  if (!path) return '';
+  if (/^[a-z][a-z0-9+.-]*:/i.test(path)) return path;
+  try {
+    return Capacitor.convertFileSrc(path);
+  } catch {
+    return path;
+  }
+}
+
+function mediaItemOf(value: unknown): DynamicWallpaperMedia | null {
+  if (!value || typeof value !== 'object') return null;
+  const item = value as {
+    videoPath?: unknown;
+    coverPath?: unknown;
+    videoUrl?: unknown;
+    coverUrl?: unknown;
+  };
+  const video = typeof item.videoPath === 'string'
+    ? item.videoPath
+    : typeof item.videoUrl === 'string'
+      ? item.videoUrl
+      : '';
+  if (video.length === 0) return null;
+  const cover = typeof item.coverPath === 'string'
+    ? item.coverPath
+    : typeof item.coverUrl === 'string'
+      ? item.coverUrl
+      : '';
+  return { videoUrl: toWebUrl(video), coverUrl: toWebUrl(cover) };
+}
+
+function dynamicSetOf(message: string): DynamicWallpaperSet | null {
+  if (!message) return null;
+  const parsed = parseJson<Partial<Record<DynamicWallpaperSlot, unknown>>>(message, {});
+  const tall = mediaItemOf(parsed.tall);
+  const wide = mediaItemOf(parsed.wide);
+  if (!tall && !wide) return null;
+  return { tall, wide };
+}
+
+/** 当前原生壳是否支持动态照片壁纸（旧版壳没有这三个方法） */
+export function supportsNativeMovingPhoto(): boolean {
+  if (!isNativePlatform()) return false;
+  const bridge = nativeBridge();
+  return (
+    !!bridge &&
+    typeof bridge.pickMovingPhoto === 'function' &&
+    typeof bridge.getMovingPhoto === 'function' &&
+    typeof bridge.clearMovingPhoto === 'function'
+  );
+}
+
+/** 原生端：给指定槽位选动态照片并导出短视频；用户取消返回 null */
+export async function pickNativeMovingPhoto(
+  slot: DynamicWallpaperSlot,
+): Promise<DynamicWallpaperSet | null> {
+  const { ok, message } = await callNative(
+    'pickMovingPhoto',
+    (bridge, id) => bridge.pickMovingPhoto?.(slot, id),
+    { timeoutMs: 60_000, timeoutMessage: '读取动态照片超时，请重试' },
+  );
+  if (!ok) throw new Error(message || '读取动态照片失败');
+  return dynamicSetOf(message);
+}
+
+/** 原生端：读取已保存的动态壁纸；没有返回 null */
+export async function loadNativeMovingPhotos(): Promise<DynamicWallpaperSet | null> {
+  try {
+    const { ok, message } = await callNative(
+      'getMovingPhoto',
+      (bridge, id) => bridge.getMovingPhoto?.(id),
+      { timeoutMs: 5000, timeoutMessage: '' },
+    );
+    if (!ok) return null;
+    return dynamicSetOf(message);
+  } catch {
+    return null;
+  }
+}
+
+/** 原生端：删除已保存的动态壁纸 */
+export async function clearNativeMovingPhoto(): Promise<void> {
+  const { ok, message } = await callNative(
+    'clearMovingPhoto',
+    (bridge, id) => bridge.clearMovingPhoto?.(id),
+    { timeoutMs: 5000, timeoutMessage: '清除动态壁纸超时' },
+  );
+  if (!ok) throw new Error(message || '清除动态壁纸失败');
 }
 
 export interface LaunchIntentPayload {

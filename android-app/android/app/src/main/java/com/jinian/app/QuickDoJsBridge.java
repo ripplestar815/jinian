@@ -25,9 +25,14 @@ import java.io.OutputStream;
  */
 final class QuickDoJsBridge {
 
+    /** startActivityForResult 的请求码：选动态照片 */
+    static final int REQ_MOVING_PHOTO = 1002;
+
     private final Activity activity;
     private final WebView webView;
     private volatile String pendingPermissionCallback;
+    private volatile String pendingMovingSlot;
+    private volatile String pendingMovingCallback;
 
     QuickDoJsBridge(Activity activity, WebView webView) {
         this.activity = activity;
@@ -157,6 +162,74 @@ final class QuickDoJsBridge {
                 resolve(callbackId, true, result.toString());
             } catch (Exception e) {
                 resolve(callbackId, false, "保存失败，请重试");
+            }
+        }).start();
+    }
+
+    /** 网页调用：QuickDoNative.pickMovingPhoto(slot, callbackId) —— 选一张动态照片并导出短视频 */
+    @JavascriptInterface
+    public void pickMovingPhoto(String slot, String callbackId) {
+        pendingMovingSlot = "wide".equals(slot) ? "wide" : "tall";
+        pendingMovingCallback = callbackId;
+        activity.runOnUiThread(() -> {
+            try {
+                activity.startActivityForResult(buildPickIntent(), REQ_MOVING_PHOTO);
+            } catch (Exception e) {
+                pendingMovingCallback = null;
+                resolve(callbackId, false, "打不开系统相册，换个方式选照片试试");
+            }
+        });
+    }
+
+    private Intent buildPickIntent() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            // 系统相册选择器：不需要任何存储权限
+            return new Intent(MediaStore.ACTION_PICK_IMAGES)
+                    .putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, 1);
+        }
+        return new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("image/*");
+    }
+
+    /** 网页调用：QuickDoNative.getMovingPhoto(callbackId) —— 读取已保存的横竖屏动态壁纸 */
+    @JavascriptInterface
+    public void getMovingPhoto(String callbackId) {
+        new Thread(() -> resolve(callbackId, true, DynamicWallpaperStore.mediaJson(activity))).start();
+    }
+
+    /** 网页调用：QuickDoNative.clearMovingPhoto(callbackId) —— 删除已保存的动态壁纸 */
+    @JavascriptInterface
+    public void clearMovingPhoto(String callbackId) {
+        new Thread(() -> {
+            DynamicWallpaperStore.clear(activity);
+            resolve(callbackId, true, "");
+        }).start();
+    }
+
+    /** MainActivity 转发：用户选完动态照片，或者取消了 */
+    void onMovingPhotoPicked(int resultCode, Intent data) {
+        String callbackId = pendingMovingCallback;
+        String slot = pendingMovingSlot;
+        pendingMovingCallback = null;
+        pendingMovingSlot = null;
+        if (callbackId == null) return;
+
+        Uri uri = data == null ? null : data.getData();
+        if (resultCode != Activity.RESULT_OK || uri == null) {
+            // 用户取消：按「没选」处理，不算错误
+            resolve(callbackId, true, "");
+            return;
+        }
+
+        new Thread(() -> {
+            try {
+                DynamicWallpaperStore.export(activity, uri, slot);
+                resolve(callbackId, true, DynamicWallpaperStore.mediaJson(activity));
+            } catch (Exception e) {
+                String message = e.getMessage();
+                resolve(callbackId, false, message == null || message.isEmpty()
+                        ? "读取动态照片失败，请重试" : message);
             }
         }).start();
     }
