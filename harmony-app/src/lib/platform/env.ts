@@ -25,6 +25,12 @@ export interface QuickDoNativeBridge {
   takeLaunchIntent?: (callbackId: string) => void;
   /** 把随感照片（JSON 数组 { name, dataUrl }）批量存进系统相册；回调 message 为 JSON { saved } */
   savePhotos?: (itemsJson: string, callbackId: string) => void;
+  /** 给某槽位（tall / wide）选动态照片并导出短视频；回调 message 为 JSON { tall, wide } 或空串（取消） */
+  pickMovingPhoto?: (slot: string, callbackId: string) => void;
+  /** 读取已保存的动态壁纸；回调 message 为 JSON { tall, wide }，没有则空串 */
+  getMovingPhoto?: (callbackId: string) => void;
+  /** 删除已保存的动态壁纸；无返回内容 */
+  clearMovingPhoto?: (callbackId: string) => void;
   /** 结束应用进程（首启隐私提示里「不同意并退出」用）；无回调 */
   exitApp?: () => void;
 }

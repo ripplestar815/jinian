@@ -4,6 +4,7 @@ import App from './App';
 import { PrivacyGate } from './components/PrivacyGate';
 import { applyBackground, readBackground } from './lib/background';
 import { hasConsent, recordConsent } from './lib/consent';
+import { restoreDynamicWallpaper } from './lib/dynamic-bg';
 import { layoutModeOf } from './lib/layout';
 import { POLICY_VERSION } from './lib/privacy';
 import { isNativePlatform } from './lib/platform/env';
@@ -39,6 +40,8 @@ function Root() {
   useEffect(() => {
     if (!agreed) return;
     applyBackground(readBackground());
+    // 动态壁纸是用户内容，同样要等同意之后再读
+    restoreDynamicWallpaper().catch(() => {});
   }, [agreed]);
 
   const handleAgree = useCallback(() => {

@@ -130,6 +130,9 @@ struct Index {
     if (path.startsWith('/')) {
       path = path.substring(1);
     }
+    if (path.startsWith('__dynamic/')) {
+      return this.serveDynamic(context, path.substring('__dynamic/'.length));
+    }
     if (path.indexOf('..') >= 0) {
       return null;
     }
@@ -146,6 +149,38 @@ struct Index {
       response.setReasonMessage('OK');
       response.setResponseMimeType(this.mimeOf(path));
       response.setResponseEncoding('utf-8');
+      response.setResponseData(buffer);
+      return response;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  /** 动态壁纸：把沙箱里的视频 / 封面按 https://app.local/__dynamic/ 提供给网页 */
+  private serveDynamic(context: common.UIAbilityContext, name: string): WebResourceResponse | null {
+    const allowed: Array<string> = [
+      'bg.mp4', 'cover.jpg',
+      'tall.mp4', 'tall.jpg',
+      'wide.mp4', 'wide.jpg'
+    ];
+    if (!allowed.includes(name)) {
+      return null;
+    }
+    const filePath: string = `${context.filesDir}/dynamic-bg/${name}`;
+    try {
+      const stat = fs.statSync(filePath);
+      if (!stat.isFile() || stat.size <= 0) {
+        return null;
+      }
+      const buffer: ArrayBuffer = new ArrayBuffer(stat.size);
+      const file = fs.openSync(filePath, fs.OpenMode.READ_ONLY);
+      fs.readSync(file.fd, buffer);
+      fs.closeSync(file);
+
+      const response = new WebResourceResponse();
+      response.setResponseCode(200);
+      response.setReasonMessage('OK');
+      response.setResponseMimeType(name.endsWith('.mp4') ? 'video/mp4' : 'image/jpeg');
       response.setResponseData(buffer);
       return response;
     } catch (error) {
@@ -285,7 +320,7 @@ struct Index {
         .javaScriptProxy({
           object: this.bridge,
           name: 'QuickDoNative',
-          methodList: ['saveTextFile', 'setThemeMode', 'setReminders', 'requestNotificationPermission', 'testReminder', 'takeLaunchIntent', 'savePhotos', 'openNotificationSetting', 'exitApp'],
+          methodList: ['saveTextFile', 'setThemeMode', 'setReminders', 'requestNotificationPermission', 'testReminder', 'takeLaunchIntent', 'savePhotos', 'openNotificationSetting', 'exitApp', 'pickMovingPhoto', 'getMovingPhoto', 'clearMovingPhoto'],
           controller: this.controller
         })
         .onInterceptRequest((event) => {
