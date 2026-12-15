@@ -36,6 +36,51 @@ export type TrashKind = 'schedule' | 'memo' | 'moment' | 'record-section' | 'rec
 
 export type TrashRecord = Schedule | Memo | Moment | RecordSection | RecordEntry;
 
+/** 与 getAllBatch 的返回键名保持一致，便于启动时复用同一份读取结果 */
+export interface TrashRawRows {
+  schedules?: readonly unknown[];
+  memos?: readonly unknown[];
+  moments?: readonly unknown[];
+  recordSections?: readonly unknown[];
+  recordEntries?: readonly unknown[];
+}
+
+export interface NormalizedTrashRows {
+  schedules: Schedule[];
+  memos: Memo[];
+  moments: Moment[];
+  recordSections: RecordSection[];
+  recordEntries: RecordEntry[];
+}
+
+export function normalizeTrashRows(raw: TrashRawRows): NormalizedTrashRows {
+  return {
+    schedules: (raw.schedules ?? []).map(normalizeSchedule),
+    memos: (raw.memos ?? []).map(normalizeMemo),
+    moments: (raw.moments ?? []).map(normalizeMoment),
+    recordSections: (raw.recordSections ?? []).map(normalizeRecordSection),
+    recordEntries: (raw.recordEntries ?? []).map(normalizeRecordEntry),
+  };
+}
+
+export interface ExpiredRows {
+  schedules: Schedule[];
+  memos: Memo[];
+  moments: Moment[];
+  recordSections: RecordSection[];
+  recordEntries: RecordEntry[];
+}
+
+export interface ExpiredInfo {
+  expired: ExpiredRows;
+  cutoff: number;
+  count: number;
+}
+
+export function trashEntryKey(kind: TrashKind, id: string): string {
+  return `${kind}:${id}`;
+}
+
 export interface TrashEntry {
   kind: TrashKind;
   id: string;
@@ -117,16 +162,11 @@ function describe(
   }
 }
 
-/**
- * 单次只读事务读取回收站（按删除时间倒序，新的在前）。
- * 消除原先 5 个并发独立事务对首屏重载与恢复流程的拖累。
- */
-export async function loadTrash(): Promise<TrashEntry[]> {
-  const raw = await getAllBatch(TRASH_STORES);
-
-  const sections = raw[STORE_RECORD_SECTIONS].map(normalizeRecordSection);
+/** 从已规范化的全表行里派生回收站列表（按删除时间倒序，新的在前） */
+export function buildTrashEntries(rows: NormalizedTrashRows): TrashEntry[] {
+  const sections = rows.recordSections;
   const sectionById = new Map(sections.map((section) => [section.id, section]));
-  const entries = raw[STORE_RECORD_ENTRIES].map(normalizeRecordEntry);
+  const entries = rows.recordEntries;
   const entryCount = new Map<string, number>();
   for (const entry of entries) {
     entryCount.set(entry.sectionId, (entryCount.get(entry.sectionId) ?? 0) + 1);
@@ -155,13 +195,22 @@ export async function loadTrash(): Promise<TrashEntry[]> {
     });
   };
 
-  for (const row of raw[STORE_SCHEDULES].map(normalizeSchedule)) push('schedule', row);
-  for (const row of raw[STORE_MEMOS].map(normalizeMemo)) push('memo', row);
-  for (const row of raw[STORE_MOMENTS].map(normalizeMoment)) push('moment', row);
+  for (const row of rows.schedules) push('schedule', row);
+  for (const row of rows.memos) push('memo', row);
+  for (const row of rows.moments) push('moment', row);
   for (const row of sections) push('record-section', row);
   for (const row of entries) push('record-entry', row);
 
   return result.sort((a, b) => b.deletedAt - a.deletedAt);
+}
+
+/**
+ * 单次只读事务读取回收站（按删除时间倒序，新的在前）。
+ * 消除原先 5 个并发独立事务对首屏重载与恢复流程的拖累。
+ */
+export async function loadTrash(): Promise<TrashEntry[]> {
+  const raw = await getAllBatch(TRASH_STORES);
+  return buildTrashEntries(normalizeTrashRows(raw));
 }
 
 /**
@@ -249,30 +298,31 @@ export async function emptyTrash(): Promise<number> {
   return entries.length;
 }
 
-/** 自动清理超过保留期的条目（单次批量读 + 单次跨表写事务完成物理清理），返回清掉的条数 */
-export async function purgeExpired(days: number = TRASH_TTL_DAYS): Promise<number> {
-  const cutoff = Date.now() - days * 86_400_000;
-  const raw = await getAllBatch(TRASH_STORES);
+/** 从已规范化的全表行里找出到期应清理的条目（纯函数，不改库） */
+export function findExpiredRows(
+  rows: NormalizedTrashRows,
+  days: number = TRASH_TTL_DAYS,
+  now: number = Date.now(),
+): ExpiredInfo {
+  const cutoff = now - days * 86_400_000;
 
-  const expiredSchedules = raw[STORE_SCHEDULES]
-    .map(normalizeSchedule)
-    .filter((row) => row.deletedAt !== null && row.deletedAt < cutoff);
-  const expiredMemos = raw[STORE_MEMOS]
-    .map(normalizeMemo)
-    .filter((row) => row.deletedAt !== null && row.deletedAt < cutoff);
-  const expiredMoments = raw[STORE_MOMENTS]
-    .map(normalizeMoment)
-    .filter((row) => row.deletedAt !== null && row.deletedAt < cutoff);
-  const expiredSections = raw[STORE_RECORD_SECTIONS]
-    .map(normalizeRecordSection)
-    .filter((row) => row.deletedAt !== null && row.deletedAt < cutoff);
-  const expiredSectionIds = new Set(expiredSections.map((s) => s.id));
-  const expiredEntries = raw[STORE_RECORD_ENTRIES]
-    .map(normalizeRecordEntry)
-    .filter(
-      (row) =>
-        (row.deletedAt !== null && row.deletedAt < cutoff) || expiredSectionIds.has(row.sectionId),
-    );
+  const expiredSchedules = rows.schedules.filter(
+    (row) => row.deletedAt !== null && row.deletedAt < cutoff,
+  );
+  const expiredMemos = rows.memos.filter(
+    (row) => row.deletedAt !== null && row.deletedAt < cutoff,
+  );
+  const expiredMoments = rows.moments.filter(
+    (row) => row.deletedAt !== null && row.deletedAt < cutoff,
+  );
+  const expiredSections = rows.recordSections.filter(
+    (row) => row.deletedAt !== null && row.deletedAt < cutoff,
+  );
+  const expiredSectionIds = new Set(expiredSections.map((section) => section.id));
+  const expiredEntries = rows.recordEntries.filter(
+    (row) =>
+      (row.deletedAt !== null && row.deletedAt < cutoff) || expiredSectionIds.has(row.sectionId),
+  );
 
   const count =
     expiredSchedules.length +
@@ -281,17 +331,138 @@ export async function purgeExpired(days: number = TRASH_TTL_DAYS): Promise<numbe
     expiredSections.length +
     expiredEntries.length;
 
-  if (count === 0) return 0;
+  return {
+    expired: {
+      schedules: expiredSchedules,
+      memos: expiredMemos,
+      moments: expiredMoments,
+      recordSections: expiredSections,
+      recordEntries: expiredEntries,
+    },
+    cutoff,
+    count,
+  };
+}
+
+/**
+ * 物理清理候选过期项：事务内逐条重读，确认条目仍处于过期删除状态再删除，
+ * 避免读取与清理之间用户刚恢复了条目却被误删。只按 id 读取，不增加全表扫描。
+ */
+export async function purgeExpiredRows(
+  expired: ExpiredRows,
+  cutoff: number,
+): Promise<Set<string>> {
+  const deleted = new Set<string>();
+  const total =
+    expired.schedules.length +
+    expired.memos.length +
+    expired.moments.length +
+    expired.recordSections.length +
+    expired.recordEntries.length;
+  if (total === 0) return deleted;
 
   await runTx([...TRASH_STORES], (tx) => {
-    for (const row of expiredSchedules) tx.objectStore(STORE_SCHEDULES).delete(row.id);
-    for (const row of expiredMemos) tx.objectStore(STORE_MEMOS).delete(row.id);
-    for (const row of expiredMoments) tx.objectStore(STORE_MOMENTS).delete(row.id);
-    for (const row of expiredSections) tx.objectStore(STORE_RECORD_SECTIONS).delete(row.id);
-    for (const row of expiredEntries) tx.objectStore(STORE_RECORD_ENTRIES).delete(row.id);
+    const schedulesStore = tx.objectStore(STORE_SCHEDULES);
+    const memosStore = tx.objectStore(STORE_MEMOS);
+    const momentsStore = tx.objectStore(STORE_MOMENTS);
+    const sectionsStore = tx.objectStore(STORE_RECORD_SECTIONS);
+    const entriesStore = tx.objectStore(STORE_RECORD_ENTRIES);
+
+    const plain = new Map<string, boolean>();
+    const sections = new Map<string, boolean>();
+    const entries = new Map<string, boolean>();
+
+    let remaining = 0;
+    let finished = false;
+
+    const isStillExpired = (raw: unknown): boolean => {
+      if (typeof raw !== 'object' || raw === null) return false;
+      const value = (raw as { deletedAt?: unknown }).deletedAt;
+      return typeof value === 'number' && value < cutoff;
+    };
+
+    const finishIfReady = () => {
+      if (remaining !== 0 || finished) return;
+      finished = true;
+
+      const deleteRows = <T extends { id: string }>(
+        rows: readonly T[],
+        store: IDBObjectStore,
+        kind: TrashKind,
+        shouldDelete: (row: T) => boolean,
+      ) => {
+        for (const row of rows) {
+          if (!shouldDelete(row)) continue;
+          store.delete(row.id);
+          deleted.add(trashEntryKey(kind, row.id));
+        }
+      };
+
+      deleteRows(expired.schedules, schedulesStore, 'schedule', (row) =>
+        plain.get(`${STORE_SCHEDULES}:${row.id}`) === true,
+      );
+      deleteRows(expired.memos, memosStore, 'memo', (row) =>
+        plain.get(`${STORE_MEMOS}:${row.id}`) === true,
+      );
+      deleteRows(expired.moments, momentsStore, 'moment', (row) =>
+        plain.get(`${STORE_MOMENTS}:${row.id}`) === true,
+      );
+      deleteRows(expired.recordSections, sectionsStore, 'record-section', (row) =>
+        sections.get(row.id) === true,
+      );
+      deleteRows(expired.recordEntries, entriesStore, 'record-entry', (row) =>
+        entries.get(row.id) === true || sections.get(row.sectionId) === true,
+      );
+    };
+
+    const queueCheck = (
+      store: IDBObjectStore,
+      id: string,
+      target: Map<string, boolean>,
+      key: string = id,
+    ) => {
+      remaining += 1;
+      const req = store.get(id);
+      req.onsuccess = () => {
+        target.set(key, isStillExpired(req.result));
+        remaining -= 1;
+        finishIfReady();
+      };
+      req.onerror = () => {
+        // 读失败按“不删”处理，宁可留到下次，也不误删
+        target.set(key, false);
+        remaining -= 1;
+        finishIfReady();
+      };
+    };
+
+    for (const row of expired.schedules) {
+      queueCheck(schedulesStore, row.id, plain, `${STORE_SCHEDULES}:${row.id}`);
+    }
+    for (const row of expired.memos) {
+      queueCheck(memosStore, row.id, plain, `${STORE_MEMOS}:${row.id}`);
+    }
+    for (const row of expired.moments) {
+      queueCheck(momentsStore, row.id, plain, `${STORE_MOMENTS}:${row.id}`);
+    }
+    for (const row of expired.recordSections) {
+      queueCheck(sectionsStore, row.id, sections);
+    }
+    for (const row of expired.recordEntries) {
+      queueCheck(entriesStore, row.id, entries);
+    }
   });
 
-  return count;
+  return deleted;
+}
+
+/** 自动清理超过保留期的条目（单次批量读 + 重读确认后的跨表写事务），返回清掉的条数 */
+export async function purgeExpired(days: number = TRASH_TTL_DAYS): Promise<number> {
+  const raw = await getAllBatch(TRASH_STORES);
+  const info = findExpiredRows(normalizeTrashRows(raw), days);
+  if (info.count === 0) return 0;
+  const deleted = await purgeExpiredRows(info.expired, info.cutoff);
+  return deleted.size;
 }
 
 /** 剩余保留天数（0 表示今天到期） */

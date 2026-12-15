@@ -51,10 +51,14 @@ final class QuickDoJsBridge {
     @JavascriptInterface
     public void setReminders(String planJson, String callbackId) {
         new Thread(() -> {
-            int count = 0;
+            int count = -1;
             try {
                 count = ReminderScheduler.reschedule(activity, planJson);
             } catch (Exception ignored) {
+            }
+            if (count < 0) {
+                resolve(callbackId, false, "提醒计划格式错误，已保留原有提醒");
+                return;
             }
             boolean allowed = ReminderScheduler.areNotificationsEnabled(activity);
             try {
@@ -68,6 +72,21 @@ final class QuickDoJsBridge {
                 resolve(callbackId, true, result.toString());
             } catch (Exception e) {
                 resolve(callbackId, false, "提醒同步失败");
+            }
+        }).start();
+    }
+
+    /** 网页调用：QuickDoNative.setWidgetSnapshot(snapshotJson, callbackId) —— 同步桌面卡片快照 */
+    @JavascriptInterface
+    public void setWidgetSnapshot(String snapshotJson, String callbackId) {
+        new Thread(() -> {
+            try {
+                TodayWidgetProvider.saveSnapshot(activity, snapshotJson);
+                resolve(callbackId, true, "");
+            } catch (Exception e) {
+                String message = e.getMessage();
+                resolve(callbackId, false,
+                        message == null || message.isEmpty() ? "同步桌面卡片失败" : message);
             }
         }).start();
     }

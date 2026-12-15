@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
@@ -8,8 +9,13 @@ import react from '@vitejs/plugin-react';
  *   鸿蒙壳用拦截 https://app.local/* 的方式映射 rawfile，相对路径才能落到同一个 origin。
  */
 export default defineConfig(({ mode }) => {
+  const pkg = JSON.parse(
+    readFileSync(new URL('./package.json', import.meta.url), 'utf8'),
+  ) as { version?: string };
+  if (!pkg.version) throw new Error('缺少安卓应用版本号 version');
   const native = mode === 'native';
   return {
+    define: { __APP_VERSION__: JSON.stringify(pkg.version) },
     base: native ? './' : '/',
     plugins: [react()],
     // harmony/ 是同步过去的产物目录（junction 到真实工程），dev 时不用监听，

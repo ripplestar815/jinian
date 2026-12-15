@@ -1,11 +1,13 @@
 import {
   dailyCompletionCounts,
+  heatmapCellOn,
+  heatmapCellsInOrder,
   heatmapGridOf,
   levelOf,
   streakOf,
   totalOf,
 } from '../src/lib/stats.ts';
-import { weekdayIdx } from '../src/lib/date.ts';
+import { addDays, weekdayIdx } from '../src/lib/date.ts';
 import type { Schedule } from '../src/types.ts';
 
 let failed = 0;
@@ -76,6 +78,7 @@ check('共 5 列', grid.columns.length, 5);
 check('每列 7 天', grid.columns.every((col) => col.length === 7), true);
 check('起始是周一', weekdayIdx(grid.start), 1);
 check('结束是周日', weekdayIdx(grid.end), 0);
+check('范围是最近 5 周共 35 天', grid.end, addDays(grid.start, 34));
 check('今天在阵内且有计数', grid.columns[4][6], {
   date: '2026-12-13',
   count: 3,
@@ -85,6 +88,28 @@ check('今天不是未来格', grid.columns[4][6].future, false);
 const midWeek = heatmapGridOf('2026-12-09', new Map());
 check('本周之后的格子是未来格', midWeek.columns[4][3].future, true);
 check('今天仍是实际格', midWeek.columns[4][2].future, false);
+const ordered = heatmapCellsInOrder(grid);
+check('展示顺序长度 35', ordered.length, 35);
+check(
+  '展示顺序按日期严格递增',
+  ordered.every((cell, index) => index === 0 || cell.date > ordered[index - 1].date),
+  true,
+);
+check(
+  '每行从周一开始',
+  [0, 7, 14, 21, 28].every((index) => weekdayIdx(ordered[index].date) === 1),
+  true,
+);
+check('首格是起始周一', ordered[0].date, grid.start);
+check('末格是结束周日', ordered[34].date, grid.end);
+check('按日期取格子', heatmapCellOn(grid, '2026-12-13'), {
+  date: '2026-12-13',
+  count: 3,
+  future: false,
+});
+const updatedGrid = heatmapGridOf('2026-12-13', new Map([['2026-12-13', 5]]));
+check('数据变化后取到最新数量', heatmapCellOn(updatedGrid, '2026-12-13')?.count, 5);
+check('窗口外日期返回空', heatmapCellOn(grid, '2027-01-01'), null);
 
 // 档位与连续天数
 check('0 条是 0 档', levelOf(0), 0);

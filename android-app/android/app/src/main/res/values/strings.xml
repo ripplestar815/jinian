@@ -4,4 +4,6 @@
     <string name="title_activity_main">记念</string>
     <string name="package_name">com.jinian.app</string>
     <string name="custom_url_scheme">com.jinian.app</string>
+    <string name="widget_today_label">记念 · 今日待办</string>
+    <string name="widget_today_description">只读展示今天的待办，支持 2×2 小卡与 2×4 宽卡</string>
 </resources>

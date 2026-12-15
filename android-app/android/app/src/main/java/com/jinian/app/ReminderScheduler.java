@@ -64,69 +64,73 @@ final class ReminderScheduler {
         return NotificationManagerCompat.from(context).areNotificationsEnabled();
     }
 
-    /** 按网页推上来的全量计划重排；返回成功排上的条数 */
+    /**
+     * 按网页推上来的全量计划重排；返回成功排上的条数。
+     * 计划格式错误时返回 -1，并且不动已有闹钟，避免误清空有效提醒。
+     */
     static int reschedule(Context context, String planJson) {
+        JSONArray items;
+        try {
+            items = new JSONArray(planJson == null || planJson.trim().isEmpty() ? "[]" : planJson);
+        } catch (Exception e) {
+            return -1;
+        }
         cancelAll(context);
         ensureChannel(context);
-        prefs(context).edit().putString(KEY_PLAN, planJson == null ? "[]" : planJson).apply();
+        prefs(context).edit().putString(KEY_PLAN, items.toString()).apply();
         int count = 0;
-        try {
-            JSONArray items = new JSONArray(planJson);
-            long now = System.currentTimeMillis();
-            for (int i = 0; i < items.length(); i++) {
-                JSONObject item = items.optJSONObject(i);
-                if (item == null) continue;
-                String id = item.optString("id", "");
-                if (id.isEmpty()) continue;
-                // 通知点进来要定位的日程 id；旧格式计划没有这个字段，就从「日程id@日期」里截
-                String scheduleId = item.optString("scheduleId", "");
-                if (scheduleId.isEmpty()) {
-                    int split = id.indexOf('@');
-                    scheduleId = split > 0 ? id.substring(0, split) : id;
-                }
-                String title = item.optString("title", "记念");
-                String content = item.optString("content", "");
-                boolean daily = item.optBoolean("daily", false);
-                int hour = item.optInt("hour", 9);
-                int minute = item.optInt("minute", 0);
-
-                Calendar at = Calendar.getInstance();
-                at.set(Calendar.YEAR, item.optInt("year", at.get(Calendar.YEAR)));
-                at.set(Calendar.MONTH, Math.max(0, item.optInt("month", 1) - 1));
-                at.set(Calendar.DAY_OF_MONTH, item.optInt("day", at.get(Calendar.DAY_OF_MONTH)));
-                at.set(Calendar.HOUR_OF_DAY, hour);
-                at.set(Calendar.MINUTE, minute);
-                at.set(Calendar.SECOND, 0);
-                at.set(Calendar.MILLISECOND, 0);
-
-                long until = 0L;
-                JSONObject untilObj = item.optJSONObject("until");
-                if (untilObj != null) {
-                    Calendar u = Calendar.getInstance();
-                    u.set(Calendar.YEAR, untilObj.optInt("year", 1970));
-                    u.set(Calendar.MONTH, Math.max(0, untilObj.optInt("month", 1) - 1));
-                    u.set(Calendar.DAY_OF_MONTH, untilObj.optInt("day", 1));
-                    u.set(Calendar.HOUR_OF_DAY, 23);
-                    u.set(Calendar.MINUTE, 59);
-                    u.set(Calendar.SECOND, 59);
-                    until = u.getTimeInMillis();
-                }
-
-                if (daily) {
-                    while (at.getTimeInMillis() <= now) {
-                        at.add(Calendar.DAY_OF_MONTH, 1);
-                    }
-                    if (until > 0 && at.getTimeInMillis() > until) continue;
-                } else if (at.getTimeInMillis() <= now) {
-                    continue;
-                }
-
-                if (scheduleOne(context, scheduleId, title, content, at.getTimeInMillis(), daily, until)) {
-                    count++;
-                }
+        long now = System.currentTimeMillis();
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.optJSONObject(i);
+            if (item == null) continue;
+            String id = item.optString("id", "");
+            if (id.isEmpty()) continue;
+            // 通知点进来要定位的日程 id；旧格式计划没有这个字段，就从「日程id@日期」里截
+            String scheduleId = item.optString("scheduleId", "");
+            if (scheduleId.isEmpty()) {
+                int split = id.indexOf('@');
+                scheduleId = split > 0 ? id.substring(0, split) : id;
             }
-        } catch (Exception ignored) {
-            // 计划格式不对就保持空排程，别让应用崩
+            String title = item.optString("title", "记念");
+            String content = item.optString("content", "");
+            boolean daily = item.optBoolean("daily", false);
+            int hour = item.optInt("hour", 9);
+            int minute = item.optInt("minute", 0);
+
+            Calendar at = Calendar.getInstance();
+            at.set(Calendar.YEAR, item.optInt("year", at.get(Calendar.YEAR)));
+            at.set(Calendar.MONTH, Math.max(0, item.optInt("month", 1) - 1));
+            at.set(Calendar.DAY_OF_MONTH, item.optInt("day", at.get(Calendar.DAY_OF_MONTH)));
+            at.set(Calendar.HOUR_OF_DAY, hour);
+            at.set(Calendar.MINUTE, minute);
+            at.set(Calendar.SECOND, 0);
+            at.set(Calendar.MILLISECOND, 0);
+
+            long until = 0L;
+            JSONObject untilObj = item.optJSONObject("until");
+            if (untilObj != null) {
+                Calendar u = Calendar.getInstance();
+                u.set(Calendar.YEAR, untilObj.optInt("year", 1970));
+                u.set(Calendar.MONTH, Math.max(0, untilObj.optInt("month", 1) - 1));
+                u.set(Calendar.DAY_OF_MONTH, untilObj.optInt("day", 1));
+                u.set(Calendar.HOUR_OF_DAY, 23);
+                u.set(Calendar.MINUTE, 59);
+                u.set(Calendar.SECOND, 59);
+                until = u.getTimeInMillis();
+            }
+
+            if (daily) {
+                while (at.getTimeInMillis() <= now) {
+                    at.add(Calendar.DAY_OF_MONTH, 1);
+                }
+                if (until > 0 && at.getTimeInMillis() > until) continue;
+            } else if (at.getTimeInMillis() <= now) {
+                continue;
+            }
+
+            if (scheduleOne(context, scheduleId, title, content, at.getTimeInMillis(), daily, until)) {
+                count++;
+            }
         }
         return count;
     }

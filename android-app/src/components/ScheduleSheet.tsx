@@ -63,7 +63,7 @@ interface Props {
 
 function createDraft(today: string, raw = '', notify: { enabled: boolean; time: string }): Draft {
   const parsed = raw ? parseScheduleInput(raw, today) : null;
-  // 新建默认开启提醒，时间先跟随「设置 → 提醒 → 每日提醒时间」，单条可在面板里改
+  // 新建默认开启提醒，时间先跟随「设置 → 提醒 → 默认提醒时间」，单条可在面板里改
   const reminder = newScheduleReminder(notify.time, true);
   return {
     id: null,
@@ -281,7 +281,7 @@ export function ScheduleSheet({
       deletedAt: null,
     };
     const slot = reminderSlotOf(pseudo, { today });
-    if (slot) return `首次提醒：${describeReminder(slot, today)} · ${slot.content}`;
+    if (slot) return `预计下次提醒：${describeReminder(slot, today)} · ${slot.content}`;
     return pseudo.completionMode === 'daily'
       ? '今天的提醒时间已过，这条日程不会再提醒'
       : '最近的提醒时间已过，这条日程不会再提醒';
@@ -727,12 +727,19 @@ export function ScheduleSheet({
               {draft.reminder.enabled ? (
                 <>
                   {notify.enabled && reminderPreview ? (
-                    <p className="hint">{reminderPreview}</p>
+                    <>
+                      <p className="hint">{reminderPreview}</p>
+                      <p className="hint">
+                        保存并同步后，以「设置 → 提醒 → 已登记提醒」里的系统确认结果为准。
+                      </p>
+                    </>
                   ) : null}
                   {notify.enabled ? (
                     <p className="hint">
-                      到点由系统弹通知，App 不在前台也会响；每天 {draft.reminder.time} 提醒一次，直到做完或到期。
-                      不在这里改，就沿用「设置 → 提醒」里的每日时间；全部提醒最多排 29 条，按最近的排。
+                      {draft.completionMode === 'daily'
+                        ? '到点由系统弹通知，App 不在前台也会响；每天在设定时间提醒，当天已打卡则跳过，持续到结束日。'
+                        : '到点由系统弹通知，App 不在前台也会响；任务过半、到期前 3 天及到期当天提醒，重合日期只提醒一次，短任务不早于开始日。'}
+                      不在这里改，就沿用「设置 → 提醒」里的默认时间；全部提醒最多排 29 条，优先近期，空余名额补远期任务。
                     </p>
                   ) : null}
                   {reminderPermissionError ? (
@@ -742,7 +749,7 @@ export function ScheduleSheet({
                   ) : null}
                 </>
               ) : (
-                <p className="hint">开启后每天弹系统通知；App 没在运行时也会提醒。</p>
+                <p className="hint">开启后按所选完成方式弹系统通知；App 没在运行时也会提醒。</p>
               )}
             </>
           ) : (

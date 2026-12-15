@@ -11,8 +11,9 @@ import type { ReminderTiming, Schedule } from '../types.ts';
  * - 每天打卡：一条「每天重复」的提醒，从最近一个还没打卡、时间还没过的日子到结束日；
  * - 整体完成：平时不提醒，只在「任务过半」发一条一次性提醒，
  *   最后 3 天（含到期当天）每天一条一次性倒计时提醒，文案带当前自动提升的紧急度；
- * - 只登记首次触发在最近 REMINDER_WINDOW_DAYS 天内的条目，省系统名额
- *   （与鸿蒙端同口径：每端最多 29 条，留 1 条给设置页的测试提醒）。
+ * - 名额（与鸿蒙端同口径：每端最多 29 条，留 1 条给设置页的测试提醒）优先给最近
+ *   REMINDER_WINDOW_DAYS 天内要响的提醒；仍有空位时，先给尚未覆盖的远期日程各补最近一条，
+ *   剩余名额再按时间补充后续提醒。
  */
 
 export const MAX_REMINDERS = 29;
@@ -157,7 +158,23 @@ export function reminderSlotOf(
   return reminderSlotsOf(schedule, options)[0] ?? null;
 }
 
-/** 全部日程 → 提醒计划：只留窗口内的，按触发时间排序，最多 MAX_REMINDERS 条 */
+/** null 暂停同步并保留系统提醒，空数组明确要求系统清空提醒。 */
+export function reminderPlanForSync(
+  schedules: Schedule[] | null,
+  enabled: boolean,
+  today: string,
+): ReminderSlot[] | null {
+  if (!enabled) return [];
+  if (schedules === null) return null;
+  return buildReminderPlan(schedules, { today });
+}
+
+/**
+ * 全部日程 → 提醒计划（最多 limit 条，按触发时间排序）：
+ * 1. 先保留窗口内（最近 windowDays 天）的提醒，按时间排序占名额；
+ * 2. 还有空位时，给尚无任何已选提醒的日程各补它最近的一条远期提醒；
+ * 3. 仍有空位再按时间补齐其余后续提醒。
+ */
 export function buildReminderPlan(
   schedules: Schedule[],
   options: { now?: number; today?: string; limit?: number; windowDays?: number } = {},
@@ -165,16 +182,58 @@ export function buildReminderPlan(
   const now = options.now ?? Date.now();
   const today = options.today ?? toISO(new Date(now));
   const horizon = addDays(today, Math.max(0, Math.trunc(options.windowDays ?? REMINDER_WINDOW_DAYS)));
+  const limit = Math.max(1, Math.trunc(options.limit ?? MAX_REMINDERS));
 
-  const slots: ReminderSlot[] = [];
+  const allSlots: ReminderSlot[] = [];
+  const slotsBySchedule = new Map<string, ReminderSlot[]>();
   for (const schedule of schedules) {
-    for (const slot of reminderSlotsOf(schedule, { now, today })) {
-      if (slot.date <= horizon) slots.push(slot);
+    const slots = reminderSlotsOf(schedule, { now, today });
+    if (slots.length === 0) continue;
+    slotsBySchedule.set(schedule.id, slots);
+    allSlots.push(...slots);
+  }
+
+  const compare = (a: ReminderSlot, b: ReminderSlot) => a.at - b.at || a.id.localeCompare(b.id);
+  const selected: ReminderSlot[] = [];
+  const selectedIds = new Set<string>();
+  const coveredSchedules = new Set<string>();
+
+  const take = (slot: ReminderSlot) => {
+    if (selected.length >= limit || selectedIds.has(slot.id)) return;
+    selected.push(slot);
+    selectedIds.add(slot.id);
+    coveredSchedules.add(slot.scheduleId);
+  };
+
+  const near = allSlots.filter((slot) => slot.date <= horizon).sort(compare);
+  for (const slot of near) {
+    if (selected.length >= limit) break;
+    take(slot);
+  }
+
+  if (selected.length < limit) {
+    const firstFar: ReminderSlot[] = [];
+    for (const [scheduleId, slots] of slotsBySchedule) {
+      if (coveredSchedules.has(scheduleId)) continue;
+      const next = slots.find((slot) => !selectedIds.has(slot.id));
+      if (next) firstFar.push(next);
+    }
+    firstFar.sort(compare);
+    for (const slot of firstFar) {
+      if (selected.length >= limit) break;
+      take(slot);
     }
   }
-  slots.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
-  const limit = Math.max(1, Math.trunc(options.limit ?? MAX_REMINDERS));
-  return slots.slice(0, limit);
+
+  if (selected.length < limit) {
+    const rest = allSlots.filter((slot) => !selectedIds.has(slot.id)).sort(compare);
+    for (const slot of rest) {
+      if (selected.length >= limit) break;
+      take(slot);
+    }
+  }
+
+  return selected.sort(compare);
 }
 
 /**
