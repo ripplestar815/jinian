@@ -18,7 +18,7 @@ function ensureIndex(store: IDBObjectStore, name: string, keyPath: string): void
 
 export function openDB(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
-  dbPromise = new Promise((resolve, reject) => {
+  const opening = new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
@@ -68,11 +68,31 @@ export function openDB(): Promise<IDBDatabase> {
       }
       ensureIndex(entries, 'updatedAt', 'updatedAt');
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const db = req.result;
+      // 被阻塞的请求可能在重试后才成功，丢弃已经失效的连接。
+      if (dbPromise !== opening) {
+        db.close();
+        return;
+      }
+      const invalidate = () => {
+        if (dbPromise === opening) dbPromise = null;
+      };
+      db.onclose = invalidate;
+      db.onversionchange = () => {
+        invalidate();
+        db.close();
+      };
+      resolve(db);
+    };
     req.onerror = () => reject(req.error);
     req.onblocked = () => reject(new Error('数据库被其他窗口占用，请关闭其他 记念页面'));
   });
-  return dbPromise;
+  dbPromise = opening;
+  void opening.catch(() => {
+    if (dbPromise === opening) dbPromise = null;
+  });
+  return opening;
 }
 
 /** 读取全部记录（包含回收站里的） */

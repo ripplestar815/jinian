@@ -178,6 +178,15 @@ html[data-dynamic-bg='on'] .app::after {
   animation: view-in var(--dur-slow) var(--ease-out) both;
 }
 
+/* 读取失败时只保留错误面板，别让各视图一直停在加载骨架 */
+.view[data-load-error='1'] > :not(.load-error) {
+  display: none;
+}
+
+.view[data-load-error='1'] > .load-error {
+  margin-top: 24px;
+}
+
 @keyframes view-in {
   from {
     opacity: 0;
@@ -2458,6 +2467,24 @@ details.reminder > summary::-webkit-details-marker {
   color: var(--ink);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.chunk-notice {
+  margin-top: 12px;
+  padding: 9px 11px;
+  border: 1.5px dashed var(--rule);
+  background: var(--paper-card);
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.chunk-notice p {
+  margin: 0;
+}
+
+.chunk-notice p + p {
+  margin-top: 4px;
 }
 
 /* ---------- 从通知点进来时的高亮 ---------- */

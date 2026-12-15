@@ -51,15 +51,23 @@ interface Props {
   };
   trashCount: number;
   onExport: () => void;
-  onRestoreFiles: (files: File[]) => void;
+  onRestoreFiles: (files: File[]) => void | Promise<void>;
   onOpenTrash: () => void;
   /** 当前环境是否支持系统提醒（只有 App 里有） */
   reminderNative: boolean;
   reminders: ReminderSyncView | null;
+  reminderPaused: boolean;
   /** 通知总开关（关闭后不登记任何提醒） */
   notifyEnabled: boolean;
-  /** 每日提醒时间，新建日程的默认值 */
+  /** 默认提醒时间，只用于新建日程 */
   notifyTime: string;
+  /** 本次计算出的提醒计划条数；读库失败或网页版为 null */
+  plannedReminders: number | null;
+  /** 当前环境是否支持桌面卡片（只有 App 里有） */
+  widgetSupported: boolean;
+  /** 桌面卡片是否只显示数量、隐藏待办标题 */
+  widgetHidden: boolean;
+  onChangeWidgetHidden: (hidden: boolean) => void;
   /** 平板：横屏和竖屏各裁一张背景；手机仍是一张 */
   dualWallpaper: boolean;
   onChangeNotifyEnabled: (next: boolean) => void;
@@ -82,8 +90,13 @@ export function SettingsView({
   onOpenTrash,
   reminderNative,
   reminders,
+  reminderPaused,
   notifyEnabled,
   notifyTime,
+  plannedReminders,
+  widgetSupported,
+  widgetHidden,
+  onChangeWidgetHidden,
   dualWallpaper,
   onChangeNotifyEnabled,
   onChangeNotifyTime,
@@ -202,7 +215,7 @@ export function SettingsView({
     if (files.length === 0) return;
     setRestoreError(null);
     try {
-      onRestoreFiles(files);
+      await onRestoreFiles(files);
     } catch (e) {
       setRestoreError(e instanceof Error ? e.message : '读取备份文件失败');
     }
@@ -722,6 +735,45 @@ export function SettingsView({
         </div>
       </section>
 
+      {widgetSupported ? (
+        <section className="zone">
+          <div className="zone-head">
+            <span className="zone-name">桌面卡片</span>
+            <span className="zone-note">只读今日待办</span>
+          </div>
+          <div className="settings-block">
+            <div className="settings-row">
+              <span>卡片内容</span>
+              <span className="settings-value">
+                {widgetHidden ? '仅显示数量' : '显示待办标题'}
+              </span>
+            </div>
+            <div className="settings-chips" role="group" aria-label="桌面卡片内容显示">
+              <button
+                type="button"
+                className="chip"
+                aria-pressed={!widgetHidden}
+                onClick={() => onChangeWidgetHidden(false)}
+              >
+                显示标题
+              </button>
+              <button
+                type="button"
+                className="chip"
+                aria-pressed={widgetHidden}
+                onClick={() => onChangeWidgetHidden(true)}
+              >
+                隐藏标题
+              </button>
+            </div>
+            <p className="settings-hint">
+              添加「记念 · 今日待办」桌面卡片后，会只读展示今天的待办；小号卡片显示前两条，宽卡显示前四条。
+              点击卡片进入今天页；隐藏标题时只显示数量，不把待办内容交给卡片。
+            </p>
+          </div>
+        </section>
+      ) : null}
+
       <section className="zone">
         <div className="zone-head">
           <span className="zone-name">提醒</span>
@@ -755,14 +807,14 @@ export function SettingsView({
               {notifyEnabled ? (
                 <>
                   <div className="settings-row">
-                    <span>每日提醒时间</span>
+                    <span>默认提醒时间</span>
                     <span className="settings-value">{notifyTime}</span>
                   </div>
                   <div className="inline-date">
                     <TimePicker value={notifyTime} onChange={onChangeNotifyTime} />
                   </div>
                   <p className="settings-hint">
-                    新建日程默认在这个时间每天提醒；单条日程可以在新建或编辑时单独改时间。
+                    只影响新建日程；已有日程仍用各自保存的提醒时间，可在编辑时单独修改。
                   </p>
                 </>
               ) : (
@@ -771,15 +823,28 @@ export function SettingsView({
                 </p>
               )}
               <div className="settings-row">
-                <span>已排提醒</span>
+                <span>已登记提醒</span>
                 <span className="settings-value">
-                  {reminders === null
-                    ? '同步中…'
-                    : reminders.error && reminders.confirmed === 0 && !reminders.agentBlocked
-                      ? '同步失败'
-                      : `${reminders.confirmed} 条${reminders.agentBlocked ? '（系统定时）' : ''}`}
+                  {reminderPaused
+                    ? '数据读取失败，已暂停同步'
+                    : reminders === null
+                      ? '同步中…'
+                      : reminders.error && reminders.confirmed === 0 && !reminders.agentBlocked
+                        ? '同步失败'
+                        : `已登记 ${reminders.confirmed} 条${reminders.agentBlocked ? '（系统定时）' : ''}`}
                 </span>
               </div>
+              {notifyEnabled &&
+              reminders &&
+              plannedReminders !== null &&
+              reminders.confirmed < plannedReminders ? (
+                <p className="settings-hint">
+                  本次计划 {plannedReminders} 条，系统已确认 {reminders.confirmed} 条，未确认的提醒不会生效。
+                  {reminders.agentBlocked
+                    ? '系统定时通知只覆盖未来 24 小时，更远的提醒会在下次打开 App 后补排；长期不打开应用可能漏提醒。'
+                    : '请检查通知权限或系统提醒名额。'}
+                </p>
+              ) : null}
               <div className="settings-row">
                 <span>通知权限</span>
                 <span className="settings-value">
@@ -825,7 +890,8 @@ export function SettingsView({
               ) : null}
               {reminders?.agentBlocked ? (
                 <p className="settings-hint">
-                  「后台代理提醒」尚未开通，现用<strong>系统定时通知</strong>：24 小时内、App 不在也能弹。
+                  「后台代理提醒」尚未开通，现用<strong>系统定时通知</strong>：只覆盖未来 24 小时，App 不在也能弹；
+                  更远的提醒会在下次打开 App 后重新排入，长期不打开应用可能覆盖不全。
                 </p>
               ) : null}
               {reminders?.error && !reminders.agentBlocked ? (
@@ -834,7 +900,7 @@ export function SettingsView({
                 </p>
               ) : null}
               {reminderOk ? <p className="settings-hint">{reminderOk}</p> : null}
-              <p className="settings-hint">改完日程会自动重排。</p>
+              <p className="settings-hint">改完日程、跨日后或回到前台会自动重排。</p>
             </>
           ) : (
             <p className="settings-hint">
@@ -858,7 +924,7 @@ export function SettingsView({
             onClick={handleVersionTap}
           >
             <span>版本</span>
-            <span className="settings-value">1.6.0 · 单机版</span>
+            <span className="settings-value">{__APP_VERSION__} · 单机版</span>
           </div>
           <div className="settings-row">
             <span>存储</span>

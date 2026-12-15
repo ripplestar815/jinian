@@ -13,8 +13,7 @@ interface Props {
   onTab: (tab: 'open' | 'completed') => void;
   onOpen: (memo: Memo) => void;
   onToggleDone: (memo: Memo, done: boolean) => void;
-  /** 一次清空所有已完成的备忘（整批进回收站） */
-  onClearCompleted: () => Promise<void> | void;
+  onClearCompleted: (ids: readonly string[]) => Promise<void>;
   onNew: () => void;
   loading: boolean;
 }
@@ -181,7 +180,7 @@ export function MemoView({
             <span className="zone-name">已完成</span>
             <div className="zone-head-tools">
               <span className="zone-note">按完成时间排序</span>
-              <ClearCompleted count={filteredCompleted.length} onConfirm={onClearCompleted} />
+              <ClearCompleted key={keyword} items={filteredCompleted} onConfirm={onClearCompleted} />
             </div>
           </div>
           <div className="list">{filteredCompleted.map(renderCompleted)}</div>

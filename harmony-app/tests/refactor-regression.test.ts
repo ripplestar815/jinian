@@ -1,7 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import JSON5 from 'json5';
 import { buildReminderPlan, describeReminder, reminderPlanSignature } from '../src/lib/reminders.ts';
 import type { Schedule } from '../src/types.ts';
+
+test('前端版本与鸿蒙工程版本一致', () => {
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
+  const { app } = JSON5.parse(read('../harmony/AppScope/app.json5'));
+  const pkg = JSON.parse(read('../package.json'));
+  const lock = JSON.parse(read('../package-lock.json'));
+  assert.equal(pkg.version, app.versionName);
+  assert.equal(lock.version, pkg.version);
+  assert.equal(lock.packages[''].version, pkg.version);
+});
 
 function makeSchedule(overrides: Partial<Schedule> = {}): Schedule {
   return {

@@ -6,8 +6,18 @@ import { util } from '@kit.ArkTS';
 import { window } from '@kit.ArkUI';
 import { webview } from '@kit.ArkWeb';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { PermissionResult, ReminderBridge, ReminderSyncResult } from './ReminderBridge';
 import { LaunchIntent } from './LaunchIntent';
+import {
+  refreshWidgetForms,
+  saveWidgetSnapshot,
+  WidgetRefreshStats,
+  WidgetSnapshot
+} from './WidgetData';
+
+const WIDGET_LOG_DOMAIN: number = 0x0000;
+const WIDGET_LOG_TAG: string = 'QuickDOWidget';
 
 const PAPER: string = '#FBF6EA';
 const BOARD: string = '#23211F';
@@ -35,6 +45,13 @@ interface DynamicMediaSet {
   wide: DynamicMediaItem | null;
 }
 
+interface WidgetSyncJob {
+  context: common.UIAbilityContext;
+  snapshotJson: string;
+  callbackId: string;
+  receivedAt: number;
+}
+
 /**
  * 暴露给网页的原生能力（window.QuickDoNative）。
  *
@@ -48,6 +65,8 @@ interface DynamicMediaSet {
 export class QuickDoBridge {
   private context: common.UIAbilityContext | null = null;
   private controller: webview.WebviewController | null = null;
+  private widgetQueue: Array<WidgetSyncJob> = [];
+  private widgetSyncBusy: boolean = false;
 
   bind(context: common.UIAbilityContext, controller: webview.WebviewController): void {
     this.context = context;
@@ -180,6 +199,70 @@ export class QuickDoBridge {
       return;
     }
     this.applyClearMovingPhoto(context, callbackId);
+  }
+
+  /** 网页调用：QuickDoNative.setWidgetSnapshot(snapshotJson, callbackId)：同步只读桌面卡片快照 */
+  setWidgetSnapshot(snapshotJson: string, callbackId: string): void {
+    const context = this.context;
+    if (context === null) {
+      this.resolve(callbackId, false, '应用还没准备好，请重试');
+      return;
+    }
+    this.widgetQueue.push({
+      context: context,
+      snapshotJson: snapshotJson,
+      callbackId: callbackId,
+      receivedAt: Date.now()
+    });
+    if (!this.widgetSyncBusy) {
+      void this.drainWidgetQueue();
+    }
+  }
+
+  /** 串行处理快照写入与卡片刷新，保证卡片最终显示最后一次提交的数据 */
+  private async drainWidgetQueue(): Promise<void> {
+    if (this.widgetSyncBusy) {
+      return;
+    }
+    const job: WidgetSyncJob | undefined = this.widgetQueue.shift();
+    if (job === undefined) {
+      return;
+    }
+    this.widgetSyncBusy = true;
+    const startedAt: number = Date.now();
+    try {
+      if (job.snapshotJson.length > 20000) {
+        throw new Error('桌面卡片数据过大');
+      }
+      // 同步调用在第一个 await 之前完成：即使网页马上切后台，快照文件也已落盘
+      const snapshot: WidgetSnapshot = saveWidgetSnapshot(job.context, job.snapshotJson);
+      const writtenAt: number = Date.now();
+      const stats: WidgetRefreshStats = await refreshWidgetForms(job.context, snapshot);
+      const finishedAt: number = Date.now();
+      hilog.info(
+        WIDGET_LOG_DOMAIN,
+        WIDGET_LOG_TAG,
+        'widget sync wait=%{public}d write=%{public}d refresh=%{public}d total=%{public}d age=%{public}d updated=%{public}d skipped=%{public}d',
+        startedAt - job.receivedAt,
+        writtenAt - startedAt,
+        finishedAt - writtenAt,
+        finishedAt - job.receivedAt,
+        startedAt - snapshot.generatedAt,
+        stats.updated,
+        stats.skipped
+      );
+      this.resolve(job.callbackId, true, '');
+    } catch (error) {
+      const err = error as BusinessError;
+      const message: string = err.message === undefined ? '同步桌面卡片失败' : err.message;
+      hilog.warn(WIDGET_LOG_DOMAIN, WIDGET_LOG_TAG, 'widget sync failed: %{public}s', message);
+      this.resolve(job.callbackId, false, message);
+    } finally {
+      this.widgetSyncBusy = false;
+      if (this.widgetQueue.length > 0) {
+        void this.drainWidgetQueue();
+      }
+    }
   }
 
   private async applyPickMovingPhoto(

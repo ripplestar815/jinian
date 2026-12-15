@@ -32,11 +32,13 @@ import {
   requestNativeNotificationPermission,
   saveTextFile,
   sendNativeTestReminder,
+  supportsNativeWidget,
   syncNativeReminders,
+  syncNativeWidgetSnapshot,
   takeNativeLaunchIntent,
 } from './lib/platform/native';
 import type { LaunchIntentPayload } from './lib/platform/native';
-import { buildReminderPlan, reminderPlanSignature } from './lib/reminders';
+import { reminderPlanForSync, reminderPlanSignature } from './lib/reminders';
 import {
   markNotifyPermissionAsked,
   readNotifyPrefs,
@@ -44,6 +46,7 @@ import {
 } from './lib/notify-prefs';
 import { EXIT_HINT, EXIT_WINDOW_MS, planBack } from './lib/back';
 import {
+  analyzeChunkSelection,
   applyRestore,
   collectLocal,
   formatSize,
@@ -51,9 +54,10 @@ import {
   parseBackup,
   planRestore,
   splitBackup,
+  summarizeBackupPayload,
+  summarizeBackupText,
 } from './lib/backup';
-import type { BackupPayload, RestorePlan } from './lib/backup';
-import { readBackground } from './lib/background';
+import type { BackupFileSummary, BackupPayload, ChunkAnalysis, RestorePlan } from './lib/backup';
 import { useLayoutMode } from './lib/layout';
 import {
   dailyCompletionCounts,
@@ -62,8 +66,10 @@ import {
   totalOf,
 } from './lib/stats';
 import { getDeviceId, getDeviceName } from './lib/device';
-import { readPreference } from './lib/theme';
-import { loadTrash, purgeExpired } from './lib/trash';
+import { readPreference, useTheme } from './lib/theme';
+import { buildWidgetSnapshot } from './lib/widget-snapshot';
+import { createWidgetSnapshotSync } from './lib/widget-sync';
+import { readWidgetHidden, writeWidgetHidden } from './lib/widget-prefs';
 import {
   byCurrentPriority,
   sortCompleted,
@@ -82,12 +88,18 @@ type SheetState =
   | { kind: 'record-section'; initial: RecordSection | null }
   | { kind: 'record-entry'; section: RecordSection; initial: RecordEntry | null }
   | { kind: 'trash' }
-  | { kind: 'restore-multi'; files: File[] }
+  | {
+      kind: 'restore-multi';
+      files: File[];
+      summaries: BackupFileSummary[];
+      chunkAnalysis: ChunkAnalysis;
+    }
   | {
       kind: 'restore';
       payload: BackupPayload;
       plan: RestorePlan;
       source: { deviceName: string; exportedAt: string };
+      chunkAnalysis: ChunkAnalysis;
     };
 
 interface ToastState {
@@ -108,12 +120,14 @@ interface ReminderSyncState {
 
 export default function App() {
   const today = useToday();
+  const { mode: themeMode } = useTheme();
   const {
     schedules,
     memos,
     moments,
     recordSections,
     recordEntries,
+    trashEntries,
     ready,
     loadError,
     reloadAll,
@@ -121,6 +135,7 @@ export default function App() {
     removeSchedule,
     saveMemo,
     removeMemo,
+    clearCompleted,
     saveMoment,
     removeMoment,
     saveSection,
@@ -150,9 +165,15 @@ export default function App() {
   const [memoTab, setMemoTab] = useState<'open' | 'completed'>('open');
   const [sheet, setSheet] = useState<SheetState | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
-  const [trashCount, setTrashCount] = useState(0);
+  const trashCount = trashEntries.length;
   /** 回收站里的日程也参与「最近 5 周」统计（30 天内还在） */
-  const [trashSchedules, setTrashSchedules] = useState<Schedule[]>([]);
+  const trashSchedules = useMemo(
+    () =>
+      trashEntries
+        .filter((entry) => entry.kind === 'schedule')
+        .map((entry) => entry.record as Schedule),
+    [trashEntries],
+  );
   /** 点今日概览的三个数字后，滚到对应分区并闪一下 */
   const [jump, setJump] = useState<{
     target: 'pending' | 'completed' | 'expired';
@@ -161,15 +182,25 @@ export default function App() {
   /** 从通知点进来时高亮的那条日程；几秒后自动清空 */
   const [flashId, setFlashId] = useState<string | null>(null);
   const [restoreBusy, setRestoreBusy] = useState(false);
+  const restoreBusyRef = useRef(false);
   const [restoreError, setRestoreError] = useState<string | null>(null);
   const [restoreProgress, setRestoreProgress] = useState<{ done: number; total: number } | null>(
     null,
   );
+  const [restoreRefreshFailed, setRestoreRefreshFailed] = useState(false);
+  const [restoreRefreshBusy, setRestoreRefreshBusy] = useState(false);
+  const restoreFailureBaseRef = useRef('');
   const [reminderSync, setReminderSync] = useState<ReminderSyncState | null>(null);
   /** 权限刚开启时递增，驱动提醒计划立即补同步 */
   const [reminderNonce, setReminderNonce] = useState(0);
-  /** 通知总开关 + 每日提醒时间（新建日程的默认值） */
+  /** 通知总开关 + 默认提醒时间（只用于新建日程） */
   const notifyPrefs = useNotifyPrefs();
+  /** 桌面卡片是否隐藏待办标题 */
+  const [widgetHidden, setWidgetHidden] = useState<boolean>(() => readWidgetHidden());
+  const changeWidgetHidden = useCallback((next: boolean) => {
+    setWidgetHidden(next);
+    writeWidgetHidden(next);
+  }, []);
 
   /** 上次成功下发给原生侧的提醒计划签名（含 today），无实质变化不重排原生闹钟 */
   const prevReminderSigRef = useRef<string | null>(null);
@@ -195,6 +226,11 @@ export default function App() {
     },
     [],
   );
+
+  const markRestoreBusy = useCallback((value: boolean) => {
+    restoreBusyRef.current = value;
+    setRestoreBusy(value);
+  }, []);
 
   useEffect(() => () => window.clearTimeout(toastTimer.current), []);
 
@@ -254,20 +290,16 @@ export default function App() {
 
   // 提醒计划计算与签名防抖：仅当提醒条目实质变化、自然日切换或刚获得通知权限时才下发原生重排
   // 通知总开关关闭时下发空计划，由原生侧清空已登记的提醒
-  const reminderPlan = useMemo(
-    () =>
-      isNativePlatform() && ready
-        ? notifyPrefs.enabled
-          ? buildReminderPlan(schedules, { today })
-          : []
-        : null,
-    [ready, schedules, today, notifyPrefs.enabled],
-  );
+  const reminderPlan = useMemo(() => {
+    if (!isNativePlatform()) return null;
+    return reminderPlanForSync(ready ? schedules : null, notifyPrefs.enabled, today);
+  }, [ready, schedules, today, notifyPrefs.enabled]);
 
   useEffect(() => {
     if (!reminderPlan) return;
     const signature = reminderPlanSignature(reminderPlan, today);
     if (prevReminderSigRef.current === signature) return;
+    setReminderSync(null);
 
     const timer = window.setTimeout(() => {
       void syncNativeReminders(reminderPlan)
@@ -296,6 +328,38 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [reminderPlan, today, reminderNonce]);
 
+  // 桌面卡片只读快照：隐私同意并读库成功后生成；数据或隐藏开关变化时立即推给原生，
+  // 发送中只保留最新一份，切后台 / 隐藏前再把最新快照立刻落盘一次
+  const widgetSyncRef = useRef<ReturnType<typeof createWidgetSnapshotSync> | null>(null);
+  const widgetSnapshot = useMemo(() => {
+    if (!ready || !isNativePlatform()) return null;
+    return buildWidgetSnapshot(schedules, today, { hidden: widgetHidden, theme: themeMode });
+  }, [ready, schedules, today, widgetHidden, themeMode]);
+
+  useEffect(() => {
+    if (!widgetSnapshot || !supportsNativeWidget()) return;
+    if (!widgetSyncRef.current) {
+      widgetSyncRef.current = createWidgetSnapshotSync(syncNativeWidgetSnapshot);
+    }
+    widgetSyncRef.current.push(widgetSnapshot);
+  }, [widgetSnapshot]);
+
+  useEffect(() => {
+    const flush = () => widgetSyncRef.current?.flush();
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flush();
+      else widgetSyncRef.current?.retry();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('blur', flush);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('blur', flush);
+    };
+  }, []);
+
   // Service Worker 发现新版本时提示刷新；首装没有 controller，不会弹
   useEffect(() => {
     const onUpdate = () =>
@@ -304,31 +368,8 @@ export default function App() {
     return () => window.removeEventListener('quick-do:update-ready', onUpdate);
   }, [showToast]);
 
-  /** 启动时清掉超过 30 天的回收站条目，并把条数读出来（单事务完成） */
-  const refreshTrash = useCallback(async () => {
-    try {
-      await purgeExpired();
-      const list = await loadTrash();
-      setTrashCount(list.length);
-      setTrashSchedules(
-        list
-          .filter((entry) => entry.kind === 'schedule')
-          .map((entry) => entry.record as Schedule),
-      );
-    } catch {
-      /* 读不到就不显示计数，不影响主流程 */
-    }
-  }, []);
-
-  useEffect(() => {
-    void refreshTrash();
-  }, [refreshTrash]);
-
-  /** 全量恢复 / 回收站操作后单事务读库 + 同步刷新回收站计数 */
-  const syncAllFromStorage = useCallback(async () => {
-    await reloadAll();
-    await refreshTrash();
-  }, [reloadAll, refreshTrash]);
+  /** 全量恢复 / 回收站操作后单次读库，活动列表、回收站计数与待过期清理一起刷新 */
+  const syncAllFromStorage = useCallback(() => reloadAll(), [reloadAll]);
 
   // 记录当前页，供返回时保存滚动位置
   useEffect(() => {
@@ -384,6 +425,15 @@ export default function App() {
    */
   useEffect(() => {
     const openFromLaunch = (payload: LaunchIntentPayload) => {
+      if (payload.openToday) {
+        setSheet(null);
+        setSectionId(null);
+        setSelectedScheduleId(null);
+        setOverviewOpen(false);
+        if (viewRef.current !== 'today') setView('today');
+        if (mainRef.current) mainRef.current.scrollTop = 0;
+        return;
+      }
       if (!payload.scheduleId) return;
       setSheet(null);
       setSectionId(null);
@@ -493,7 +543,7 @@ export default function App() {
   const overview = useMemo(() => {
     const all = [...schedules, ...trashSchedules];
     const monday = startOfWeek(today);
-    const windowCounts = dailyCompletionCounts(all, addDays(monday, -28), addDays(monday, 34));
+    const windowCounts = dailyCompletionCounts(all, addDays(monday, -28), addDays(monday, 6));
     // 连续天数可能比 5 周长，单独用近一年的数据算，避免被窗口截断
     const fullCounts = dailyCompletionCounts(all, addDays(today, -366), today);
     return {
@@ -597,8 +647,9 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [jump, view, allTab, ready]);
 
-  /** 关面板 */
+  /** 关面板；恢复写入期间先拦住，避免后台继续写入而用户不知情 */
   const closeSheet = useCallback(() => {
+    if (restoreBusyRef.current) return;
     setSheet(null);
   }, []);
 
@@ -618,6 +669,7 @@ export default function App() {
    */
   useEffect(() => {
     const onBack = (): string => {
+      if (restoreBusyRef.current) return 'handled';
       const plan = planBack(
         {
           sheetOpen: sheetRef.current !== null,
@@ -672,13 +724,13 @@ export default function App() {
   const handleScheduleDelete = async (id: string) => {
     await removeSchedule(id);
     showToast('已删除', '回收站', () => openSheet({ kind: 'trash' }), 6000);
-    void refreshTrash();
+    void reloadAll({ quiet: true });
   };
 
   const handleMemoDelete = async (id: string) => {
     await removeMemo(id);
     showToast('已删除', '回收站', () => openSheet({ kind: 'trash' }), 6000);
-    void refreshTrash();
+    void reloadAll({ quiet: true });
   };
 
   const handleMomentSaved = async (moment: Moment) => {
@@ -690,7 +742,7 @@ export default function App() {
   const handleMomentDelete = async (id: string) => {
     await removeMoment(id);
     showToast('已删除', '回收站', () => openSheet({ kind: 'trash' }), 6000);
-    void refreshTrash();
+    void reloadAll({ quiet: true });
   };
 
   const handleRecordSectionSaved = async (section: RecordSection, isNew: boolean) => {
@@ -704,7 +756,7 @@ export default function App() {
     await removeSectionWithEntries(id);
     setSheet(null);
     setSectionId(null);
-    void refreshTrash();
+    void reloadAll({ quiet: true });
     showToast('分区已删除', '回收站', () => openSheet({ kind: 'trash' }), 6000);
   };
 
@@ -717,7 +769,7 @@ export default function App() {
   const handleRecordEntryDelete = async (id: string) => {
     await removeEntry(id);
     showToast('已删除', '回收站', () => openSheet({ kind: 'trash' }), 6000);
-    void refreshTrash();
+    void reloadAll({ quiet: true });
   };
 
   /** 按年份把备份切成若干份：优先复用 splitBackup 预序列化的 jsonText，避免大图二次 stringify */
@@ -728,7 +780,7 @@ export default function App() {
         ...local,
         deviceId: await getDeviceId(),
         deviceName: getDeviceName(),
-        settings: { theme: readPreference(), background: readBackground() },
+        settings: { theme: readPreference() },
       });
       const totalSize = chunks.reduce((sum, chunk) => sum + chunk.size, 0);
 
@@ -788,7 +840,7 @@ export default function App() {
     }
   }
 
-  /** 选到备份文件：单文件预演并缓存增量变更集，多文件（分批备份）走批量合并 */
+  /** 选到备份文件：单文件预演并缓存增量变更集，多文件（分批备份）逐份预检后走批量合并 */
   async function handleRestoreFiles(files: File[]) {
     if (files.length === 0) return;
     if (files.length === 1) {
@@ -796,12 +848,18 @@ export default function App() {
         const text = await files[0].text();
         const payload = parseBackup(text);
         const plan = await planRestore(payload);
+        const chunkAnalysis = analyzeChunkSelection([
+          summarizeBackupPayload(files[0].name, payload),
+        ]);
         setRestoreError(null);
+        setRestoreProgress(null);
+        setRestoreRefreshFailed(false);
         openSheet({
           kind: 'restore',
           payload,
           plan,
           source: { deviceName: payload.deviceName, exportedAt: payload.exportedAt },
+          chunkAnalysis,
         });
       } catch (e) {
         showToast(e instanceof Error ? e.message : '读取备份失败', undefined, undefined, 6000);
@@ -810,61 +868,164 @@ export default function App() {
     }
     setRestoreError(null);
     setRestoreProgress(null);
-    openSheet({ kind: 'restore-multi', files });
+    setRestoreRefreshFailed(false);
+    // 逐份读取并解析，只保留设备/时间/分片摘要，避免一次把整批图片留在内存
+    const summaries: BackupFileSummary[] = [];
+    for (const file of files) {
+      try {
+        const text = await file.text();
+        summaries.push(summarizeBackupText(file.name, text));
+      } catch (e) {
+        summaries.push({
+          name: file.name,
+          deviceId: '',
+          deviceName: '',
+          exportedAt: '',
+          chunk: null,
+          error: e instanceof Error ? e.message : '读取失败',
+        });
+      }
+    }
+    const chunkAnalysis = analyzeChunkSelection(summaries);
+    openSheet({ kind: 'restore-multi', files, summaries, chunkAnalysis });
   }
 
   /** 单文件恢复确认：直接复用预演阶段缓存的 plan，消除二次全库扫盘 */
   async function handleRestoreConfirm() {
-    if (sheet?.kind !== 'restore') return;
-    setRestoreBusy(true);
+    if (sheet?.kind !== 'restore' || restoreBusyRef.current) return;
+    markRestoreBusy(true);
     setRestoreError(null);
+    setRestoreRefreshFailed(false);
     try {
       const preview = await applyRestore(sheet.payload, sheet.plan);
-      await syncAllFromStorage();
+      const refreshed = await syncAllFromStorage();
+      const total = preview.total;
+      const changed = total.inserted + total.updated + total.removed;
+      const resultText =
+        changed > 0
+          ? `新增 ${total.inserted} · 更新 ${total.updated} · 删除 ${total.removed}`
+          : '没有需要新增或更新的内容';
+      if (!refreshed.ok) {
+        const base = `已写入本机：${resultText}`;
+        restoreFailureBaseRef.current = base;
+        setRestoreError(
+          `${base}，但刷新列表失败：${refreshed.error ?? '读取本地数据失败'}；可点“重新读取列表”重试。`,
+        );
+        setRestoreRefreshFailed(true);
+        return;
+      }
+      markRestoreBusy(false);
       closeSheet();
       showToast(
-        `已恢复：新增 ${preview.total.inserted} · 更新${preview.total.updated} · 删除 ${preview.total.removed}`,
+        changed > 0 ? `已导入：${resultText}` : '没有需要导入的新内容',
         undefined,
         undefined,
         6000,
       );
     } catch (e) {
-      setRestoreError(e instanceof Error ? e.message : '恢复失败，请重试');
+      setRestoreError(e instanceof Error && e.message ? e.message : '恢复失败，请重试');
     } finally {
-      setRestoreBusy(false);
+      markRestoreBusy(false);
     }
   }
 
   /** 分批备份：逐个文件解析并合并，每个文件一个事务，最后汇总条数 */
   async function handleRestoreMultiConfirm() {
-    if (sheet?.kind !== 'restore-multi') return;
+    if (sheet?.kind !== 'restore-multi' || restoreBusyRef.current) return;
     const files = sheet.files;
-    setRestoreBusy(true);
+    markRestoreBusy(true);
     setRestoreError(null);
+    setRestoreRefreshFailed(false);
     setRestoreProgress({ done: 0, total: files.length });
+    let processed = 0;
+    let currentFile = files[0]?.name ?? '';
     try {
       async function* payloads() {
         for (const file of files) {
+          currentFile = file.name;
           const text = await file.text();
           yield parseBackup(text);
         }
       }
       const summary = await importBackupSequence(payloads(), (done) => {
+        processed = done;
         setRestoreProgress({ done, total: files.length });
       });
-      await syncAllFromStorage();
-      closeSheet();
+      const refreshed = await syncAllFromStorage();
+      const total = summary.preview.total;
+      const changed = total.inserted + total.updated + total.removed;
+      const resultText =
+        changed > 0
+          ? `新增 ${total.inserted} · 更新 ${total.updated} · 删除 ${total.removed}`
+          : '没有需要新增或更新的内容';
+      if (!refreshed.ok) {
+        setRestoreProgress(null);
+        const base = `已导入 ${summary.files} 个文件：${resultText}`;
+        restoreFailureBaseRef.current = base;
+        setRestoreError(
+          `${base}，但刷新列表失败：${refreshed.error ?? '读取本地数据失败'}；数据已写入，可点“重新读取列表”重试。`,
+        );
+        setRestoreRefreshFailed(true);
+        return;
+      }
       setRestoreProgress(null);
+      markRestoreBusy(false);
+      closeSheet();
       showToast(
-        `已恢复 ${summary.files} 个文件：新增${summary.preview.total.inserted} · 更新 ${summary.preview.total.updated} · 删除${summary.preview.total.removed}`,
+        changed > 0
+          ? `已导入 ${summary.files} 个文件：${resultText}`
+          : `已导入 ${summary.files} 个文件，没有需要新增或更新的内容`,
         undefined,
         undefined,
         7000,
       );
     } catch (e) {
-      setRestoreError(e instanceof Error ? e.message : '恢复失败，请重试');
+      setRestoreProgress(null);
+      const reason = e instanceof Error && e.message ? e.message : '恢复失败，请重试';
+      const failedFile = currentFile || '所选文件';
+      const base =
+        processed > 0
+          ? `已处理 ${processed}/${files.length}，${failedFile} 导入失败：${reason}；前 ${processed} 个文件的内容已保留`
+          : `已处理 0/${files.length}，${failedFile} 导入失败：${reason}；本批未写入任何内容`;
+      if (processed > 0) {
+        const refreshed = await syncAllFromStorage();
+        if (refreshed.ok) {
+          setRestoreError(`${base}，页面已刷新。`);
+        } else {
+          restoreFailureBaseRef.current = base;
+          setRestoreError(
+            `${base}，但刷新列表失败：${refreshed.error ?? '读取本地数据失败'}；已写入的数据仍在数据库里，可点“重新读取列表”重试。`,
+          );
+          setRestoreRefreshFailed(true);
+        }
+      } else {
+        setRestoreError(`${base}。`);
+      }
     } finally {
-      setRestoreBusy(false);
+      markRestoreBusy(false);
+    }
+  }
+
+  /** 恢复写入成功但列表刷新失败时的重试入口 */
+  async function handleRestoreRefreshRetry() {
+    if (restoreRefreshBusy) return;
+    setRestoreRefreshBusy(true);
+    try {
+      const refreshed = await syncAllFromStorage();
+      if (refreshed.ok) {
+        setRestoreRefreshFailed(false);
+        setRestoreError(
+          restoreFailureBaseRef.current
+            ? `${restoreFailureBaseRef.current}，列表已刷新。`
+            : '列表已刷新。',
+        );
+      } else {
+        setRestoreError(
+          `${restoreFailureBaseRef.current || '导入结果已保留'}，但刷新列表失败：${refreshed.error ?? '读取本地数据失败'}；请稍后重试。`,
+        );
+      }
+    } finally {
+      setRestoreRefreshBusy(false);
     }
   }
 
@@ -951,16 +1112,26 @@ export default function App() {
     setSheet({ kind: 'schedule', initial: null, prefill: text });
   };
 
-  /** 批量清空已完成：逐条软删，配合列表里的确认按钮 */
-  const clearCompletedSchedules = useCallback(async () => {
-    const done = schedules.filter((s) => s.completedAt !== null);
-    for (const item of done) await removeSchedule(item.id);
-  }, [schedules, removeSchedule]);
-
-  const clearCompletedMemos = useCallback(async () => {
-    const done = memos.filter((m) => m.completedAt !== null);
-    for (const item of done) await removeMemo(item.id);
-  }, [memos, removeMemo]);
+  async function handleClearCompleted(kind: 'schedules' | 'memos', ids: readonly string[]) {
+    try {
+      const result = await clearCompleted(kind, ids, today);
+      await reloadAll({ quiet: true });
+      if (result.cleared === 0) {
+        showToast('这些记录状态已变化，本次未清空任何记录');
+        return;
+      }
+      const skipped = result.skipped > 0
+        ? `，跳过 ${result.skipped} 条状态已变化的记录`
+        : '';
+      showToast(
+        `已将 ${result.cleared} 条移入回收站${skipped}`,
+        '回收站',
+        () => openSheet({ kind: 'trash' }),
+      );
+    } catch {
+      showToast('清空失败，本次未删除任何记录，请重试');
+    }
+  }
 
   return (
     <div
@@ -970,8 +1141,15 @@ export default function App() {
     >
       {expanded ? <NavRail view={view} onChange={changeView} onNew={openNew} /> : null}
       <main className="main" ref={mainRef}>
-        <div className="view" key={view}>
-          {loadError ? <p className="err">{loadError}</p> : null}
+        <div className="view" key={view} data-load-error={loadError ? '1' : undefined}>
+          {loadError ? (
+            <div className="err load-error" role="alert">
+              {loadError}
+              <button type="button" className="zone-action" onClick={() => void syncAllFromStorage()}>
+                重新读取
+              </button>
+            </div>
+          ) : null}
           {view === 'today' ? (
             <TodayView
               today={today}
@@ -1006,7 +1184,7 @@ export default function App() {
                 else void toggleDone(s, true);
               }}
               onToggleCompleted={(s) => void toggleDone(s, false)}
-              onClearCompleted={clearCompletedSchedules}
+              onClearCompleted={(ids) => handleClearCompleted('schedules', ids)}
               onNew={openNew}
               flashId={flashId}
               overviewOpen={!expanded && overviewOpen}
@@ -1024,7 +1202,7 @@ export default function App() {
               loading={!ready}
               onOpen={(m) => openSheet({ kind: 'memo', initial: m })}
               onToggleDone={(m, done) => void toggleMemoDone(m, done)}
-              onClearCompleted={clearCompletedMemos}
+              onClearCompleted={(ids) => handleClearCompleted('memos', ids)}
               onNew={openNew}
             />
           ) : null}
@@ -1082,8 +1260,13 @@ export default function App() {
               onOpenTrash={() => openSheet({ kind: 'trash' })}
               reminderNative={isNativePlatform()}
               reminders={reminderSync}
+              reminderPaused={!!loadError && notifyPrefs.enabled}
               notifyEnabled={notifyPrefs.enabled}
               notifyTime={notifyPrefs.time}
+              plannedReminders={reminderPlan ? reminderPlan.length : null}
+              widgetSupported={isNativePlatform()}
+              widgetHidden={widgetHidden}
+              onChangeWidgetHidden={changeWidgetHidden}
               dualWallpaper={layout !== 'compact'}
               onChangeNotifyEnabled={changeNotifyEnabled}
               onChangeNotifyTime={changeNotifyTime}
@@ -1094,7 +1277,7 @@ export default function App() {
         </div>
       </main>
 
-      {expanded && (view === 'today' || view === 'all') ? (
+      {expanded && !loadError && (view === 'today' || view === 'all') ? (
         <aside
           className="side-pane"
           key={selectedSchedule?.id ?? 'overview'}
@@ -1155,7 +1338,7 @@ export default function App() {
       ) : null}
 
       {sheet?.kind === 'trash' ? (
-        <TrashSheet onClose={closeSheet} onChanged={() => void syncAllFromStorage()} />
+        <TrashSheet onClose={closeSheet} onChanged={() => void reloadAll({ quiet: true })} />
       ) : null}
 
       {sheet?.kind === 'record-section' ? (
@@ -1184,21 +1367,30 @@ export default function App() {
         <RestoreSheet
           preview={sheet.plan.preview}
           source={sheet.source}
+          chunkAnalysis={sheet.chunkAnalysis}
           busy={restoreBusy}
+          refreshBusy={restoreRefreshBusy}
+          needsRefreshRetry={restoreRefreshFailed}
           error={restoreError}
           onClose={closeSheet}
           onConfirm={() => void handleRestoreConfirm()}
+          onRetryRefresh={() => void handleRestoreRefreshRetry()}
         />
       ) : null}
 
       {sheet?.kind === 'restore-multi' ? (
         <RestoreMultiSheet
           files={sheet.files}
+          summaries={sheet.summaries}
+          chunkAnalysis={sheet.chunkAnalysis}
           busy={restoreBusy}
+          refreshBusy={restoreRefreshBusy}
+          needsRefreshRetry={restoreRefreshFailed}
           progress={restoreProgress}
           error={restoreError}
           onClose={closeSheet}
           onConfirm={() => void handleRestoreMultiConfirm()}
+          onRetryRefresh={() => void handleRestoreRefreshRetry()}
         />
       ) : null}
 

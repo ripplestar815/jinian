@@ -1,5 +1,14 @@
 // 分批备份：按年份切分、超限再切 part、空数据兜底（纯函数，不碰 IndexedDB）
-import { BACKUP_VERSION, formatSize, parseBackup, splitBackup } from '../src/lib/backup.ts';
+import {
+  BACKUP_VERSION,
+  analyzeChunkSelection,
+  buildBackup,
+  formatSize,
+  parseBackup,
+  splitBackup,
+  summarizeBackupText,
+} from '../src/lib/backup.ts';
+import type { BackupFileSummary } from '../src/lib/backup.ts';
 import type { Memo, Moment, RecordEntry, RecordSection, Schedule } from '../src/types.ts';
 
 let failed = 0;
@@ -200,6 +209,132 @@ const meta = { deviceId: 'dev-1', deviceName: '测试机' };
     1,
     'light',
   ]);
+}
+
+// ---- 兼容含背景图的旧文件，但所有新导出都只保留主题 ----
+{
+  const settings = {
+    theme: 'dark',
+    background: { image: 'private-tall', wide: 'private-wide', blur: 10, veil: 30 },
+  };
+  const input = {
+    ...meta, settings, memos: [], recordEntries: [], recordSections: [],
+    schedules: [schedule('a', '2025-01-01'), schedule('b', '2026-01-01')],
+    moments: [moment('photo', Date.UTC(2026, 1, 1))],
+  };
+  const legacy = parseBackup(JSON.stringify(input));
+  const backup = buildBackup(legacy);
+  check('旧备份重新导出只保留主题', backup.settings, { theme: 'dark' });
+  check('随感照片保留', backup.moments[0].photo, input.moments[0].photo);
+  const chunks = [...splitBackup(input), ...splitBackup({ ...input, schedules: [], moments: [] })];
+  check('跨年和空备份都没有横竖屏背景', chunks.every((c) =>
+    !c.text.includes('private-') && !JSON.stringify(c.payload).includes('private-')), true);
+}
+
+// ---- 分片完整性预检 ----
+{
+  const info = (
+    name: string,
+    chunk: { year: string; index: number; count: number } | null,
+    overrides: Partial<BackupFileSummary> = {},
+  ): BackupFileSummary => ({
+    name,
+    deviceId: 'dev-1',
+    deviceName: '测试机',
+    exportedAt: '2026-12-14T08:00:00.000Z',
+    chunk,
+    error: null,
+    ...overrides,
+  });
+
+  const single = analyzeChunkSelection([info('a.json', { year: '2026', index: 1, count: 3 })]);
+  check('单选 1/3 判为不完整', single.complete, false);
+  check('单选 1/3 提示缺 2、3', single.issues.some((x) => x.includes('缺少第 2、3 份')), true);
+
+  const missingMiddle = analyzeChunkSelection([
+    info('a.json', { year: '2026', index: 1, count: 3 }),
+    info('c.json', { year: '2026', index: 3, count: 3 }),
+  ]);
+  check('选 1/3 与 3/3 仍提示缺第 2 份', missingMiddle.complete, false);
+  check('缺片文案', missingMiddle.issues.some((x) => x.includes('缺少第 2 份')), true);
+
+  const outOfOrder = analyzeChunkSelection([
+    info('c.json', { year: '2026', index: 3, count: 3 }),
+    info('a.json', { year: '2026', index: 1, count: 3 }),
+    info('b.json', { year: '2026', index: 2, count: 3 }),
+  ]);
+  check('乱序选全判为完整', [outOfOrder.complete, outOfOrder.issues.length], [true, 0]);
+
+  const duplicated = analyzeChunkSelection([
+    info('a.json', { year: '2026', index: 1, count: 3 }),
+    info('a-copy.json', { year: '2026', index: 1, count: 3 }),
+    info('b.json', { year: '2026', index: 2, count: 3 }),
+    info('c.json', { year: '2026', index: 3, count: 3 }),
+  ]);
+  check('重复选片判为不完整', duplicated.complete, false);
+  check('重复片文案', duplicated.issues.some((x) => x.includes('第 1 份重复选择了 2 次')), true);
+
+  const mixed = analyzeChunkSelection([
+    info('a.json', { year: '2026', index: 1, count: 1 }),
+    info('b.json', { year: '2026', index: 1, count: 1 }, { exportedAt: '2026-12-13T08:00:00.000Z' }),
+  ]);
+  check('跨批次混选判为不完整', mixed.complete, false);
+  check('混选文案', mixed.issues.some((x) => x.includes('2 个不同批次')), true);
+
+  const crossYear = analyzeChunkSelection([
+    info('y24.json', { year: '2024', index: 1, count: 1 }),
+    info('y26.json', { year: '2026', index: 1, count: 1 }),
+  ]);
+  check('同一次导出的不同年份可一起恢复', [crossYear.complete, crossYear.issues.length], [true, 0]);
+
+  const legacyOne = analyzeChunkSelection([info('old.json', null)]);
+  check('旧备份无法判断完整性', legacyOne.complete, null);
+  check('旧备份不显示缺片', legacyOne.issues.some((x) => x.includes('旧版备份不含分片信息')), true);
+  check('旧备份不误报缺片/重复', /缺少|重复选择了|不同批次/.test(legacyOne.issues.join(' ')), false);
+
+  const legacyTwo = analyzeChunkSelection([info('old-1.json', null), info('old-2.json', null)]);
+  check('同年份旧备份不误判成一批', [legacyTwo.complete, /缺少|重复选择了/.test(legacyTwo.issues.join(' '))], [
+    null,
+    false,
+  ]);
+
+  const broken = analyzeChunkSelection([
+    info('a.json', { year: '2026', index: 1, count: 2 }),
+    info('b.json', null, { error: '这个文件不是有效的备份文件' }),
+  ]);
+  check('损坏文件判为不完整', broken.complete, false);
+  check('损坏文件带文件名与原因', broken.issues.some((x) => x.includes('b.json 无法读取：这个文件不是有效的备份文件')), true);
+
+  const inconsistent = analyzeChunkSelection([
+    info('a.json', { year: '2026', index: 1, count: 2 }),
+    info('b.json', { year: '2026', index: 2, count: 3 }),
+  ]);
+  check('同批次总数不一致给出提示', inconsistent.issues.some((x) => x.includes('分片总数不一致')), true);
+
+  // 预检摘要只保留元信息，不保留照片正文
+  const parsed = summarizeBackupText(
+    'jinian-backup-2026.json',
+    chunksJson({ year: '2026', index: 1, count: 2 }),
+  );
+  check('预检摘要保留分片', parsed.chunk, { year: '2026', index: 1, count: 2 });
+  check('预检摘要标记旧备份', summarizeBackupText('old.json', JSON.stringify({ app: 'quick-do', version: 3, schedules: [] })).chunk, null);
+  check('预检摘要记录错误', summarizeBackupText('bad.json', 'broken').error, '这个文件不是有效的备份文件');
+}
+
+function chunksJson(chunk: { year: string; index: number; count: number }): string {
+  return JSON.stringify({
+    app: 'quick-do',
+    version: 3,
+    exportedAt: '2026-12-14T08:00:00.000Z',
+    deviceId: 'dev-1',
+    deviceName: '测试机',
+    schedules: [],
+    memos: [],
+    moments: [],
+    recordSections: [],
+    recordEntries: [],
+    chunk,
+  });
 }
 
 // ---- 体积文案 ----

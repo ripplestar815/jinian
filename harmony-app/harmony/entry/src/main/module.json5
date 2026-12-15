@@ -33,6 +33,21 @@
         ]
       }
     ],
+    "extensionAbilities": [
+      {
+        "name": "EntryFormAbility",
+        "srcEntry": "./ets/entryformability/EntryFormAbility.ets",
+        "label": "$string:EntryAbility_label",
+        "description": "$string:EntryAbility_desc",
+        "type": "form",
+        "metadata": [
+          {
+            "name": "ohos.extension.form",
+            "resource": "$profile:form_config"
+          }
+        ]
+      }
+    ],
     // 代理提醒能力（reminder_capability）已于 2026-12-10 审批通过，从 1.5.1 起声明该权限。
     // 该权限是 normal + system_grant，不走 ACL；受管控的是能力本身：
     // Profile 必须带 app-services-capabilities 里的 com.huawei.service.notification.agentreminder

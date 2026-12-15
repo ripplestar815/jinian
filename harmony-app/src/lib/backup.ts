@@ -38,7 +38,18 @@ const DATA_STORES = [
 
 export interface BackupSettings {
   theme?: string;
+  /** 仅用于读取旧备份，导出时不包含本机壁纸。 */
   background?: { image: string | null; blur: number; veil: number } | null;
+}
+
+function exportSettings(settings?: BackupSettings): BackupSettings | undefined {
+  return typeof settings?.theme === 'string' ? { theme: settings.theme } : undefined;
+}
+
+export interface BackupChunkInfo {
+  year: string;
+  index: number;
+  count: number;
 }
 
 export interface BackupPayload {
@@ -54,7 +65,23 @@ export interface BackupPayload {
   recordEntries: RecordEntry[];
   settings?: BackupSettings;
   /** 分批导出时的分片信息（单文件备份没有这个字段） */
-  chunk?: { year: string; index: number; count: number };
+  chunk?: BackupChunkInfo;
+}
+
+/** 多文件预检只保留这份摘要，不把整份备份（含照片）留在内存里 */
+export interface BackupFileSummary {
+  name: string;
+  deviceId: string;
+  deviceName: string;
+  exportedAt: string;
+  chunk: BackupChunkInfo | null;
+  error: string | null;
+}
+
+export interface ChunkAnalysis {
+  /** true：所选分片齐全；false：缺片/重复/混批/无法解析；null：旧格式无法判断 */
+  complete: boolean | null;
+  issues: string[];
 }
 
 export type BackupData = Pick<
@@ -101,8 +128,24 @@ export function buildBackup(input: BackupData & {
     moments: input.moments,
     recordSections: input.recordSections,
     recordEntries: input.recordEntries,
-    settings: input.settings,
+    settings: exportSettings(input.settings),
   };
+}
+
+export function parseChunkInfo(value: unknown): BackupChunkInfo | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!isObject(value)) throw new Error('备份分片信息格式错误');
+  const { year, index, count } = value;
+  if (typeof year !== 'string' || !/^\d{4}$/.test(year)) {
+    throw new Error('备份分片信息格式错误：年份无效');
+  }
+  if (typeof count !== 'number' || !Number.isInteger(count) || count < 1) {
+    throw new Error('备份分片信息格式错误：分片总数无效');
+  }
+  if (typeof index !== 'number' || !Number.isInteger(index) || index < 1 || index > count) {
+    throw new Error('备份分片信息格式错误：分片序号越界');
+  }
+  return { year, index, count };
 }
 
 /** 解析并校验：兼容 v1 / v2（没有记录表、没有 deletedAt），其余结构由 normalize 补齐 */
@@ -134,6 +177,7 @@ export function parseBackup(text: string): BackupPayload {
   }
 
   const settings = isObject(raw.settings) ? (raw.settings as BackupSettings) : undefined;
+  const chunk = parseChunkInfo(raw.chunk);
 
   return {
     app: BACKUP_APP,
@@ -147,6 +191,160 @@ export function parseBackup(text: string): BackupPayload {
     recordSections: rowsOf(raw.recordSections).map(normalizeRecordSection),
     recordEntries: rowsOf(raw.recordEntries).map(normalizeRecordEntry),
     settings,
+    ...(chunk ? { chunk } : {}),
+  };
+}
+
+/** 预检单个文件：成功时只返回设备/时间/分片摘要，失败时带上错误文案 */
+export function summarizeBackupText(name: string, text: string): BackupFileSummary {
+  try {
+    const payload = parseBackup(text);
+    return {
+      name,
+      deviceId: payload.deviceId,
+      deviceName: payload.deviceName,
+      exportedAt: payload.exportedAt,
+      chunk: payload.chunk ?? null,
+      error: null,
+    };
+  } catch (e) {
+    return {
+      name,
+      deviceId: '',
+      deviceName: '',
+      exportedAt: '',
+      chunk: null,
+      error: e instanceof Error ? e.message : '读取备份失败',
+    };
+  }
+}
+
+export function summarizeBackupPayload(name: string, payload: BackupPayload): BackupFileSummary {
+  return {
+    name,
+    deviceId: payload.deviceId,
+    deviceName: payload.deviceName,
+    exportedAt: payload.exportedAt,
+    chunk: payload.chunk ?? null,
+    error: null,
+  };
+}
+
+function exportKeyOf(file: BackupFileSummary): string {
+  return `${file.deviceId}\u0000${file.exportedAt}`;
+}
+
+/**
+ * 检查所选备份文件的分片完整性：
+ * - 同一批次按设备标识 + 导出时间区分，年份再分子组；不同年份但同一次导出可以一起恢复；
+ * - 同批次同年份检查缺片、重复片、总数不一致；
+ * - 选中多个不同批次时提示混选；
+ * - 旧备份没有 chunk 字段，只能给出“无法核对”，不按同年误判成同一批。
+ */
+export function analyzeChunkSelection(files: readonly BackupFileSummary[]): ChunkAnalysis {
+  const issues: string[] = [];
+  if (files.length === 0) return { complete: null, issues };
+
+  let hasError = false;
+  let hasUnknown = false;
+  const chunked: BackupFileSummary[] = [];
+
+  for (const file of files) {
+    if (file.error) {
+      hasError = true;
+      issues.push(`${file.name} 无法读取：${file.error}`);
+      continue;
+    }
+    if (file.chunk) chunked.push(file);
+    else hasUnknown = true;
+  }
+
+  if (hasUnknown) {
+    issues.push(
+      files.length === 1
+        ? '旧版备份不含分片信息，无法核对是否完整。'
+        : '所选文件包含不含分片信息的旧版备份，无法核对整批是否完整。',
+    );
+  }
+
+  const exports = new Map<
+    string,
+    { deviceName: string; exportedAt: string; years: Map<string, BackupFileSummary[]> }
+  >();
+  for (const file of chunked) {
+    const key = exportKeyOf(file);
+    let group = exports.get(key);
+    if (!group) {
+      group = {
+        deviceName: file.deviceName,
+        exportedAt: file.exportedAt,
+        years: new Map(),
+      };
+      exports.set(key, group);
+    }
+    const year = file.chunk?.year ?? '';
+    const list = group.years.get(year) ?? [];
+    list.push(file);
+    group.years.set(year, list);
+  }
+
+  if (exports.size > 1) {
+    const labels = Array.from(exports.values()).map(
+      (group) =>
+        `${group.deviceName || '未知设备'} / ${group.exportedAt || '导出时间未知'}`,
+    );
+    issues.push(
+      `所选分片来自 ${exports.size} 个不同批次（${labels.join('；')}），请确认没有混选。`,
+    );
+  }
+
+  let hasChunkIssue = false;
+  for (const group of exports.values()) {
+    for (const [year, list] of group.years) {
+      const counts = Array.from(new Set(list.map((file) => file.chunk?.count ?? 0))).sort(
+        (a, b) => a - b,
+      );
+      if (counts.length > 1) {
+        hasChunkIssue = true;
+        issues.push(
+          `${year} 年备份的分片总数不一致（${counts.join(' / ')}），可能混入了其他导出。`,
+        );
+      }
+
+      const byIndex = new Map<number, string[]>();
+      for (const file of list) {
+        const index = file.chunk?.index ?? 0;
+        const names = byIndex.get(index) ?? [];
+        names.push(file.name);
+        byIndex.set(index, names);
+      }
+      for (const [index, names] of byIndex) {
+        if (names.length > 1) {
+          hasChunkIssue = true;
+          issues.push(
+            `${year} 年备份第 ${index} 份重复选择了 ${names.length} 次（${names.join('、')}）。`,
+          );
+        }
+      }
+
+      const expected = Math.max(...counts);
+      const missing: number[] = [];
+      for (let index = 1; index <= expected; index += 1) {
+        if (!byIndex.has(index)) missing.push(index);
+      }
+      if (missing.length > 0) {
+        hasChunkIssue = true;
+        issues.push(
+          `${year} 年备份缺少第 ${missing.join('、')} 份（共 ${expected} 份）。`,
+        );
+      }
+    }
+  }
+
+  const failed = hasError || hasChunkIssue || exports.size > 1;
+  return {
+    complete: failed ? false : hasUnknown ? null : true,
+    issues,
   };
 }
 
@@ -412,7 +610,7 @@ export function splitBackup(
       moments: [],
       recordSections: input.recordSections,
       recordEntries: [],
-      settings: includeSettings ? input.settings : undefined,
+      settings: includeSettings ? exportSettings(input.settings) : undefined,
     };
     const scheduleParts: string[] = [];
     const memoParts: string[] = [];

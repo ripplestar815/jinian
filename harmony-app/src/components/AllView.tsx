@@ -30,8 +30,7 @@ interface Props {
   onOpen: (schedule: Schedule) => void;
   onToggleOpen: (schedule: Schedule) => void;
   onToggleCompleted: (schedule: Schedule) => void;
-  /** 一次清空所有已完成的日程（整批进回收站） */
-  onClearCompleted: () => Promise<void> | void;
+  onClearCompleted: (ids: readonly string[]) => Promise<void>;
   onNew: () => void;
   loading: boolean;
   /** 从通知点进来时要高亮的那条日程 */
@@ -331,7 +330,7 @@ export function AllView({
             <span className="zone-name">已完成</span>
             <div className="zone-head-tools">
               <span className="zone-note">按完成时间排序</span>
-              <ClearCompleted count={filteredCompleted.length} onConfirm={onClearCompleted} />
+              <ClearCompleted key={keyword} items={filteredCompleted} onConfirm={onClearCompleted} />
             </div>
           </div>
           <div className="list">{filteredCompleted.map(renderCompletedRow)}</div>

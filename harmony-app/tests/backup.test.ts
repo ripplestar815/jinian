@@ -133,6 +133,54 @@ throws(
   '更新版本',
 );
 
+// ---- 分片信息：保留并校验年份 / 序号 / 总数 ----
+{
+  const withChunk = parseBackup(
+    JSON.stringify({
+      app: 'quick-do',
+      version: 3,
+      schedules: [],
+      chunk: { year: '2026', index: 2, count: 3 },
+    }),
+  );
+  check('解析保留 chunk', withChunk.chunk, { year: '2026', index: 2, count: 3 });
+
+  const old = parseBackup(JSON.stringify({ app: 'quick-do', version: 3, schedules: [] }));
+  check('旧备份没有 chunk', old.chunk, undefined);
+
+  const base = { app: 'quick-do', version: 3, schedules: [] };
+  throws(
+    'chunk 不是对象',
+    () => parseBackup(JSON.stringify({ ...base, chunk: '2026' })),
+    '分片信息格式错误',
+  );
+  throws(
+    'chunk 年份无效',
+    () => parseBackup(JSON.stringify({ ...base, chunk: { year: '26', index: 1, count: 2 } })),
+    '年份无效',
+  );
+  throws(
+    'chunk 总数为 0',
+    () => parseBackup(JSON.stringify({ ...base, chunk: { year: '2026', index: 1, count: 0 } })),
+    '分片总数无效',
+  );
+  throws(
+    'chunk 序号为 0',
+    () => parseBackup(JSON.stringify({ ...base, chunk: { year: '2026', index: 0, count: 2 } })),
+    '序号越界',
+  );
+  throws(
+    'chunk 序号超过总数',
+    () => parseBackup(JSON.stringify({ ...base, chunk: { year: '2026', index: 4, count: 3 } })),
+    '序号越界',
+  );
+  throws(
+    'chunk 序号非整数',
+    () => parseBackup(JSON.stringify({ ...base, chunk: { year: '2026', index: 1.5, count: 3 } })),
+    '序号越界',
+  );
+}
+
 // ---- 空备份也能解析 ----
 {
   const parsed = parseBackup(JSON.stringify({ schedules: [], memos: [], moments: [] }));

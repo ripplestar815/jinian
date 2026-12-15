@@ -1,14 +1,19 @@
 import { useRef } from 'react';
 import { useDialogFocus } from '../hooks/useDialogFocus';
-import type { RestorePreview } from '../lib/backup';
+import type { ChunkAnalysis, RestorePreview } from '../lib/backup';
+import { ChunkNotice } from './ChunkNotice';
 
 interface Props {
   preview: RestorePreview;
   source: { deviceName: string; exportedAt: string };
+  chunkAnalysis: ChunkAnalysis;
   busy: boolean;
+  refreshBusy: boolean;
+  needsRefreshRetry: boolean;
   error: string | null;
   onClose: () => void;
   onConfirm: () => void;
+  onRetryRefresh: () => void;
 }
 
 function formatTime(iso: string): string {
@@ -18,7 +23,19 @@ function formatTime(iso: string): string {
   return `${date.getFullYear()} 年 ${date.getMonth() + 1} 月 ${date.getDate()} 日`;
 }
 
-export function RestoreSheet({ preview, source, busy, error, onClose, onConfirm }: Props) {
+export function RestoreSheet({
+  preview,
+  source,
+  chunkAnalysis,
+  busy,
+  refreshBusy,
+  needsRefreshRetry,
+  error,
+  onClose,
+  onConfirm,
+  onRetryRefresh,
+}: Props) {
+  const closeBlocked = busy || refreshBusy;
   const sheetRef = useRef<HTMLElement | null>(null);
   useDialogFocus(sheetRef);
 
@@ -32,7 +49,7 @@ export function RestoreSheet({ preview, source, busy, error, onClose, onConfirm 
 
   return (
     <>
-      <div className="backdrop" onClick={onClose} />
+      <div className="backdrop" onClick={closeBlocked ? undefined : onClose} />
       <section
         ref={sheetRef}
         className="sheet"
@@ -43,7 +60,13 @@ export function RestoreSheet({ preview, source, busy, error, onClose, onConfirm 
         <div className="sheet-head">
           <span className="sheet-title">从备份恢复</span>
           <div className="sheet-head-actions">
-            <button type="button" className="sheet-close" onClick={onClose} aria-label="关闭">
+            <button
+              type="button"
+              className="sheet-close"
+              disabled={closeBlocked}
+              onClick={onClose}
+              aria-label="关闭"
+            >
               ✕
             </button>
           </div>
@@ -75,17 +98,41 @@ export function RestoreSheet({ preview, source, busy, error, onClose, onConfirm 
               本机没有的内容才会新增。
             </p>
 
+            <ChunkNotice analysis={chunkAnalysis} />
+
             {error ? (
               <p className="err" role="alert">
                 {error}
               </p>
             ) : null}
+
+            {needsRefreshRetry ? (
+              <div className="sheet-actions">
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  disabled={closeBlocked}
+                  onClick={onRetryRefresh}
+                >
+                  {refreshBusy ? '读取中…' : '重新读取列表'}
+                </button>
+              </div>
+            ) : null}
           </section>
         </div>
 
         <div className="save-bar">
-          <button type="button" className="btn-primary" disabled={busy} onClick={onConfirm}>
-            {busy ? '正在恢复…' : '合并进本机'}
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={closeBlocked}
+            onClick={onConfirm}
+          >
+            {busy
+              ? '正在恢复…'
+              : chunkAnalysis.complete === false
+                ? '只恢复这一份'
+                : '合并进本机'}
           </button>
         </div>
       </section>
