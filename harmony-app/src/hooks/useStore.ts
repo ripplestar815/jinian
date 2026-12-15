@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { isArchivedOn } from '../lib/completion';
 import {
   getAll,
   getAllBatch,
@@ -18,6 +19,15 @@ import {
   normalizeRecordSection,
   normalizeSchedule,
 } from '../lib/normalize';
+import {
+  buildTrashEntries,
+  findExpiredRows,
+  normalizeTrashRows,
+  purgeExpiredRows,
+  TRASH_TTL_DAYS,
+  trashEntryKey,
+} from '../lib/trash';
+import type { TrashEntry } from '../lib/trash';
 import type { Memo, Moment, RecordEntry, RecordSection, Schedule } from '../types';
 
 interface Tracked {
@@ -41,19 +51,15 @@ interface AppCollectionState {
   recordEntries: RecordEntry[];
 }
 
-function activeOnly<T extends Tracked>(rows: readonly unknown[], normalize: (row: unknown) => T): T[] {
-  const out: T[] = [];
-  for (const raw of rows) {
-    const item = normalize(raw);
-    if (item.deletedAt === null) out.push(item);
-  }
-  return out;
-}
-
 function upsertActive<T extends Tracked>(list: readonly T[], value: T): T[] {
   const next = list.filter((item) => item.id !== value.id);
   if (value.deletedAt === null) next.push(value);
   return next;
+}
+
+export interface ReloadResult {
+  ok: boolean;
+  error: string | null;
 }
 
 /**
@@ -70,9 +76,11 @@ export function useAppData() {
     recordSections: [],
     recordEntries: [],
   });
+  const [trashEntries, setTrashEntries] = useState<TrashEntry[]>([]);
   const [ready, setReady] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const mounted = useRef(true);
+  const loadSequence = useRef(0);
   const dataRef = useRef<AppCollectionState>(data);
 
   const commit = useCallback((updater: (prev: AppCollectionState) => AppCollectionState) => {
@@ -81,33 +89,62 @@ export function useAppData() {
     setData(next);
   }, []);
 
-  const reloadAll = useCallback(async (): Promise<void> => {
-    try {
-      const raw = await getAllBatch(ALL_STORES);
-      const next: AppCollectionState = {
-        schedules: activeOnly(raw[STORE_SCHEDULES], normalizeSchedule),
-        memos: activeOnly(raw[STORE_MEMOS], normalizeMemo),
-        moments: activeOnly(raw[STORE_MOMENTS], normalizeMoment),
-        recordSections: activeOnly(raw[STORE_RECORD_SECTIONS], normalizeRecordSection),
-        recordEntries: activeOnly(raw[STORE_RECORD_ENTRIES], normalizeRecordEntry),
-      };
-      if (mounted.current) {
-        dataRef.current = next;
-        setData(next);
-        setLoadError(null);
+  /**
+   * 单次只读事务读五张表，再从同一份快照派生活跃列表、回收站和到期清理项。
+   * 只有确有过期项时才按 id 重读确认后删除；quiet 用于操作后的静默刷新，不闪加载态。
+   */
+  const reloadAll = useCallback(
+    async (options: { quiet?: boolean } = {}): Promise<ReloadResult> => {
+      const sequence = ++loadSequence.current;
+      const quiet = options.quiet === true;
+      if (!quiet) setReady(false);
+      setLoadError(null);
+      try {
+        const raw = await getAllBatch(ALL_STORES);
+        const now = Date.now();
+        const rows = normalizeTrashRows(raw);
+        const next: AppCollectionState = {
+          schedules: rows.schedules.filter((item) => item.deletedAt === null),
+          memos: rows.memos.filter((item) => item.deletedAt === null),
+          moments: rows.moments.filter((item) => item.deletedAt === null),
+          recordSections: rows.recordSections.filter((item) => item.deletedAt === null),
+          recordEntries: rows.recordEntries.filter((item) => item.deletedAt === null),
+        };
+
+        let trash = buildTrashEntries(rows);
+        const expired = findExpiredRows(rows, TRASH_TTL_DAYS, now);
+        if (expired.count > 0) {
+          try {
+            const deleted = await purgeExpiredRows(expired.expired, expired.cutoff);
+            if (deleted.size > 0) {
+              trash = trash.filter(
+                (entry) => !deleted.has(trashEntryKey(entry.kind, entry.id)),
+              );
+            }
+          } catch {
+            /* 清理失败保留条目，下次再试；不影响本次读取 */
+          }
+        }
+
+        if (mounted.current && sequence === loadSequence.current) {
+          dataRef.current = next;
+          setData(next);
+          setTrashEntries(trash);
+          setReady(true);
+        }
+        return { ok: true, error: null };
+      } catch (e) {
+        const message = (e instanceof Error && e.message) || '读取本地数据失败';
+        if (mounted.current && sequence === loadSequence.current) setLoadError(message);
+        return { ok: false, error: message };
       }
-    } catch (e) {
-      if (mounted.current) {
-        setLoadError(e instanceof Error ? e.message : '读取本地数据失败');
-      }
-    }
-  }, []);
+    },
+    [],
+  );
 
   useEffect(() => {
     mounted.current = true;
-    void reloadAll().finally(() => {
-      if (mounted.current) setReady(true);
-    });
+    void reloadAll();
     return () => {
       mounted.current = false;
     };
@@ -153,6 +190,49 @@ export function useAppData() {
         ...prev,
         memos: prev.memos.filter((item) => item.id !== id),
       }));
+    },
+    [commit],
+  );
+
+  /**
+   * 只处理确认过的记录。事务内复核状态，状态已变化的记录跳过而不是中止整批，
+   * 避免一条误触导致整次清空失败。
+   */
+  const clearCompleted = useCallback(
+    async (
+      kind: 'schedules' | 'memos',
+      ids: readonly string[],
+      today: string,
+    ): Promise<{ cleared: number; skipped: number }> => {
+      const selected = new Set(ids);
+      if (selected.size === 0) return { cleared: 0, skipped: 0 };
+      const now = Date.now();
+      const storeName = kind === 'schedules' ? STORE_SCHEDULES : STORE_MEMOS;
+      const clearedIds: string[] = [];
+
+      await runTx([storeName], (tx) => {
+        const store = tx.objectStore(storeName);
+        for (const id of selected) {
+          const req = store.get(id);
+          req.onsuccess = () => {
+            const row = req.result;
+            const completed = row != null && (kind === 'schedules'
+              ? isArchivedOn(normalizeSchedule(row), today)
+              : normalizeMemo(row).completedAt !== null);
+            if (!completed || row.deletedAt != null) return;
+            store.put({ ...row, deletedAt: now, updatedAt: now });
+            clearedIds.push(id);
+          };
+        }
+      });
+
+      if (clearedIds.length > 0) {
+        const cleared = new Set(clearedIds);
+        commit((prev) => kind === 'schedules'
+          ? { ...prev, schedules: prev.schedules.filter((s) => !cleared.has(s.id)) }
+          : { ...prev, memos: prev.memos.filter((m) => !cleared.has(m.id)) });
+      }
+      return { cleared: clearedIds.length, skipped: selected.size - clearedIds.length };
     },
     [commit],
   );
@@ -246,6 +326,7 @@ export function useAppData() {
     moments: data.moments,
     recordSections: data.recordSections,
     recordEntries: data.recordEntries,
+    trashEntries,
     ready,
     loadError,
     reloadAll,
@@ -253,6 +334,7 @@ export function useAppData() {
     removeSchedule,
     saveMemo,
     removeMemo,
+    clearCompleted,
     saveMoment,
     removeMoment,
     saveSection,

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import JSON5 from 'json5';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
@@ -8,8 +10,12 @@ import react from '@vitejs/plugin-react';
  *   鸿蒙壳用拦截 https://app.local/* 的方式映射 rawfile，相对路径才能落到同一个 origin。
  */
 export default defineConfig(({ mode }) => {
+  const appScope = new URL('./harmony/AppScope/app.json5', import.meta.url);
+  const { app } = JSON5.parse(readFileSync(appScope, 'utf8'));
+  if (!app?.versionName) throw new Error('缺少鸿蒙应用版本号 versionName');
   const native = mode === 'native';
   return {
+    define: { __APP_VERSION__: JSON.stringify(app.versionName) },
     base: native ? './' : '/',
     plugins: [react()],
     // harmony/ 是同步过去的产物目录（junction 到真实工程），dev 时不用监听，

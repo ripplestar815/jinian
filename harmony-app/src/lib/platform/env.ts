@@ -31,6 +31,8 @@ export interface QuickDoNativeBridge {
   getMovingPhoto?: (callbackId: string) => void;
   /** 删除已保存的动态壁纸；无返回内容 */
   clearMovingPhoto?: (callbackId: string) => void;
+  /** 同步桌面卡片只读快照（JSON）；回调空串表示成功 */
+  setWidgetSnapshot?: (snapshotJson: string, callbackId: string) => void;
   /** 结束应用进程（首启隐私提示里「不同意并退出」用）；无回调 */
   exitApp?: () => void;
 }

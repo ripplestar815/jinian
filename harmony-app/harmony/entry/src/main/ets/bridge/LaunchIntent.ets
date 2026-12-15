@@ -16,6 +16,8 @@ const LOG_TAG: string = 'QuickDOIntent';
 export interface LaunchPayload {
   scheduleId: string;
   date: string;
+  /** 点桌面卡片进来：切回「今天」 */
+  openToday?: boolean;
 }
 
 export class LaunchIntent {

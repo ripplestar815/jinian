@@ -31,23 +31,28 @@ export default class EntryAbility extends UIAbility {
     return false;
   }
 
-  /** 把 Want 里的日程 id 记下来；页面已加载就直接推过去 */
+  /** 把 Want 里的日程 id / 桌面卡片进入标记记下来；页面已加载就直接推过去 */
   private absorbLaunch(want: Want): void {
     const params: Record<string, Object> | undefined = want.parameters;
     if (params === undefined) {
       return;
     }
+    const rawOpenToday: Object | undefined = params['qdOpenToday'];
     const rawId: Object | undefined = params['qdScheduleId'];
-    if (rawId === undefined || typeof rawId !== 'string') {
+    let payload: LaunchPayload | null = null;
+    if (rawOpenToday !== undefined && typeof rawOpenToday === 'string' && (rawOpenToday as string).length > 0) {
+      payload = { scheduleId: '', date: '', openToday: true };
+    } else if (rawId !== undefined && typeof rawId === 'string') {
+      const scheduleId: string = rawId as string;
+      if (scheduleId.length > 0) {
+        const rawDate: Object | undefined = params['qdDate'];
+        const date: string = rawDate !== undefined && typeof rawDate === 'string' ? rawDate as string : '';
+        payload = { scheduleId: scheduleId, date: date };
+      }
+    }
+    if (payload === null) {
       return;
     }
-    const scheduleId: string = rawId as string;
-    if (scheduleId.length === 0) {
-      return;
-    }
-    const rawDate: Object | undefined = params['qdDate'];
-    const date: string = rawDate !== undefined && typeof rawDate === 'string' ? rawDate as string : '';
-    const payload: LaunchPayload = { scheduleId: scheduleId, date: date };
     const text: string = LaunchIntent.put(payload);
 
     const controller = webController.get();

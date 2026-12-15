@@ -1,6 +1,7 @@
 import { isNativePlatform, nativeBridge } from './env.ts';
 import type { QuickDoNativeBridge } from './env.ts';
 import type { ReminderPlanItem } from '../reminders.ts';
+import type { WidgetSnapshot } from '../widget-snapshot.ts';
 
 /**
  * ArkWeb 的 javaScriptProxy 只能同步返回简单值，异步结果由原生侧回灌
@@ -47,7 +48,8 @@ async function callNative(
     | 'savePhotos'
     | 'pickMovingPhoto'
     | 'getMovingPhoto'
-    | 'clearMovingPhoto',
+    | 'clearMovingPhoto'
+    | 'setWidgetSnapshot',
   invoke: (bridge: QuickDoNativeBridge, id: string) => void,
   options: { timeoutMs?: number; timeoutMessage: string },
 ): Promise<{ ok: boolean; message: string }> {
@@ -272,13 +274,32 @@ export async function clearNativeMovingPhoto(): Promise<void> {
   if (!ok) throw new Error(message || '清除动态壁纸失败');
 }
 
+/** 当前原生壳是否支持桌面卡片快照同步（旧版壳没有这个方法） */
+export function supportsNativeWidget(): boolean {
+  if (!isNativePlatform()) return false;
+  const bridge = nativeBridge();
+  return !!bridge && typeof bridge.setWidgetSnapshot === 'function';
+}
+
+/** 原生端：把只读快照写入沙箱并刷新所有已添加的桌面卡片 */
+export async function syncNativeWidgetSnapshot(snapshot: WidgetSnapshot): Promise<void> {
+  const { ok, message } = await callNative(
+    'setWidgetSnapshot',
+    (bridge, id) => bridge.setWidgetSnapshot?.(JSON.stringify(snapshot), id),
+    { timeoutMs: 5000, timeoutMessage: '同步桌面卡片超时' },
+  );
+  if (!ok) throw new Error(message || '同步桌面卡片失败');
+}
+
 export interface LaunchIntentPayload {
   scheduleId: string;
   date?: string;
+  /** 点桌面卡片进来：切回「今天」 */
+  openToday?: boolean;
 }
 
 /**
- * 原生端：取出「点通知进来要看的日程」。
+ * 原生端：取出「点通知或桌面卡片进来要看什么」。
  * 冷启动时原生侧会先存着，这里取走一次就清空；没有就返回 null。
  */
 export async function takeNativeLaunchIntent(): Promise<LaunchIntentPayload | null> {
@@ -291,6 +312,7 @@ export async function takeNativeLaunchIntent(): Promise<LaunchIntentPayload | nu
     );
     if (!ok || !message) return null;
     const data = JSON.parse(message) as LaunchIntentPayload;
+    if (data.openToday === true) return { scheduleId: '', openToday: true };
     return typeof data.scheduleId === 'string' && data.scheduleId.length > 0 ? data : null;
   } catch {
     return null;
