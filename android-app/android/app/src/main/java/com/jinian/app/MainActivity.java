@@ -103,16 +103,22 @@ public class MainActivity extends BridgeActivity {
         handleLaunchIntent(intent, true);
     }
 
-    /** 通知里带了 qdScheduleId 就记下来；热启动直接推给页面 */
+    /** 通知里带了 qdScheduleId / 点桌面卡片进来 就记下来；热启动直接推给页面 */
     private void handleLaunchIntent(Intent intent, boolean pushToWeb) {
         if (intent == null) return;
-        String scheduleId = intent.getStringExtra(ReminderScheduler.EXTRA_SCHEDULE_ID);
-        if (scheduleId == null || scheduleId.isEmpty()) return;
         String payload;
         try {
             JSONObject json = new JSONObject();
-            json.put("scheduleId", scheduleId);
-            json.put("date", "");
+            if (intent.getBooleanExtra(TodayWidgetProvider.EXTRA_OPEN_TODAY, false)) {
+                json.put("scheduleId", "");
+                json.put("date", "");
+                json.put("openToday", true);
+            } else {
+                String scheduleId = intent.getStringExtra(ReminderScheduler.EXTRA_SCHEDULE_ID);
+                if (scheduleId == null || scheduleId.isEmpty()) return;
+                json.put("scheduleId", scheduleId);
+                json.put("date", "");
+            }
             payload = json.toString();
         } catch (Exception e) {
             return;

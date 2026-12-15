@@ -34,6 +34,8 @@ export interface QuickDoNativeBridge {
   getMovingPhoto?: (callbackId: string) => void;
   /** 删除已保存的动态壁纸；无返回内容 */
   clearMovingPhoto?: (callbackId: string) => void;
+  /** 同步桌面卡片只读快照（JSON）；回调空串表示成功 */
+  setWidgetSnapshot?: (snapshotJson: string, callbackId: string) => void;
   /** 打开系统里本应用的通知设置页；完成后回调 window.__qdResolve */
   openNotificationSettings?: (callbackId: string) => void;
 }

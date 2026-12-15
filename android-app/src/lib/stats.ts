@@ -52,7 +52,7 @@ export function heatmapGridOf(
 ): HeatmapGrid {
   const monday = startOfWeek(today);
   const start = addDays(monday, -(weeks - 1) * 7);
-  const end = addDays(monday, weeks * 7 - 1);
+  const end = addDays(start, weeks * 7 - 1);
   const columns: HeatmapCell[][] = [];
   for (let week = 0; week < weeks; week += 1) {
     const column: HeatmapCell[] = [];
@@ -67,6 +67,25 @@ export function heatmapGridOf(
     columns.push(column);
   }
   return { start, end, weeks, columns };
+}
+
+/** 展示顺序：按行从本周一→周日、再逐周向下，日期严格递增 */
+export function heatmapCellsInOrder(grid: HeatmapGrid): HeatmapCell[] {
+  const cells: HeatmapCell[] = [];
+  for (const week of grid.columns) {
+    for (const cell of week) cells.push(cell);
+  }
+  return cells;
+}
+
+/** 按日期取当前格子；日期不在窗口内时返回 null */
+export function heatmapCellOn(grid: HeatmapGrid, date: string): HeatmapCell | null {
+  for (const week of grid.columns) {
+    for (const cell of week) {
+      if (cell.date === date) return cell;
+    }
+  }
+  return null;
 }
 
 /** 0–4 档；一天完成 5 条就是最深一档 */

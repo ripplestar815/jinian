@@ -7,6 +7,7 @@ import {
   buildReminderPlan,
   describeReminder,
   parseReminderTime,
+  reminderPlanForSync,
   reminderSlotOf,
   reminderSlotsOf,
 } from '../src/lib/reminders.ts';
@@ -51,6 +52,10 @@ function withReminder(patch: Partial<Schedule['reminder']>, overrides: Partial<S
   const base = schedule(overrides);
   return { ...base, reminder: { ...base.reminder, ...patch } };
 }
+
+check('尚未成功读库时保留原有提醒', reminderPlanForSync(null, true, TODAY), null);
+check('正常读到空库才清空提醒', reminderPlanForSync([], true, TODAY), []);
+check('读库失败仍允许手动关闭通知', reminderPlanForSync(null, false, TODAY), []);
 
 // ---- 时间解析 ----
 {
@@ -155,15 +160,37 @@ function withReminder(patch: Partial<Schedule['reminder']>, overrides: Partial<S
   check('提前一天的每天打卡', [prevDaily?.date, prevDaily?.until], [TODAY, { year: 2026, month: 12, day: 9 }]);
 }
 
-// ---- 汇总：窗口筛选 + 排序 + 名额上限 ----
+// ---- 汇总：近期优先 + 空位补远期 + 排序 + 名额上限 ----
 {
   const near = schedule({ id: 'near', startDate: '2026-12-08', durationDays: 5 }); // 倒计时 12-09 起
-  const far = schedule({ id: 'far', startDate: '2026-12-08', durationDays: 40 }); // 过半 12-28
+  const far = schedule({ id: 'far', startDate: '2026-12-08', durationDays: 40 }); // 过半 12-27
   const plan = buildReminderPlan([far, near], { now: NOW, today: TODAY });
-  check('窗口内只留近的', plan.every((slot) => slot.scheduleId === 'near'), true);
+  check('近期提醒不被远期挤掉', plan.filter((slot) => slot.scheduleId === 'near').map((slot) => slot.date), [
+    '2026-12-09',
+    '2026-12-10',
+    '2026-12-11',
+    '2026-12-12',
+  ]);
+  check('有空位时补远期日程', plan.map((slot) => slot.date), [
+    '2026-12-09',
+    '2026-12-10',
+    '2026-12-11',
+    '2026-12-12',
+    '2026-12-27',
+    '2027-01-13',
+    '2027-01-14',
+    '2027-01-15',
+    '2027-01-16',
+  ]);
 
   const wide = buildReminderPlan([far], { now: NOW, today: TODAY, windowDays: 30 });
-  check('放宽窗口才纳入', wide.map((slot) => slot.scheduleId), ['far']);
+  check('放宽窗口后仍按时间排全部候选', wide.map((slot) => slot.date), [
+    '2026-12-27',
+    '2027-01-13',
+    '2027-01-14',
+    '2027-01-15',
+    '2027-01-16',
+  ]);
 
   const many: Schedule[] = Array.from({ length: 5 }, (_, index) => ({
     ...schedule({ id: `m${index}`, startDate: `2026-12-${String(9 + index).padStart(2, '0')}` }),
@@ -193,6 +220,102 @@ function withReminder(patch: Partial<Schedule['reminder']>, overrides: Partial<S
     ).length,
     1,
   );
+  check(
+    '已完成和已删除不排',
+    buildReminderPlan(
+      [
+        schedule({ id: 'done', completedAt: 5 }),
+        schedule({ id: 'gone', deletedAt: 5 }),
+      ],
+      { now: NOW, today: TODAY },
+    ).length,
+    0,
+  );
+}
+
+// ---- 长期日程：14 天窗口外也要有余量时覆盖 ----
+{
+  const now = new Date(2026, 11, 14, 8, 0, 0, 0).getTime();
+  const today = '2026-12-14';
+  const long = schedule({
+    id: 'long',
+    startDate: '2026-12-14',
+    durationDays: 60,
+    reminder: { enabled: true, timing: 'same-day', time: '09:00', status: 'pending' },
+  });
+  const slots = reminderSlotsOf(long, { now, today });
+  check('60 天任务候选 5 条', slots.map((slot) => slot.date), [
+    '2027-01-12',
+    '2027-02-08',
+    '2027-02-09',
+    '2027-02-10',
+    '2027-02-11',
+  ]);
+  const plan = buildReminderPlan([long], { now, today });
+  check('60 天任务有空位时全部纳入', plan.map((slot) => slot.date), [
+    '2027-01-12',
+    '2027-02-08',
+    '2027-02-09',
+    '2027-02-10',
+    '2027-02-11',
+  ]);
+  check('同步函数也带上远期提醒', reminderPlanForSync([long], true, today)?.length, 5);
+
+  // 名额被近期提醒占满时，远期任务一条都不挤进来
+  const crowded: Schedule[] = Array.from({ length: MAX_REMINDERS + 1 }, (_, index) =>
+    schedule({
+      id: `near-${String(index).padStart(2, '0')}`,
+      startDate: '2026-12-15',
+      durationDays: 1,
+    }),
+  );
+  const fullPlan = buildReminderPlan([...crowded, long], { now, today });
+  check('名额满时只保留 29 条', fullPlan.length, MAX_REMINDERS);
+  check('名额满时远期不挤掉近期', fullPlan.every((slot) => slot.scheduleId !== 'long'), true);
+
+  // 多个远期任务：先保证每个日程至少有一条，再按时间补后续
+  const farTasks: Schedule[] = Array.from({ length: 10 }, (_, index) =>
+    schedule({
+      id: `far-${String(index).padStart(2, '0')}`,
+      startDate: '2026-12-20',
+      durationDays: 60,
+    }),
+  );
+  const nearTwo = [
+    schedule({ id: 'n1', startDate: '2026-12-14', durationDays: 3 }),
+    schedule({ id: 'n2', startDate: '2026-12-16', durationDays: 3 }),
+  ];
+  const covered = buildReminderPlan([...nearTwo, ...farTasks], { now, today });
+  const coveredIds = new Set(covered.map((slot) => slot.scheduleId));
+  check('每个远期日程至少覆盖一条', farTasks.every((task) => coveredIds.has(task.id)), true);
+  check('补远期时仍保留近期', nearTwo.every((task) => coveredIds.has(task.id)), true);
+  check('总名额仍受限', covered.length <= MAX_REMINDERS, true);
+
+  // 超过 29 条候选：按时间取前 29，跨年日期排序正确
+  const tooMany: Schedule[] = Array.from({ length: 40 }, (_, index) => {
+    const day = new Date(2027, 0, 1 + index);
+    const date = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`;
+    return schedule({ id: `x-${String(index).padStart(2, '0')}`, startDate: date, durationDays: 1 });
+  });
+  const capped = buildReminderPlan(tooMany, { now, today });
+  check('超过 29 条只取最近 29 条', capped.length, MAX_REMINDERS);
+  check('跨年排序首条', capped[0].date, '2027-01-01');
+  check('跨年排序末条是第 29 天', capped[capped.length - 1].date, '2027-01-29');
+
+  // 远期每天打卡：只占 1 条名额，仍保留重复规则
+  const farDaily = schedule({
+    id: 'daily-far',
+    startDate: '2027-01-05',
+    durationDays: 10,
+    completionMode: 'daily',
+    reminder: { enabled: true, timing: 'same-day', time: '09:00', status: 'pending' },
+  });
+  const dailyPlan = buildReminderPlan([farDaily], { now, today });
+  check('远期每天打卡纳入一条', dailyPlan.length, 1);
+  check('远期每天打卡保持重复', [dailyPlan[0].daily, dailyPlan[0].until], [
+    true,
+    { year: 2027, month: 1, day: 14 },
+  ]);
 }
 
 // ---- 旧数据的 timing 迁移 ----

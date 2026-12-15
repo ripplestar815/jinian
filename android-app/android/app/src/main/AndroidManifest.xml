@@ -44,6 +44,19 @@
             </intent-filter>
         </receiver>
 
+        <!-- 桌面卡片：只读展示今日待办（2×2 小卡 / 2×4 宽卡按宽度自适应） -->
+        <receiver
+            android:name=".TodayWidgetProvider"
+            android:label="@string/widget_today_label"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_today_info" />
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
