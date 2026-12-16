@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 桌面卡片浅色（纸张）配色：跟随系统时由布局引用，原生不固化颜色 -->
+<resources>
+    <color name="widget_ink">#2E2A25</color>
+    <color name="widget_soft">#746A5E</color>
+</resources>

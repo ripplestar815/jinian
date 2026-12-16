@@ -8,6 +8,7 @@ export function widgetSnapshotSignature(snapshot: WidgetSnapshot): string {
     dateLabel: snapshot.dateLabel,
     weekday: snapshot.weekday,
     theme: snapshot.theme,
+    themePreference: snapshot.themePreference,
     hidden: snapshot.hidden,
     pendingCount: snapshot.pendingCount,
     completedToday: snapshot.completedToday,

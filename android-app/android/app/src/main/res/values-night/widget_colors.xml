@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 桌面卡片深色（黑板）配色：系统深色模式时布局自动改用这套 -->
+<resources>
+    <color name="widget_ink">#F4EBDD</color>
+    <color name="widget_soft">#B9AD9B</color>
+</resources>

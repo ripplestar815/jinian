@@ -94,6 +94,13 @@ const NOW = new Date(2026, 11, 14, 9, 30).getTime();
     buildWidgetSnapshot(rows, TODAY, { hidden: false, theme: 'dark', now: NOW }).theme,
     'dark',
   );
+  check('默认主题偏好为跟随系统', snapshot.themePreference, 'system');
+  check(
+    '主题偏好随参数下发',
+    buildWidgetSnapshot(rows, TODAY, { hidden: false, theme: 'dark', themePreference: 'dark', now: NOW })
+      .themePreference,
+    'dark',
+  );
 }
 
 {

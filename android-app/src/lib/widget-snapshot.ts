@@ -29,14 +29,19 @@ export interface WidgetSnapshotItem {
 
 export type WidgetTheme = 'light' | 'dark';
 
+/** 与 useTheme 的 ThemePreference 对齐：system 表示卡片应跟随系统深浅色即时变化 */
+export type WidgetThemePreference = 'system' | 'light' | 'dark';
+
 export interface WidgetSnapshot {
   version: 1;
   /** 快照对应的自然日 YYYY-MM-DD；跨天后原生卡片据此提示更新 */
   date: string;
   dateLabel: string;
   weekday: string;
-  /** 跟随应用当前主题：浅色用纸张，深色用黑板 */
+  /** 跟随应用当前主题：浅色用纸张，深色用黑板；themePreference=system 时仅作旧壳兜底 */
   theme: WidgetTheme;
+  /** 主题偏好：system 时原生不固化颜色，交给系统深浅色资源即时切换 */
+  themePreference: WidgetThemePreference;
   /** 隐藏内容时不下发标题和条目，只保留数量 */
   hidden: boolean;
   pendingCount: number;
@@ -71,7 +76,13 @@ function completedTodayOf(schedules: readonly Schedule[], today: string): number
 export function buildWidgetSnapshot(
   schedules: readonly Schedule[],
   today: string,
-  options: { hidden: boolean; theme?: WidgetTheme; limit?: number; now?: number } = {
+  options: {
+    hidden: boolean;
+    theme?: WidgetTheme;
+    themePreference?: WidgetThemePreference;
+    limit?: number;
+    now?: number;
+  } = {
     hidden: false,
   },
 ): WidgetSnapshot {
@@ -92,6 +103,7 @@ export function buildWidgetSnapshot(
     dateLabel: `${date.getMonth() + 1} 月 ${date.getDate()} 日`,
     weekday: WEEKDAY_CN[date.getDay()],
     theme: options.theme === 'dark' ? 'dark' : 'light',
+    themePreference: options.themePreference ?? 'system',
     hidden: options.hidden,
     pendingCount: pending.length,
     completedToday: completedTodayOf(schedules, today),

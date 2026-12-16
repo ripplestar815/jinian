@@ -53,6 +53,12 @@ async function main() {
     check('标题变化会改变签名', widgetSnapshotSignature(base) !== widgetSnapshotSignature(snapshotOf('洗车')), true);
     const tomorrow = buildWidgetSnapshot([schedule()], '2026-12-15', { hidden: false, now: NOW });
     check('跨天会改变签名', widgetSnapshotSignature(base) !== widgetSnapshotSignature(tomorrow), true);
+    const forced = buildWidgetSnapshot([schedule()], TODAY, {
+      hidden: false,
+      themePreference: 'light',
+      now: NOW,
+    });
+    check('主题偏好变化会改变签名', widgetSnapshotSignature(base) !== widgetSnapshotSignature(forced), true);
   }
 
   {
