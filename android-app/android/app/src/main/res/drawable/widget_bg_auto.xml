@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#FBF6EA" />
+            <corners android:radius="18dp" />
+            <stroke
+                android:width="1dp"
+                android:color="#E6DBC7" />
+        </shape>
+    </item>
+    <item>
+        <bitmap
+            android:src="@drawable/widget_dots_light"
+            android:tileMode="repeat" />
+    </item>
+</layer-list>

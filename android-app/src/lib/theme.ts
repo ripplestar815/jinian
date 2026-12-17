@@ -66,11 +66,19 @@ export function useTheme() {
   const [system, setSystem] = useState<ThemeMode>(() => systemMode());
 
   // 系统主题变化（只在「跟随系统」时影响实际显示）
+  // 进程被冻结期间可能收不到 change 事件，回前台时补读一次，保证界面与卡片快照不过期
   useEffect(() => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const onChange = () => setSystem(mq.matches ? 'dark' : 'light');
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') onChange();
+    };
     mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      mq.removeEventListener('change', onChange);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, []);
 
   // 多个页头 / 设置页可能同时挂着开关，用订阅保持同步

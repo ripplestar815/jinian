@@ -87,17 +87,24 @@ public class TodayWidgetProvider extends AppWidgetProvider {
         int layout = wide ? R.layout.widget_today_wide : R.layout.widget_today_small;
         RemoteViews views = new RemoteViews(context.getPackageName(), layout);
 
-        boolean dark = snapshot != null
-                ? "dark".equals(snapshot.optString("theme", ""))
-                : isSystemDark(context);
+        // themePreference=system（或还没有快照）时绝不把颜色固化进 RemoteViews：
+        // 布局默认引用 values / values-night 资源，系统深浅色一切换、桌面重绘就即时变色；
+        // 显式浅 / 深色才按当时主题固化（用户手动指定，不跟系统走）。
+        String preference = snapshot == null ? "system" : snapshot.optString("themePreference", "");
+        boolean followSystem = snapshot == null || "system".equals(preference);
+        boolean dark = followSystem
+                ? isSystemDark(context)
+                : "dark".equals(snapshot.optString("theme", ""));
         int ink = Color.parseColor(dark ? "#F4EBDD" : "#2E2A25");
         int soft = Color.parseColor(dark ? "#B9AD9B" : "#746A5E");
 
-        views.setInt(R.id.widget_root, "setBackgroundResource",
-                dark ? R.drawable.widget_bg_dark : R.drawable.widget_bg_light);
-        views.setTextColor(R.id.widget_header, ink);
-        views.setTextColor(R.id.widget_counts, soft);
-        views.setTextColor(R.id.widget_placeholder, soft);
+        if (!followSystem) {
+            views.setInt(R.id.widget_root, "setBackgroundResource",
+                    dark ? R.drawable.widget_bg_dark : R.drawable.widget_bg_light);
+            views.setTextColor(R.id.widget_header, ink);
+            views.setTextColor(R.id.widget_counts, soft);
+            views.setTextColor(R.id.widget_placeholder, soft);
+        }
 
         Intent open = new Intent(context, MainActivity.class)
                 .setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -172,10 +179,14 @@ public class TodayWidgetProvider extends AppWidgetProvider {
                     if (item == null) item = new JSONObject();
                     views.setViewVisibility(itemRowIds[index], View.VISIBLE);
                     views.setTextViewText(titleIds[index], trimTitle(item.optString("title", "未命名日程")));
-                    views.setTextColor(titleIds[index], ink);
+                    if (!followSystem) {
+                        views.setTextColor(titleIds[index], ink);
+                    }
                     if (wide) {
                         views.setTextViewText(metaIds[index], item.optString("meta", ""));
-                        views.setTextColor(metaIds[index], soft);
+                        if (!followSystem) {
+                            views.setTextColor(metaIds[index], soft);
+                        }
                         views.setViewVisibility(metaIds[index], View.VISIBLE);
                     } else {
                         views.setViewVisibility(metaIds[index], View.GONE);
@@ -267,6 +278,11 @@ public class TodayWidgetProvider extends AppWidgetProvider {
         normalized.put("dateLabel", value.getString("dateLabel"));
         normalized.put("weekday", value.getString("weekday"));
         normalized.put("theme", "dark".equals(value.optString("theme", "")) ? "dark" : "light");
+        // 主题偏好：旧快照没有该字段时留空，按固化的 theme 渲染（老行为）；system 交给系统资源
+        String themePreference = value.optString("themePreference", "");
+        normalized.put("themePreference",
+                "system".equals(themePreference) || "light".equals(themePreference) || "dark".equals(themePreference)
+                        ? themePreference : "");
         normalized.put("hidden", ((Boolean) hiddenRaw).booleanValue());
         normalized.put("pendingCount", Math.max(0, value.optInt("pendingCount", 0)));
         normalized.put("completedToday", Math.max(0, value.optInt("completedToday", 0)));

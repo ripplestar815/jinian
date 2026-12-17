@@ -120,7 +120,7 @@ interface ReminderSyncState {
 
 export default function App() {
   const today = useToday();
-  const { mode: themeMode } = useTheme();
+  const { mode: themeMode, preference: themePreference } = useTheme();
   const {
     schedules,
     memos,
@@ -333,8 +333,12 @@ export default function App() {
   const widgetSyncRef = useRef<ReturnType<typeof createWidgetSnapshotSync> | null>(null);
   const widgetSnapshot = useMemo(() => {
     if (!ready || !isNativePlatform()) return null;
-    return buildWidgetSnapshot(schedules, today, { hidden: widgetHidden, theme: themeMode });
-  }, [ready, schedules, today, widgetHidden, themeMode]);
+    return buildWidgetSnapshot(schedules, today, {
+      hidden: widgetHidden,
+      theme: themeMode,
+      themePreference,
+    });
+  }, [ready, schedules, today, widgetHidden, themeMode, themePreference]);
 
   useEffect(() => {
     if (!widgetSnapshot || !supportsNativeWidget()) return;
