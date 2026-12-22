@@ -218,7 +218,7 @@ export function buildTrashEntries(rows: NormalizedTrashRows): TrashEntry[] {
   };
 
   for (const row of rows.schedules) push('schedule', row);
-  for (const row of rows.memos) push('memo', row);
+  // 旧版备忘数据保留在库里但不展示，回收站也不列出
   for (const row of rows.moments) push('moment', row);
   for (const row of sections) push('record-section', row);
   for (const row of entries) push('record-entry', row);

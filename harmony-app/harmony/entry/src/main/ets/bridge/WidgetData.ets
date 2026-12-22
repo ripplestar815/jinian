@@ -222,6 +222,82 @@ export function removeWidgetForm(context: common.Context, formId: string): void 
   writeText(context, FORMS_FILE, JSON.stringify(forms));
 }
 
+/** 当前版本支持的卡片尺寸：纪念日只有 2*2，今日待办支持 2*2 / 2*4 */
+function isSupportedFormDimension(kind: string, dimension: string): boolean {
+  if (kind === 'anniversary') {
+    return dimension === '2*2';
+  }
+  return dimension === '2*2' || dimension === '2*4';
+}
+
+/**
+ * 用系统当前仍在桌面上的卡片列表校准本地记录。
+ * onRemoveForm 在覆盖安装、系统侧移除等场景下可能不回调；早期版本的纪念日 2*4 卡片
+ * 在配置去掉 2*4 后也可能变成无法操作的残留实例，这里一并清掉。
+ */
+export async function reconcileWidgetForms(context: common.Context): Promise<WidgetFormRecord[]> {
+  const stored: WidgetFormRecord[] = listWidgetForms(context);
+  if (stored.length === 0) {
+    return stored;
+  }
+  let mutated: boolean = false;
+  const forms: WidgetFormRecord[] = [];
+  for (const row of stored) {
+    if (row.dimension.length > 0 && !isSupportedFormDimension(row.kind, row.dimension)) {
+      mutated = true;
+      lastCardSignatures.delete(row.formId);
+      lastAnniversarySignatures.delete(row.formId);
+      continue;
+    }
+    forms.push(row);
+  }
+  if (mutated) {
+    writeText(context, FORMS_FILE, JSON.stringify(forms));
+  }
+  if (forms.length === 0) {
+    return forms;
+  }
+  try {
+    const running = await formProvider.getPublishedRunningFormInfos();
+    const liveDimensions: Map<string, string> = new Map<string, string>();
+    for (const info of running) {
+      if (typeof info.formId === 'string' && info.formId.length > 0) {
+        liveDimensions.set(info.formId, dimensionNameOf(info.dimension));
+      }
+    }
+    const next: WidgetFormRecord[] = [];
+    let changed: boolean = false;
+    for (const row of forms) {
+      const live: string | undefined = liveDimensions.get(row.formId);
+      if (live === undefined) {
+        changed = true;
+        lastCardSignatures.delete(row.formId);
+        lastAnniversarySignatures.delete(row.formId);
+        continue;
+      }
+      if (live.length > 0 && !isSupportedFormDimension(row.kind, live)) {
+        changed = true;
+        lastCardSignatures.delete(row.formId);
+        lastAnniversarySignatures.delete(row.formId);
+        continue;
+      }
+      if (live.length > 0 && live !== row.dimension) {
+        changed = true;
+        next.push({ formId: row.formId, dimension: live, kind: row.kind, itemId: row.itemId });
+      } else {
+        next.push(row);
+      }
+    }
+    if (changed) {
+      writeText(context, FORMS_FILE, JSON.stringify(next));
+    }
+    return next;
+  } catch (error) {
+    // 旧系统没有该接口或读取失败时保留现有记录，避免误清
+    return forms;
+  }
+}
+
 export function findWidgetForm(context: common.Context, formId: string): WidgetFormRecord | null {
   const found: WidgetFormRecord | undefined = listWidgetForms(context).find(
     (row: WidgetFormRecord) => row.formId === formId
