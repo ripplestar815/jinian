@@ -5,6 +5,7 @@ import { defaultReminder } from '../types.ts';
 import type {
   Anniversary,
   AnniversaryCover,
+  AnniversaryCoverCrop,
   Memo,
   Moment,
   RecordEntry,
@@ -112,12 +113,35 @@ export function normalizeMoment(row: unknown): Moment {
   };
 }
 
+function normalizeCoverCrop(value: unknown): AnniversaryCoverCrop | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const c = value as Partial<AnniversaryCoverCrop>;
+  if (typeof c.zoom !== 'number' || !Number.isFinite(c.zoom)) return null;
+  const zoom = Math.min(4, Math.max(1, c.zoom));
+  const x = typeof c.x === 'number' && Number.isFinite(c.x) ? c.x : 0;
+  const y = typeof c.y === 'number' && Number.isFinite(c.y) ? c.y : 0;
+  return {
+    zoom: Math.round(zoom * 100) / 100,
+    x: Math.round(x * 1000) / 1000,
+    y: Math.round(y * 1000) / 1000,
+  };
+}
+
 function normalizeCover(value: unknown): AnniversaryCover | null {
   if (typeof value !== 'object' || value === null) return null;
   const c = value as Partial<AnniversaryCover>;
   if (c.kind !== 'preset' && c.kind !== 'photo') return null;
   if (typeof c.value !== 'string' || c.value.length === 0) return null;
-  return { kind: c.kind, value: c.value };
+  const cover: AnniversaryCover = { kind: c.kind, value: c.value };
+  if (c.kind === 'photo') {
+    // 可选字段：向后兼容保留重新裁剪所需原图和裁剪参数；预置封面不携带
+    if (typeof c.source === 'string' && c.source.length > 0) {
+      cover.source = c.source;
+      const crop = normalizeCoverCrop(c.crop);
+      if (crop) cover.crop = crop;
+    }
+  }
+  return cover;
 }
 
 export function normalizeAnniversary(row: unknown): Anniversary {

@@ -112,6 +112,28 @@ const anniversary = (id: string): Anniversary => ({
   check('往返保留 retired 字段', parsed.schedules[0].deletedAt, null);
 }
 
+// ---- 照片封面原图与裁剪参数随备份往返 ----
+{
+  const cover = {
+    kind: 'photo' as const,
+    value: 'data:image/jpeg;base64,thumb',
+    source: 'data:image/jpeg;base64,src',
+    crop: { zoom: 2.5, x: 0.125, y: -0.044 },
+  };
+  const payload = buildBackup({
+    schedules: [],
+    memos: [],
+    moments: [],
+    recordSections: [],
+    recordEntries: [],
+    anniversaries: [{ ...anniversary('a-cover'), cover }],
+    deviceId: 'dev-1',
+    deviceName: '安卓手机',
+  });
+  const parsed = parseBackup(JSON.stringify(payload));
+  check('备份往返保留封面原图与裁剪参数', parsed.anniversaries[0].cover, cover);
+}
+
 // ---- 旧备份没有纪念日：解析成空数组 ----
 {
   const parsed = parseBackup(

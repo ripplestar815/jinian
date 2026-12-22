@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 
 const FOCUSABLE = [
@@ -26,12 +26,25 @@ export function useDialogFocus(
   initialFocusRef?: RefObject<HTMLElement | null>,
   autoFocus = true,
 ): void {
+  const previousRef = useRef<HTMLElement | null>(null);
+
+  // 打开面板前的焦点只记一次，等面板真正卸载再还回去；
+  // 查看 ↔ 编辑切换时不要中途把焦点丢回背后列表。
+  useEffect(() => {
+    previousRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    return () => {
+      const previous = previousRef.current;
+      previousRef.current = null;
+      if (previous && previous !== document.body && document.contains(previous)) {
+        previous.focus();
+      }
+    };
+  }, []);
+
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
-
-    const previous =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
     const focusables = () =>
       Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(isVisible);
@@ -47,11 +60,14 @@ export function useDialogFocus(
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Tab') return;
+      const active = document.activeElement;
+      // 面板上又弹了其它 dialog（例如封面裁剪 portal）：把 Tab 留给最上层浮层
+      const activeDialog = active instanceof Element ? active.closest('[role="dialog"]') : null;
+      if (activeDialog && activeDialog !== container) return;
       const items = focusables();
       if (items.length === 0) return;
       const first = items[0];
       const last = items[items.length - 1];
-      const active = document.activeElement;
       if (event.shiftKey) {
         if (!container.contains(active) || active === first) {
           event.preventDefault();
@@ -67,9 +83,6 @@ export function useDialogFocus(
     return () => {
       window.clearTimeout(timer);
       document.removeEventListener('keydown', onKeyDown, true);
-      if (previous && previous !== document.body && document.contains(previous)) {
-        previous.focus();
-      }
     };
-  }, [containerRef, initialFocusRef]);
+  }, [containerRef, initialFocusRef, autoFocus]);
 }

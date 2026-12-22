@@ -191,3 +191,34 @@ export function renderCrop(
   );
   return canvas.toDataURL('image/jpeg', quality);
 }
+
+/**
+ * 保留完整画面的压缩副本（长边不超过 maxEdge），用于保存后重新调整封面显示区域。
+ * 画布重编码会顺带去掉 EXIF 等元数据。
+ */
+export function renderSourceImage(
+  image: HTMLImageElement,
+  maxEdge: number,
+  quality = 0.85,
+): string {
+  const width = image.naturalWidth || image.width;
+  const height = image.naturalHeight || image.height;
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    throw new Error('图片尺寸无效');
+  }
+  const scale = Math.min(1, maxEdge / Math.max(width, height));
+  const outWidth = Math.max(1, Math.round(width * scale));
+  const outHeight = Math.max(1, Math.round(height * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = outWidth;
+  canvas.height = outHeight;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('当前环境无法处理图片');
+  ctx.fillStyle = '#fffdf6';
+  ctx.fillRect(0, 0, outWidth, outHeight);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(image, 0, 0, outWidth, outHeight);
+  return canvas.toDataURL('image/jpeg', quality);
+}

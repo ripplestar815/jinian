@@ -12,9 +12,16 @@ import { isNativePlatform } from '../lib/platform/env';
 import { notificationSettingsPath } from '../lib/device';
 import { anniversaryReminderSlotOf, describeReminder } from '../lib/reminders';
 import { CoverCropper } from './CoverCropper';
+import type { CoverCropResult } from './CoverCropper';
 import { DatePicker } from './DatePicker';
 import { TimePicker } from './TimePicker';
-import type { Anniversary, AnniversaryCover, AnniversaryMode, ReminderConfig } from '../types';
+import type {
+  Anniversary,
+  AnniversaryCover,
+  AnniversaryCoverCrop,
+  AnniversaryMode,
+  ReminderConfig,
+} from '../types';
 
 interface Draft {
   id: string | null;
@@ -85,10 +92,15 @@ export function AnniversarySheet({
   const [coverError, setCoverError] = useState<string | null>(null);
   const [permissionBusy, setPermissionBusy] = useState(false);
   const [reminderPermissionError, setReminderPermissionError] = useState<string | null>(null);
-  /** 刚选的相册照片（object URL），先进裁剪界面 */
+  /** 正在裁剪的封面图：新选照片是 object URL，重新调整已有照片是保存的原图 data URL */
   const [coverCropSrc, setCoverCropSrc] = useState<string | null>(null);
-  const coverCropSrcRef = useRef<string | null>(null);
-  coverCropSrcRef.current = coverCropSrc;
+  /** 只记录需要 revoke 的 object URL，保存的原图 data URL 不 revoke */
+  const coverCropObjectUrlRef = useRef<string | null>(null);
+  const [coverCropInitial, setCoverCropInitial] = useState<AnniversaryCoverCrop | null>(null);
+  /** 确认裁剪时是否需要生成原图压缩副本：只有新选照片需要 */
+  const coverCropNeedSourceRef = useRef(true);
+  /** 旧版照片封面没有保存原图，只能在已有方形封面上缩放/挪动 */
+  const [coverCropLegacy, setCoverCropLegacy] = useState(false);
   /** 点开已有的纪念日先看详情，点「编辑」才进表单（和随感预览一致） */
   const [mode, setMode] = useState<'view' | 'edit'>(() => (initial ? 'view' : 'edit'));
   const sheetRef = useRef<HTMLElement | null>(null);
@@ -97,17 +109,19 @@ export function AnniversarySheet({
   const coverFileRef = useRef<HTMLInputElement | null>(null);
   const isCreate = !initial;
   const viewing = !isCreate && mode === 'view';
+  const photoCover = draft.cover?.kind === 'photo' ? draft.cover : null;
   const titleValid = draft.title.trim().length > 0;
   const status = useMemo(
     () => (viewing && initial ? anniversaryStatus(initial, today) : null),
     [viewing, initial, today],
   );
 
-  useDialogFocus(sheetRef, viewing ? editButtonRef : titleRef);
+  useDialogFocus(sheetRef, viewing ? editButtonRef : titleRef, !coverCropSrc);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      // 裁剪浮层开着时 Esc 由 CoverCropper 自己处理，别连整个纪念日面板一起关掉
+      if (event.key === 'Escape' && !coverCropSrc) onClose();
     };
     document.addEventListener('keydown', onKey);
     const prev = document.body.style.overflow;
@@ -115,9 +129,12 @@ export function AnniversarySheet({
     return () => {
       document.removeEventListener('keydown', onKey);
       document.body.style.overflow = prev;
-      if (coverCropSrcRef.current) URL.revokeObjectURL(coverCropSrcRef.current);
+      if (coverCropObjectUrlRef.current) {
+        URL.revokeObjectURL(coverCropObjectUrlRef.current);
+        coverCropObjectUrlRef.current = null;
+      }
     };
-  }, [onClose]);
+  }, [onClose, coverCropSrc]);
 
   /** 进编辑时以当前记录为准，详情页里改过的置顶状态不会丢 */
   function startEdit() {
@@ -187,11 +204,36 @@ export function AnniversarySheet({
   }, [draft.title, draft.date, draft.mode, draft.yearly, draft.reminder, notify.enabled, today]);
 
   function closeCoverCrop() {
-    if (coverCropSrcRef.current) {
-      URL.revokeObjectURL(coverCropSrcRef.current);
-      coverCropSrcRef.current = null;
+    if (coverCropObjectUrlRef.current) {
+      URL.revokeObjectURL(coverCropObjectUrlRef.current);
+      coverCropObjectUrlRef.current = null;
     }
     setCoverCropSrc(null);
+    setCoverCropInitial(null);
+    setCoverCropLegacy(false);
+  }
+
+  function blurActiveElement() {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement) active.blur();
+  }
+
+  /** 重新打开已保存照片封面的裁剪界面（旧数据没有原图时用当前方形封面兜底） */
+  function openCoverCropForExisting(cover: AnniversaryCover) {
+    if (cover.kind !== 'photo') return;
+    blurActiveElement();
+    closeCoverCrop();
+    coverCropNeedSourceRef.current = false;
+    setCoverCropLegacy(!cover.source);
+    setCoverCropInitial(cover.crop ?? null);
+    setCoverCropSrc(cover.source ?? cover.value);
+  }
+
+  /** 详情页点照片封面：直接进编辑并打开裁剪，马上就能调整显示区域 */
+  function startEditAndAdjustCover() {
+    if (!initial?.cover || initial.cover.kind !== 'photo') return;
+    startEdit();
+    openCoverCropForExisting(initial.cover);
   }
 
   function handleCoverFile(event: ChangeEvent<HTMLInputElement>) {
@@ -204,14 +246,30 @@ export function AnniversarySheet({
       return;
     }
     setCoverError(null);
+    blurActiveElement();
     closeCoverCrop();
     const url = URL.createObjectURL(file);
-    coverCropSrcRef.current = url;
+    coverCropObjectUrlRef.current = url;
+    coverCropNeedSourceRef.current = true;
+    setCoverCropLegacy(false);
+    setCoverCropInitial(null);
     setCoverCropSrc(url);
   }
 
-  function handleCoverCropped(dataUrl: string) {
-    setDraft((d) => ({ ...d, cover: { kind: 'photo', value: dataUrl } }));
+  function handleCoverCropped(result: CoverCropResult) {
+    setDraft((d) => {
+      const previousSource = d.cover?.kind === 'photo' ? d.cover.source : undefined;
+      const source = result.source ?? previousSource;
+      const nextCover: AnniversaryCover = {
+        kind: 'photo',
+        value: result.dataUrl,
+      };
+      if (source) {
+        nextCover.source = source;
+        nextCover.crop = result.crop;
+      }
+      return { ...d, cover: nextCover };
+    });
     closeCoverCrop();
   }
 
@@ -301,9 +359,21 @@ export function AnniversarySheet({
           </div>
 
           <div className="sheet-body detail-view-body">
-            <div className="anniversary-cover">
-              <img src={coverSrcOf(initial)} alt="" />
-            </div>
+            {initial.cover?.kind === 'photo' ? (
+              <button
+                type="button"
+                className="anniversary-cover anniversary-cover-adjust"
+                onClick={startEditAndAdjustCover}
+                aria-label="调整照片封面显示区域"
+              >
+                <img src={coverSrcOf(initial)} alt="" />
+                <span className="anniversary-cover-adjust-label">调整显示区域</span>
+              </button>
+            ) : (
+              <div className="anniversary-cover">
+                <img src={coverSrcOf(initial)} alt="" />
+              </div>
+            )}
 
             <div className="detail-hero">
               <h2 className="detail-title">{initial.title.trim() || '未命名纪念日'}</h2>
@@ -516,17 +586,38 @@ export function AnniversarySheet({
                 <button
                   type="button"
                   className="cover-option cover-option-photo"
-                  aria-pressed={draft.cover?.kind === 'photo'}
-                  aria-label={draft.cover?.kind === 'photo' ? '更换相册封面' : '从相册选封面'}
-                  onClick={() => coverFileRef.current?.click()}
+                  aria-pressed={photoCover !== null}
+                  aria-label={photoCover ? '调整照片显示区域' : '从相册选封面'}
+                  onClick={() => {
+                    if (photoCover) openCoverCropForExisting(photoCover);
+                    else coverFileRef.current?.click();
+                  }}
                 >
-                  {draft.cover?.kind === 'photo' ? (
-                    <img src={draft.cover.value} alt="" />
+                  {photoCover ? (
+                    <img src={photoCover.value} alt="" />
                   ) : (
                     <span>相册照片</span>
                   )}
                 </button>
               </div>
+              {photoCover ? (
+                <div className="cover-photo-actions">
+                  <button
+                    type="button"
+                    className="btn-plain"
+                    onClick={() => openCoverCropForExisting(photoCover)}
+                  >
+                    调整显示区域
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-plain"
+                    onClick={() => coverFileRef.current?.click()}
+                  >
+                    更换照片
+                  </button>
+                </div>
+              ) : null}
               <input
                 ref={coverFileRef}
                 type="file"
@@ -539,7 +630,13 @@ export function AnniversarySheet({
                   {coverError}
                 </p>
               ) : null}
-              <p className="hint">点第一张换一张；相册照片可裁剪。</p>
+              <p className="hint">
+                {photoCover
+                  ? photoCover.source
+                    ? '点照片或「调整显示区域」重新选择照片显示哪一块；「更换照片」可换一张原图。'
+                    : '这张是旧版保存的方形封面，只能缩放/挪动当前画面；想重新选原图哪一块，请点「更换照片」。'
+                  : '点第一张换预置图；相册照片可拖动裁剪，保存后也能再调整显示区域。'}
+              </p>
             </div>
 
             <div className="field">
@@ -674,6 +771,9 @@ export function AnniversarySheet({
       {coverCropSrc ? (
         <CoverCropper
           src={coverCropSrc}
+          initialCrop={coverCropInitial}
+          needSource={coverCropNeedSourceRef.current}
+          legacy={coverCropLegacy}
           onPick={handleCoverCropped}
           onCancel={closeCoverCrop}
         />

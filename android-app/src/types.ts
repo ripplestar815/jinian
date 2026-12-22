@@ -69,11 +69,28 @@ export interface Memo extends Tracked {
 /** until：倒数（距离目标日还有多久）；since：纪念（从起始日已经多久） */
 export type AnniversaryMode = 'until' | 'since';
 
+/** 照片封面的裁剪参数：相对预览框宽高的居中偏移（与屏幕尺寸无关）和缩放倍数 */
+export interface AnniversaryCoverCrop {
+  /** 缩放倍数 1–4 */
+  zoom: number;
+  /** 相对取景框宽度的居中偏移，向右为正 */
+  x: number;
+  /** 相对取景框高度的居中偏移，向下为正 */
+  y: number;
+}
+
 /** 封面：preset 用打包的生成图，photo 用自己的照片；null 表示没指定，按标题自动取一张 */
 export interface AnniversaryCover {
   kind: 'preset' | 'photo';
-  /** preset 时是封面编号（cover-01…）；photo 时是压缩后的 JPEG data URL */
+  /** preset 时是封面编号（cover-01…）；photo 时是裁剪压缩后的 800×800 JPEG data URL */
   value: string;
+  /**
+   * photo 可选：本机压缩后的完整原图 data URL，用于保存后随时重新调整显示区域。
+   * 旧版本数据没有该字段；为向后兼容新增的可选存储字段。
+   */
+  source?: string;
+  /** photo 可选：上次裁剪的缩放与归一化偏移，重新打开裁剪时恢复 */
+  crop?: AnniversaryCoverCrop;
 }
 
 export interface Anniversary extends Tracked {
