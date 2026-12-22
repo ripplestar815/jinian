@@ -96,7 +96,7 @@ const anniversary = (id: string): Anniversary => ({
     recordEntries: [],
     anniversaries: [anniversary('a1')],
     deviceId: 'dev-1',
-    deviceName: '鸿蒙手机',
+    deviceName: '安卓手机',
     settings: { theme: 'dark' },
   });
   check('打包带 app 名', payload.app, BACKUP_APP);
@@ -108,7 +108,7 @@ const anniversary = (id: string): Anniversary => ({
   check('往返随感条数', parsed.moments.length, 1);
   check('往返纪念日条数', parsed.anniversaries.length, 1);
   check('往返纪念日字段', [parsed.anniversaries[0].mode, parsed.anniversaries[0].yearly, parsed.anniversaries[0].pinned], ['since', true, true]);
-  check('往返设备名', parsed.deviceName, '鸿蒙手机');
+  check('往返设备名', parsed.deviceName, '安卓手机');
   check('往返保留 retired 字段', parsed.schedules[0].deletedAt, null);
 }
 

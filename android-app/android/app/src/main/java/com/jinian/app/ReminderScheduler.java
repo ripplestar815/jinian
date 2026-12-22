@@ -16,6 +16,11 @@ import androidx.core.app.NotificationManagerCompat;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.Calendar;
 import java.util.HashSet;
 import java.util.Set;
@@ -38,6 +43,8 @@ final class ReminderScheduler {
     static final String EXTRA_WEEKLY = "daily";
     static final String EXTRA_UNTIL = "until";
     static final String EXTRA_ANNIVERSARY = "anniversary";
+    static final String EXTRA_HOUR = "hour";
+    static final String EXTRA_MINUTE = "minute";
 
     private static final String PREFS = "qd_reminder_state";
     private static final String KEY_IDS = "request_codes";
@@ -68,8 +75,9 @@ final class ReminderScheduler {
     /**
      * 按网页推上来的全量计划重排；返回成功排上的条数。
      * 计划格式错误时返回 -1，并且不动已有闹钟，避免误清空有效提醒。
+     * 同步方法：桥接线程 / 广播接收器 / 测试提醒共用一把锁，避免 cancelAll 竞态残留闹钟。
      */
-    static int reschedule(Context context, String planJson) {
+    static synchronized int reschedule(Context context, String planJson) {
         JSONArray items;
         try {
             items = new JSONArray(planJson == null || planJson.trim().isEmpty() ? "[]" : planJson);
@@ -98,47 +106,48 @@ final class ReminderScheduler {
             boolean anniversary = item.optBoolean("anniversary", false);
             int hour = item.optInt("hour", 9);
             int minute = item.optInt("minute", 0);
-
-            Calendar at = Calendar.getInstance();
-            at.set(Calendar.YEAR, item.optInt("year", at.get(Calendar.YEAR)));
-            at.set(Calendar.MONTH, Math.max(0, item.optInt("month", 1) - 1));
-            at.set(Calendar.DAY_OF_MONTH, item.optInt("day", at.get(Calendar.DAY_OF_MONTH)));
-            at.set(Calendar.HOUR_OF_DAY, hour);
-            at.set(Calendar.MINUTE, minute);
-            at.set(Calendar.SECOND, 0);
-            at.set(Calendar.MILLISECOND, 0);
-
-            long until = 0L;
-            JSONObject untilObj = item.optJSONObject("until");
-            if (untilObj != null) {
-                Calendar u = Calendar.getInstance();
-                u.set(Calendar.YEAR, untilObj.optInt("year", 1970));
-                u.set(Calendar.MONTH, Math.max(0, untilObj.optInt("month", 1) - 1));
-                u.set(Calendar.DAY_OF_MONTH, untilObj.optInt("day", 1));
-                u.set(Calendar.HOUR_OF_DAY, 23);
-                u.set(Calendar.MINUTE, 59);
-                u.set(Calendar.SECOND, 59);
-                until = u.getTimeInMillis();
-            }
-
+            long until = untilOf(item);
+            long atMillis;
             if (daily) {
-                while (at.getTimeInMillis() <= now) {
-                    at.add(Calendar.DAY_OF_MONTH, 1);
-                }
-                if (until > 0 && at.getTimeInMillis() > until) continue;
-            } else if (at.getTimeInMillis() <= now) {
-                continue;
+                int year = item.optInt("year", Calendar.getInstance().get(Calendar.YEAR));
+                int month = item.optInt("month", 1);
+                int day = item.optInt("day", 1);
+                long first = firstDailyAt(year, month, day, hour, minute, now);
+                if (first <= 0L) continue;
+                if (until > 0 && first > until) continue;
+                atMillis = first;
+            } else {
+                Calendar at = Calendar.getInstance();
+                at.set(Calendar.YEAR, item.optInt("year", at.get(Calendar.YEAR)));
+                at.set(Calendar.MONTH, Math.max(0, item.optInt("month", 1) - 1));
+                at.set(Calendar.DAY_OF_MONTH, item.optInt("day", at.get(Calendar.DAY_OF_MONTH)));
+                at.set(Calendar.HOUR_OF_DAY, hour);
+                at.set(Calendar.MINUTE, minute);
+                at.set(Calendar.SECOND, 0);
+                at.set(Calendar.MILLISECOND, 0);
+                atMillis = at.getTimeInMillis();
+                if (atMillis <= now) continue;
             }
 
-            if (scheduleOne(context, scheduleId, title, content, at.getTimeInMillis(), daily, until, anniversary)) {
+            if (scheduleOne(context, scheduleId, title, content, atMillis, daily, until,
+                    anniversary, hour, minute)) {
                 count++;
             }
         }
         return count;
     }
 
-    static boolean scheduleOne(Context context, String scheduleId, String title, String content,
-                               long at, boolean daily, long until, boolean anniversary) {
+    static synchronized boolean scheduleOne(Context context, String scheduleId, String title, String content,
+                                            long at, boolean daily, long until, boolean anniversary) {
+        Calendar base = Calendar.getInstance();
+        base.setTimeInMillis(at);
+        return scheduleOne(context, scheduleId, title, content, at, daily, until, anniversary,
+                base.get(Calendar.HOUR_OF_DAY), base.get(Calendar.MINUTE));
+    }
+
+    static synchronized boolean scheduleOne(Context context, String scheduleId, String title, String content,
+                                            long at, boolean daily, long until, boolean anniversary,
+                                            int hour, int minute) {
         Context app = context.getApplicationContext();
         AlarmManager alarmManager = (AlarmManager) app.getSystemService(Context.ALARM_SERVICE);
         if (alarmManager == null) return false;
@@ -153,7 +162,9 @@ final class ReminderScheduler {
                 .putExtra(EXTRA_AT, at)
                 .putExtra(EXTRA_WEEKLY, daily)
                 .putExtra(EXTRA_UNTIL, until)
-                .putExtra(EXTRA_ANNIVERSARY, anniversary);
+                .putExtra(EXTRA_ANNIVERSARY, anniversary)
+                .putExtra(EXTRA_HOUR, hour)
+                .putExtra(EXTRA_MINUTE, minute);
         PendingIntent pending = PendingIntent.getBroadcast(
                 app, requestCode, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -185,7 +196,7 @@ final class ReminderScheduler {
     }
 
     /** 测试提醒：1 分钟后弹一条 */
-    static boolean scheduleTest(Context context) {
+    static synchronized boolean scheduleTest(Context context) {
         ensureChannel(context);
         return scheduleOne(context, "", "记念 · 测试提醒",
                 "看到这条说明到点提醒已经通了。",
@@ -193,13 +204,13 @@ final class ReminderScheduler {
     }
 
     /** 重启 / 应用更新后闹钟会被系统清掉，用上次的计划重新排一遍 */
-    static void rearmFromCache(Context context) {
+    static synchronized void rearmFromCache(Context context) {
         String plan = prefs(context).getString(KEY_PLAN, "");
         if (plan == null || plan.isEmpty()) return;
         reschedule(context, plan);
     }
 
-    static void cancelAll(Context context) {
+    static synchronized void cancelAll(Context context) {
         Context app = context.getApplicationContext();
         AlarmManager alarmManager = (AlarmManager) app.getSystemService(Context.ALARM_SERVICE);
         Set<String> ids = prefs(app).getStringSet(KEY_IDS, new HashSet<String>());
@@ -223,8 +234,50 @@ final class ReminderScheduler {
         prefs(app).edit().remove(KEY_IDS).apply();
     }
 
+    /**
+     * 闹钟到点统一入口（同步执行）：先弹通知；每天重复的提醒再按最新计划排下一次。
+     * 与 reschedule 互斥，并校验计划里仍存在同一 daily 条目、时间未改，避免把已删除/已改时间的旧计划加回来。
+     */
+    static synchronized void onAlarm(Context context, String scheduleId, String title, String content,
+                                     long at, boolean daily, long until, boolean anniversary,
+                                     int hour, int minute) {
+        postNotification(context, scheduleId, title, content, at, anniversary, daily);
+        if (!daily) return;
+
+        JSONObject planned = findDailyPlan(context, scheduleId, anniversary);
+        if (planned == null) return;
+        int planHour = planned.optInt("hour", 9);
+        int planMinute = planned.optInt("minute", 0);
+        if (hour >= 0 && minute >= 0 && (hour != planHour || minute != planMinute)) {
+            // 计划里的提醒时间已经变了，交给 reschedule 排新的，不要再用旧时间排下一次
+            return;
+        }
+        int nextHour = hour >= 0 ? hour : planHour;
+        int nextMinute = minute >= 0 ? minute : planMinute;
+        long nextUntil = untilOf(planned);
+        String nextTitle = planned.optString("title", title);
+        String nextContent = planned.optString("content", content);
+
+        // 按日期 + 原始墙钟时间重建下一次，避免夏令时春令时当天被规范化后永久漂移；
+        // 同时一直推到当前时间之后，别补发因省电/Doze 晚触发的过期提醒
+        long nextAt = nextDailyAt(at, nextHour, nextMinute, System.currentTimeMillis());
+        try {
+            int py = planned.optInt("year", 1970);
+            int pm = Math.max(1, Math.min(12, planned.optInt("month", 1)));
+            int pd = planned.optInt("day", 1);
+            LocalDate plannedDate = LocalDate.of(py, pm, pd);
+            // 计划里的首个日期若被改到更晚，交给 reschedule 处理，别用旧闹钟节奏提前续排
+            if (plannedDate.isAfter(dateOf(nextAt))) return;
+        } catch (Exception ignored) {
+        }
+        if (nextUntil <= 0L || nextAt <= nextUntil) {
+            scheduleOne(context, scheduleId, nextTitle, nextContent, nextAt, true, nextUntil,
+                    anniversary, nextHour, nextMinute);
+        }
+    }
+
     static void postNotification(Context context, String scheduleId, String title, String content,
-                                 long at, boolean anniversary) {
+                                 long at, boolean anniversary, boolean daily) {
         Context app = context.getApplicationContext();
         ensureChannel(app);
         if (!areNotificationsEnabled(app)) return;
@@ -235,10 +288,14 @@ final class ReminderScheduler {
                 .setAction("com.jinian.app.REMINDER_OPEN")
                 .setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 .putExtra(EXTRA_SCHEDULE_ID, scheduleId)
-                .putExtra(EXTRA_ANNIVERSARY, anniversary);
-        // 同一分钟多条日程时，光用 at 当通知 id 会互相覆盖；带上所属记录 id 与类型才唯一
+                .putExtra(EXTRA_ANNIVERSARY, anniversary)
+                .putExtra(MainActivity.EXTRA_LAUNCH_NONCE,
+                        "n:" + at + ":" + System.currentTimeMillis());
+        // 同一分钟多条日程时，光用 at 当通知 id 会互相覆盖；带上所属记录 id 与类型才唯一。
+        // 每日重复提醒用稳定的 id（不含当天时间戳），否则每天换 id 会在通知栏越堆越多。
         String idBase = (anniversary ? "a:" : "s:")
-                + (scheduleId == null || scheduleId.isEmpty() ? "test|" : scheduleId + "|") + at;
+                + (scheduleId == null || scheduleId.isEmpty() ? "test|" : scheduleId + "|")
+                + (daily ? "daily" : String.valueOf(at));
         int notificationId = idBase.hashCode();
         PendingIntent contentIntent = PendingIntent.getActivity(
                 app, notificationId, open,
@@ -270,7 +327,91 @@ final class ReminderScheduler {
                 .getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    private static void rememberId(Context context, int requestCode) {
+    /** 从计划里的 y/m/d 墙钟时间出发，找到严格晚于 now 的第一次每日触发时间 */
+    private static long firstDailyAt(int year, int month, int day, int hour, int minute, long now) {
+        try {
+            ZoneId zone = ZoneId.systemDefault();
+            LocalTime time = LocalTime.of(clampHour(hour), clampMinute(minute));
+            LocalDate date = LocalDate.of(year, month, day);
+            ZonedDateTime trigger = ZonedDateTime.of(date, time, zone);
+            while (trigger.toInstant().toEpochMilli() <= now) {
+                date = date.plusDays(1);
+                trigger = ZonedDateTime.of(date, time, zone);
+            }
+            return trigger.toInstant().toEpochMilli();
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
+    /** 以 at 的日期次日为起点，按原始墙钟时间找到严格晚于 now 的下一次每日触发时间 */
+    private static long nextDailyAt(long at, int hour, int minute, long now) {
+        ZoneId zone = ZoneId.systemDefault();
+        LocalTime time = LocalTime.of(clampHour(hour), clampMinute(minute));
+        LocalDate date = Instant.ofEpochMilli(at).atZone(zone).toLocalDate().plusDays(1);
+        ZonedDateTime next = ZonedDateTime.of(date, time, zone);
+        while (next.toInstant().toEpochMilli() <= now) {
+            date = date.plusDays(1);
+            next = ZonedDateTime.of(date, time, zone);
+        }
+        return next.toInstant().toEpochMilli();
+    }
+
+    private static LocalDate dateOf(long millis) {
+        return Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate();
+    }
+
+    private static int clampHour(int hour) {
+        return Math.max(0, Math.min(23, hour));
+    }
+
+    private static int clampMinute(int minute) {
+        return Math.max(0, Math.min(59, minute));
+    }
+
+    /** 计划里 until 日期（当天 23:59:59）；没有则返回 0 */
+    private static long untilOf(JSONObject item) {
+        long until = 0L;
+        JSONObject untilObj = item.optJSONObject("until");
+        if (untilObj != null) {
+            Calendar u = Calendar.getInstance();
+            u.set(Calendar.YEAR, untilObj.optInt("year", 1970));
+            u.set(Calendar.MONTH, Math.max(0, untilObj.optInt("month", 1) - 1));
+            u.set(Calendar.DAY_OF_MONTH, untilObj.optInt("day", 1));
+            u.set(Calendar.HOUR_OF_DAY, 23);
+            u.set(Calendar.MINUTE, 59);
+            u.set(Calendar.SECOND, 59);
+            until = u.getTimeInMillis();
+        }
+        return until;
+    }
+
+    /** 从最近一次下发的计划里找同一 scheduleId 的 daily 条目；找不到说明已删除或不再每天重复 */
+    private static JSONObject findDailyPlan(Context context, String scheduleId, boolean anniversary) {
+        if (scheduleId == null || scheduleId.isEmpty()) return null;
+        String plan = prefs(context).getString(KEY_PLAN, "");
+        if (plan == null || plan.isEmpty()) return null;
+        try {
+            JSONArray items = new JSONArray(plan);
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject item = items.optJSONObject(i);
+                if (item == null) continue;
+                if (!item.optBoolean("daily", false)) continue;
+                if (item.optBoolean("anniversary", false) != anniversary) continue;
+                String sid = item.optString("scheduleId", "");
+                if (sid.isEmpty()) {
+                    String id = item.optString("id", "");
+                    int split = id.indexOf('@');
+                    sid = split > 0 ? id.substring(0, split) : id;
+                }
+                if (scheduleId.equals(sid)) return item;
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private static synchronized void rememberId(Context context, int requestCode) {
         SharedPreferences pref = prefs(context);
         Set<String> ids = new HashSet<>(pref.getStringSet(KEY_IDS, new HashSet<String>()));
         ids.add(String.valueOf(requestCode));

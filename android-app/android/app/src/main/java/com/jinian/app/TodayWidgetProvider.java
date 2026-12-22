@@ -108,7 +108,9 @@ public class TodayWidgetProvider extends AppWidgetProvider {
 
         Intent open = new Intent(context, MainActivity.class)
                 .setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                .putExtra(EXTRA_OPEN_TODAY, true);
+                .putExtra(EXTRA_OPEN_TODAY, true)
+                .putExtra(MainActivity.EXTRA_LAUNCH_NONCE,
+                        "w:" + System.currentTimeMillis() + ":" + System.nanoTime());
         PendingIntent pending = PendingIntent.getActivity(
                 context,
                 widgetId,

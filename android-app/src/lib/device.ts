@@ -20,3 +20,8 @@ export function getDeviceName(): string {
   if (!isNativePlatform()) return '网页';
   return platform === 'android' ? '安卓手机' : '鸿蒙手机';
 }
+
+/** 系统设置里打开本应用通知权限的路径（安卓与鸿蒙的菜单叫法不同） */
+export function notificationSettingsPath(): string {
+  return platform === 'android' ? '设置 → 应用 → 记念 → 通知' : '设置 → 通知和状态栏 → 记念';
+}

@@ -19,7 +19,7 @@ interface RowProps {
   priority?: Priority;
   /** 用户设的初始等级；与当前等级不同时在数字旁显示「↑」 */
   basePriority?: Priority;
-  /** 右侧一列的纯文字（备忘用日期） */
+  /** 右侧一列的纯文字（如日期） */
   aside?: string;
   date?: RowDate;
   excerpt?: string;

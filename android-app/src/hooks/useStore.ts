@@ -67,9 +67,9 @@ export interface ReloadResult {
 }
 
 /**
- * 统一五表状态钩子：
- * - 首次加载与恢复/回收站全量刷新通过单次 readonly 事务读取全部 5 张表，
- *   并在一次 React 状态提交中同步更新，消除 5 个并发事务与 5 次重渲染；
+ * 统一六表状态钩子：
+ * - 首次加载与恢复/回收站全量刷新通过单次 readonly 事务读取全部 6 张表，
+ *   并在一次 React 状态提交中同步更新，消除 6 个并发事务与 6 次重渲染；
  * - 单条增删改同步刷新 dataRef.current 再提交 state，杜绝连续快速操作读取滞后引用的竞态。
  */
 export function useAppData() {
@@ -95,7 +95,7 @@ export function useAppData() {
   }, []);
 
   /**
-   * 单次只读事务读五张表，再从同一份快照派生活跃列表、回收站和到期清理项。
+   * 单次只读事务读六张表，再从同一份快照派生活跃列表、回收站和到期清理项。
    * 只有确有过期项时才按 id 重读确认后删除；quiet 用于操作后的静默刷新，不闪加载态。
    */
   const reloadAll = useCallback(

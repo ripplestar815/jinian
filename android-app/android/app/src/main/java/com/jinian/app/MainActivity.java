@@ -25,16 +25,37 @@ import org.json.JSONObject;
 public class MainActivity extends BridgeActivity {
 
     private static final int REQ_NOTIFICATION = 1001;
+    private static final int REQ_STORAGE = 1003;
+    static final String EXTRA_LAUNCH_NONCE = "com.jinian.app.LAUNCH_NONCE";
+    private static final String KEY_LAST_LAUNCH_SIG = "qd_last_launch_sig";
+    private static final String KEY_INITIAL_LAUNCH_SIG = "qd_initial_launch_sig";
+    private static final String KEY_PENDING_LAUNCH = "qd_pending_launch";
 
     /** 点通知进来要看的日程（冷启动先存着，网页启动后 take 取走） */
     private static volatile String pendingLaunch = "";
     private QuickDoJsBridge jsBridge;
+    private boolean bridgeLoading = false;
+    /** 首次启动时的基础 Intent 签名与最近一次处理的签名：系统恢复时命中任一即视为旧 Intent 重放 */
+    private String initialLaunchSig = "";
+    private String lastLaunchSig = "";
     private volatile int lastTopInsetDp = 0;
     private volatile int lastBottomInsetDp = 0;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        if (savedInstanceState != null) {
+            initialLaunchSig = savedInstanceState.getString(KEY_INITIAL_LAUNCH_SIG, "");
+            lastLaunchSig = savedInstanceState.getString(KEY_LAST_LAUNCH_SIG, "");
+            String savedPending = savedInstanceState.getString(KEY_PENDING_LAUNCH, "");
+            if (savedPending != null && !savedPending.isEmpty()) {
+                // 页面还没 take 进程就被回收：把待消费的跳转载荷一起恢复，避免永久丢失
+                setPendingLaunch(savedPending);
+            }
+        }
+        // BridgeActivity.onCreate 内部会调用 onNewIntent(getIntent())；这里标记一下，统一交给 onCreate 处理
+        bridgeLoading = true;
         super.onCreate(savedInstanceState);
+        bridgeLoading = false;
         configureSystemBars(false);
         ReminderScheduler.ensureChannel(this);
         WebView webView = getBridge() == null ? null : getBridge().getWebView();
@@ -43,7 +64,12 @@ public class MainActivity extends BridgeActivity {
             webView.addJavascriptInterface(jsBridge, "QuickDoNative");
             setupWindowInsetsBridge(webView);
         }
-        handleLaunchIntent(getIntent(), false);
+        Intent launch = getIntent();
+        if (savedInstanceState == null && !hasLaunchExtras(launch)) {
+            // 普通启动（桌面图标/最近任务）没有带跳转目标：清掉上次可能没被消费的陈旧载荷
+            clearPendingLaunch();
+        }
+        handleLaunchIntent(launch, false);
     }
 
     /** 配置全屏沉浸式状态栏/导航栏图标亮暗色，避免浅色背景下状态栏文字看不清 */
@@ -100,29 +126,42 @@ public class MainActivity extends BridgeActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        if (bridgeLoading) return;
         handleLaunchIntent(intent, true);
     }
 
     /** 通知里带了 qdScheduleId / 点桌面卡片进来 就记下来；热启动直接推给页面 */
     private void handleLaunchIntent(Intent intent, boolean pushToWeb) {
         if (intent == null) return;
+        if ((intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
+            // 从最近任务恢复旧任务：不要重放当时带进来的通知/卡片跳转
+            clearLaunchExtras(intent);
+            return;
+        }
         String payload;
+        boolean fromTodayWidget = false;
+        boolean fromAnniversaryWidget = false;
         try {
             JSONObject json = new JSONObject();
             if (intent.getBooleanExtra(AnniversaryWidgetProvider.EXTRA_OPEN_ANNIVERSARY, false)) {
                 // 点纪念日卡片进来：切到「纪念」并打开对应那条（空 id 时只切页）
+                fromAnniversaryWidget = true;
                 String anniversaryId = intent.getStringExtra(AnniversaryWidgetProvider.EXTRA_ANNIVERSARY_ID);
                 json.put("scheduleId", "");
                 json.put("date", "");
                 json.put("openAnniversary", true);
                 json.put("anniversaryId", anniversaryId == null ? "" : anniversaryId);
             } else if (intent.getBooleanExtra(TodayWidgetProvider.EXTRA_OPEN_TODAY, false)) {
+                fromTodayWidget = true;
                 json.put("scheduleId", "");
                 json.put("date", "");
                 json.put("openToday", true);
             } else {
                 String scheduleId = intent.getStringExtra(ReminderScheduler.EXTRA_SCHEDULE_ID);
-                if (scheduleId == null || scheduleId.isEmpty()) return;
+                if (scheduleId == null || scheduleId.isEmpty()) {
+                    clearLaunchExtras(intent);
+                    return;
+                }
                 if (intent.getBooleanExtra(ReminderScheduler.EXTRA_ANNIVERSARY, false)) {
                     // 点纪念日提醒通知进来：打开纪念日详情
                     json.put("scheduleId", "");
@@ -136,19 +175,86 @@ public class MainActivity extends BridgeActivity {
             }
             payload = json.toString();
         } catch (Exception e) {
+            clearLaunchExtras(intent);
             return;
         }
-        pendingLaunch = payload;
+        String nonce = intent.getStringExtra(EXTRA_LAUNCH_NONCE);
+        String signature = payload + "|" + (nonce == null ? "" : nonce);
+        // 消费掉这次 Intent 的跳转标记：Activity 重建（如系统字号变化）时不要重复打开旧详情
+        clearLaunchExtras(intent);
+        if (!pushToWeb && (signature.equals(lastLaunchSig) || signature.equals(initialLaunchSig))) {
+            return;
+        }
+        if (initialLaunchSig.isEmpty()) initialLaunchSig = signature;
+        lastLaunchSig = signature;
+        setPendingLaunch(payload);
+        // 卡片点完换一枚 nonce：下次点卡片是新跳转，系统恢复重放旧 Intent 才不会被误当成新点击
+        if (fromTodayWidget) {
+            try {
+                TodayWidgetProvider.refreshAll(this);
+            } catch (Exception ignored) {
+            }
+        }
+        if (fromAnniversaryWidget) {
+            try {
+                AnniversaryWidgetProvider.refreshAll(this);
+            } catch (Exception ignored) {
+            }
+        }
         if (pushToWeb && jsBridge != null) {
-            pendingLaunch = "";
+            // 是否清空 pending 由 pushLaunch 确认页面已收到后再做；页面还没注册 __qdLaunch 时保留给启动后 take
             jsBridge.pushLaunch(payload);
         }
+    }
+
+    private static boolean hasLaunchExtras(Intent intent) {
+        if (intent == null) return false;
+        return intent.getBooleanExtra(AnniversaryWidgetProvider.EXTRA_OPEN_ANNIVERSARY, false)
+                || intent.getBooleanExtra(TodayWidgetProvider.EXTRA_OPEN_TODAY, false)
+                || intent.hasExtra(ReminderScheduler.EXTRA_SCHEDULE_ID);
+    }
+
+    /** 清掉本次启动 Intent 上的一次性跳转标记 */
+    private static void clearLaunchExtras(Intent intent) {
+        intent.removeExtra(AnniversaryWidgetProvider.EXTRA_OPEN_ANNIVERSARY);
+        intent.removeExtra(AnniversaryWidgetProvider.EXTRA_ANNIVERSARY_ID);
+        intent.removeExtra(TodayWidgetProvider.EXTRA_OPEN_TODAY);
+        intent.removeExtra(ReminderScheduler.EXTRA_SCHEDULE_ID);
+        intent.removeExtra(ReminderScheduler.EXTRA_ANNIVERSARY);
+        intent.removeExtra(EXTRA_LAUNCH_NONCE);
+    }
+
+    private static synchronized void setPendingLaunch(String payload) {
+        pendingLaunch = payload == null ? "" : payload;
+    }
+
+    private static synchronized void clearPendingLaunch() {
+        pendingLaunch = "";
     }
 
     static synchronized String takePendingLaunch() {
         String value = pendingLaunch;
         pendingLaunch = "";
         return value == null ? "" : value;
+    }
+
+    /** 热启动载荷已经推给页面：只清掉这一份，别误删随后到达的新载荷 */
+    static synchronized void consumePendingLaunch(String payload) {
+        if (payload != null && payload.equals(pendingLaunch)) {
+            pendingLaunch = "";
+        }
+    }
+
+    @Override
+    public void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putString(KEY_INITIAL_LAUNCH_SIG, initialLaunchSig);
+        outState.putString(KEY_LAST_LAUNCH_SIG, lastLaunchSig);
+        outState.putString(KEY_PENDING_LAUNCH, peekPendingLaunch());
+    }
+
+    private static synchronized String peekPendingLaunch() {
+        return pendingLaunch == null ? "" : pendingLaunch;
     }
 
     /**
@@ -187,15 +293,40 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    /** Android 8/9 保存到公共相册需要运行时存储权限 */
+    void requestLegacyStoragePermissionInternal() {
+        if (Build.VERSION.SDK_INT < 29) {
+            ActivityCompat.requestPermissions(
+                    this,
+                    new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE},
+                    REQ_STORAGE);
+        }
+    }
+
     @Override
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions,
                                            @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == REQ_NOTIFICATION && jsBridge != null) {
+        if (jsBridge == null) return;
+        if (requestCode == REQ_NOTIFICATION) {
             boolean granted = grantResults.length > 0
                     && grantResults[0] == PackageManager.PERMISSION_GRANTED;
             jsBridge.onPermissionResult(granted);
+        } else if (requestCode == REQ_STORAGE) {
+            boolean granted = grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            jsBridge.onLegacyStorageResult(granted);
         }
+    }
+
+    @Override
+    public void onDestroy() {
+        if (isFinishing()) clearPendingLaunch();
+        if (jsBridge != null) {
+            jsBridge.shutdown();
+            jsBridge = null;
+        }
+        super.onDestroy();
     }
 
     /** 动态照片壁纸：从系统相册选完照片后交给桥接层导出视频 */

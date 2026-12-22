@@ -9,6 +9,7 @@ import { formatFoot } from '../lib/date';
 import { newId } from '../lib/id';
 import { useNotifyPrefs } from '../lib/notify-prefs';
 import { isNativePlatform } from '../lib/platform/env';
+import { notificationSettingsPath } from '../lib/device';
 import { anniversaryReminderSlotOf, describeReminder } from '../lib/reminders';
 import { CoverCropper } from './CoverCropper';
 import { DatePicker } from './DatePicker';
@@ -88,7 +89,7 @@ export function AnniversarySheet({
   const [coverCropSrc, setCoverCropSrc] = useState<string | null>(null);
   const coverCropSrcRef = useRef<string | null>(null);
   coverCropSrcRef.current = coverCropSrc;
-  /** 点开已有的纪念日先看详情，点「编辑」才进表单（和随感预览、备忘详情一致） */
+  /** 点开已有的纪念日先看详情，点「编辑」才进表单（和随感预览一致） */
   const [mode, setMode] = useState<'view' | 'edit'>(() => (initial ? 'view' : 'edit'));
   const sheetRef = useRef<HTMLElement | null>(null);
   const titleRef = useRef<HTMLInputElement | null>(null);
@@ -155,7 +156,7 @@ export function AnniversarySheet({
     try {
       const allowed = await onRequestPermission();
       setReminderPermissionError(
-        allowed ? null : '系统通知没开，到点不会弹。去「设置 → 通知和状态栏 → 记念」里打开。',
+        allowed ? null : `系统通知没开，到点不会弹。去「${notificationSettingsPath()}」里打开。`,
       );
     } catch {
       setReminderPermissionError('申请通知权限失败，可在设置页重试。');

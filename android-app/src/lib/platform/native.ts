@@ -93,11 +93,18 @@ async function saveWithCapacitor(name: string, content: string): Promise<void> {
     encoding: Encoding.UTF8,
     recursive: true,
   });
-  await Share.share({
-    title: name,
-    url: file.uri,
-    dialogTitle: '保存或分享备份',
-  });
+  try {
+    await Share.share({
+      title: name,
+      url: file.uri,
+      dialogTitle: '保存或分享备份',
+    });
+  } catch (error) {
+    // 系统分享面板点取消时原生会 reject，别把英文报错弹给用户
+    const message = error instanceof Error ? error.message : String(error);
+    if (/cancel/i.test(message)) throw new Error('已取消导出');
+    throw error;
+  }
 }
 
 /** 原生端：把文本交给系统文件选择器保存 */
@@ -118,7 +125,7 @@ export async function saveTextFile(name: string, content: string): Promise<void>
   if (!ok) throw new Error(message || '保存失败');
 }
 
-/** 原生端：状态栏与容器底色跟随纸 / 黑板（安卓目前由 CSS 主题控制，这里只对鸿蒙生效） */
+/** 原生端：状态栏与容器底色跟随纸 / 黑板（安卓与鸿蒙都走桥接同步系统栏） */
 export function setNativeThemeMode(mode: 'light' | 'dark'): void {
   nativeBridge()?.setThemeMode?.(mode);
 }

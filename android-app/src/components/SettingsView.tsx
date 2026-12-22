@@ -11,6 +11,7 @@ import { PrivacyPolicyText } from './PrivacyPolicyText';
 import { useTheme } from '../lib/theme';
 import type { ThemePreference } from '../lib/theme';
 import { DB_VERSION } from '../lib/db';
+import { notificationSettingsPath } from '../lib/device';
 import {
   FONT_SCALE_MAX,
   FONT_SCALE_MIN,
@@ -191,7 +192,7 @@ export function SettingsView({
     try {
       const allowed = await onRequestNotification();
       if (allowed) setReminderOk('通知权限已开启');
-      else setReminderError('系统里没打开通知权限，去「设置 → 通知和状态栏 → 记念」手动打开');
+      else setReminderError(`系统里没打开通知权限，去「${notificationSettingsPath()}」手动打开`);
     } catch (e) {
       setReminderError(e instanceof Error ? e.message : '申请通知权限失败');
     } finally {

@@ -229,7 +229,7 @@ export function buildTrashEntries(rows: NormalizedTrashRows): TrashEntry[] {
 
 /**
  * 单次只读事务读取回收站（按删除时间倒序，新的在前）。
- * 消除原先 5 个并发独立事务对首屏重载与恢复流程的拖累。
+ * 消除原先多次并发独立事务对首屏重载与恢复流程的拖累。
  */
 export async function loadTrash(): Promise<TrashEntry[]> {
   const raw = await getAllBatch(TRASH_STORES);

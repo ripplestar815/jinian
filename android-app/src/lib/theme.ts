@@ -47,7 +47,7 @@ export function applyTheme(mode: ThemeMode): void {
   document.documentElement.dataset.theme = mode;
   const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
   if (meta) meta.content = THEME_COLOR[mode];
-  // 鸿蒙壳：状态栏与 Web 容器底色跟着纸 / 黑板走，避免安全区露出一条亮色
+  // 原生壳（鸿蒙 / 安卓）：状态栏与导航栏图标亮暗跟着纸 / 黑板走，避免浅色背景下看不清
   setNativeThemeMode(mode);
 }
 

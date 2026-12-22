@@ -185,7 +185,9 @@ public class AnniversaryWidgetProvider extends AppWidgetProvider {
         Intent open = new Intent(context, MainActivity.class)
                 .setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 .putExtra(EXTRA_OPEN_ANNIVERSARY, true)
-                .putExtra(EXTRA_ANNIVERSARY_ID, item == null ? "" : item.optString("id", ""));
+                .putExtra(EXTRA_ANNIVERSARY_ID, item == null ? "" : item.optString("id", ""))
+                .putExtra(MainActivity.EXTRA_LAUNCH_NONCE,
+                        "w:" + System.currentTimeMillis() + ":" + System.nanoTime());
         PendingIntent pending = PendingIntent.getActivity(
                 context,
                 widgetId,
