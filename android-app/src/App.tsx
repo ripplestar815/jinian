@@ -48,7 +48,7 @@ import {
   readNotifyPrefs,
   useNotifyPrefs,
 } from './lib/notify-prefs';
-import { EXIT_HINT, EXIT_WINDOW_MS, planBack } from './lib/back';
+import { EXIT_HINT, EXIT_WINDOW_MS, planBack, runBackCloser } from './lib/back';
 import {
   analyzeChunkSelection,
   applyRestore,
@@ -785,6 +785,8 @@ export default function App() {
   useEffect(() => {
     const onBack = (): string => {
       if (restoreBusyRef.current) return 'handled';
+      // 先关 portal 浮层（封面裁剪等），别把整个纪念日面板关掉丢草稿
+      if (runBackCloser()) return 'handled';
       const plan = planBack(
         {
           sheetOpen: sheetRef.current !== null,

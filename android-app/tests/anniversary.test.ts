@@ -148,6 +148,40 @@ function item(overrides: Partial<Anniversary> = {}): Anniversary {
   check('保留预置封面', withCover.cover, { kind: 'preset', value: 'cover-03' });
   const badCover = normalizeAnniversary({ id: 'w', cover: { kind: 'sticker', value: 'x' } });
   check('非法封面丢掉', badCover.cover, null);
+  const photoCover = normalizeAnniversary({
+    id: 'pc',
+    cover: {
+      kind: 'photo',
+      value: 'data:image/jpeg;base64,thumb',
+      source: 'data:image/jpeg;base64,src',
+      crop: { zoom: 2.345, x: -0.12345, y: 0.5 },
+    },
+  });
+  check('保留照片封面的原图与裁剪参数', photoCover.cover, {
+    kind: 'photo',
+    value: 'data:image/jpeg;base64,thumb',
+    source: 'data:image/jpeg;base64,src',
+    crop: { zoom: 2.35, x: -0.123, y: 0.5 },
+  });
+  const presetExtra = normalizeAnniversary({
+    id: 'pe',
+    cover: { kind: 'preset', value: 'cover-02', source: 'x', crop: { zoom: 2, x: 0.1, y: 0.2 } },
+  });
+  check('预置封面不带原图/裁剪字段', presetExtra.cover, { kind: 'preset', value: 'cover-02' });
+  const badCrop = normalizeAnniversary({
+    id: 'bc',
+    cover: { kind: 'photo', value: 'v', crop: { zoom: 'x' } },
+  });
+  check('非法裁剪参数丢弃但保留封面', badCrop.cover, { kind: 'photo', value: 'v' });
+  const badCropWithSource = normalizeAnniversary({
+    id: 'bcs',
+    cover: { kind: 'photo', value: 'v', source: 's', crop: { zoom: 'x' } },
+  });
+  check('有原图但裁剪参数非法时只保留原图', badCropWithSource.cover, {
+    kind: 'photo',
+    value: 'v',
+    source: 's',
+  });
 }
 
 // ---- 预置封面自动分配 ----
