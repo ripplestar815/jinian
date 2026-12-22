@@ -57,6 +57,7 @@ public class AnniversaryWidgetProvider extends AppWidgetProvider {
         JSONObject snapshot = normalizeSnapshot(payloadJson);
         Context app = context.getApplicationContext();
         writeCovers(app, coversJson);
+        pruneCovers(app, snapshot);
         prefs(app).edit().putString(KEY_SNAPSHOT, snapshot.toString()).apply();
         refreshAll(app);
     }
@@ -88,9 +89,13 @@ public class AnniversaryWidgetProvider extends AppWidgetProvider {
     @Override
     public void onDeleted(Context context, int[] appWidgetIds) {
         if (appWidgetIds == null || appWidgetIds.length == 0) return;
-        Context app = context.getApplicationContext();
+        clearBindings(context.getApplicationContext(), appWidgetIds);
+    }
+
+    /** 与 saveSnapshot / bind 共用类锁，避免主线程与桥接线程同时读改写 bindings 丢更新 */
+    private static synchronized void clearBindings(Context app, int[] widgetIds) {
         JSONObject bindings = readBindings(app);
-        for (int id : appWidgetIds) {
+        for (int id : widgetIds) {
             bindings.remove(String.valueOf(id));
         }
         prefs(app).edit().putString(KEY_BINDINGS, bindings.toString()).apply();
@@ -124,7 +129,7 @@ public class AnniversaryWidgetProvider extends AppWidgetProvider {
     }
 
     /** 给某张纪念日卡片换绑纪念日；返回是否找到这张卡片并已刷新。 */
-    static boolean bind(Context context, String formId, String itemId) throws Exception {
+    static synchronized boolean bind(Context context, String formId, String itemId) throws Exception {
         if (formId == null) return false;
         int id;
         try {
@@ -144,7 +149,9 @@ public class AnniversaryWidgetProvider extends AppWidgetProvider {
         }
         if (!found) return false;
         JSONObject bindings = readBindings(app);
-        bindings.put(formId, itemId == null ? "" : itemId);
+        // 统一用规范化的整数 id 作 key（bindingOf 按 String.valueOf(widgetId) 查）；传 "012" 之类也能生效
+        bindings.remove(formId);
+        bindings.put(String.valueOf(id), itemId == null ? "" : itemId);
         prefs(app).edit().putString(KEY_BINDINGS, bindings.toString()).apply();
         updateWidget(app, manager, id);
         return true;
@@ -384,14 +391,56 @@ public class AnniversaryWidgetProvider extends AppWidgetProvider {
             try {
                 byte[] bytes = Base64.decode(dataUrl.substring(comma + 1), Base64.DEFAULT);
                 File target = coverFile(context, id);
-                FileOutputStream out = new FileOutputStream(target);
+                // 先写临时文件再原子改名，避免渲染线程读到写了一半的图
+                File temp = new File(target.getParentFile(), target.getName() + ".tmp");
+                FileOutputStream out = new FileOutputStream(temp);
                 try {
                     out.write(bytes);
                 } finally {
                     out.close();
                 }
+                if (!temp.renameTo(target)) {
+                    FileOutputStream direct = new FileOutputStream(target);
+                    try {
+                        direct.write(bytes);
+                    } finally {
+                        direct.close();
+                    }
+                    //noinspection ResultOfMethodCallIgnored
+                    temp.delete();
+                }
             } catch (Exception e) {
                 // 单张封面写失败不影响其他记录
+            }
+        }
+    }
+
+    /** 清理已不被任何纪念日引用的照片封面，避免旧文件残留占空间或随系统备份带出去 */
+    private static void pruneCovers(Context context, JSONObject snapshot) {
+        File dir = context.getFilesDir();
+        if (dir == null) return;
+        JSONArray items = snapshot.optJSONArray("items");
+        java.util.HashSet<String> keep = new java.util.HashSet<>();
+        if (items != null) {
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject item = items.optJSONObject(i);
+                if (item == null) continue;
+                String id = item.optString("id", "");
+                if ("photo".equals(item.optString("coverKind", "")) && validCoverId(id)
+                        && !item.optString("coverVersion", "").isEmpty()) {
+                    keep.add(id);
+                }
+            }
+        }
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File file : files) {
+            String name = file.getName();
+            if (!name.startsWith(COVER_PREFIX) || !name.endsWith(".jpg")) continue;
+            String id = name.substring(COVER_PREFIX.length(), name.length() - 4);
+            if (!keep.contains(id)) {
+                //noinspection ResultOfMethodCallIgnored
+                file.delete();
             }
         }
     }

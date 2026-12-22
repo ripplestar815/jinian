@@ -179,9 +179,15 @@ export function anniversaryReminderSlotsOf(
   const now = options.now ?? Date.now();
   const today = options.today ?? toISO(new Date(now));
   const { hour, minute } = parseReminderTime(reminder.time);
-  const target = item.yearly ? nextOccurrence(item.date, today) : item.date;
-  const day = shiftDay(target, reminder.timing);
-  if (atOf(day, hour, minute) <= now) return [];
+  let target = item.yearly ? nextOccurrence(item.date, today) : item.date;
+  let day = shiftDay(target, reminder.timing);
+  if (atOf(day, hour, minute) <= now) {
+    // 每年重复：今年这一次已经过了，直接滚到下一次（明年）的日期，别让提醒空掉
+    if (!item.yearly) return [];
+    target = nextOccurrence(item.date, addDays(target, 1));
+    day = shiftDay(target, reminder.timing);
+    if (atOf(day, hour, minute) <= now) return [];
+  }
 
   // 文案按「提醒响的那天」来写：当天提醒就是今天，提前一天就是明天
   const content = reminder.timing === 'prev-day' ? '明天' : '就是今天';

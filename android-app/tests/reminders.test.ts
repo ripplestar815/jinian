@@ -429,6 +429,29 @@ check('读库失败仍允许手动关闭通知', reminderPlanForSync(null, false
   });
   check('当天时间已过不提醒', tooLate, null);
 
+  const yearlyFiredToday = anniversaryReminderSlotOf(anniversary({ date: TODAY, yearly: true }), {
+    now: new Date(2026, 11, 8, 10, 0).getTime(),
+    today: TODAY,
+  });
+  check(
+    '每年重复：当天时间已过滚到明年',
+    yearlyFiredToday ? yearlyFiredToday.date : null,
+    '2027-12-08',
+  );
+  const yearlyPrevDayFired = anniversaryReminderSlotOf(
+    anniversary({
+      date: '2026-12-09',
+      yearly: true,
+      reminder: { enabled: true, timing: 'prev-day', time: '09:00', status: 'pending' },
+    }),
+    { now: new Date(2026, 11, 8, 10, 0).getTime(), today: TODAY },
+  );
+  check(
+    '每年重复提前一天：提醒日时间已过滚到明年',
+    yearlyPrevDayFired ? yearlyPrevDayFired.date : null,
+    '2027-12-08',
+  );
+
   const plan = buildReminderPlan([schedule({ startDate: '2026-12-25' })], {
     now: NOW,
     today: TODAY,
