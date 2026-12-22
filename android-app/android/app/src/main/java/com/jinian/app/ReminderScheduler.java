@@ -229,12 +229,16 @@ final class ReminderScheduler {
         ensureChannel(app);
         if (!areNotificationsEnabled(app)) return;
 
+        // 加一个 action，和桌面卡片点击（无 action，requestCode 用 widgetId）的 PendingIntent 区分开，
+        // 避免两者的 filterEquals 恰好撞上时互相覆盖点击 extras
         Intent open = new Intent(app, MainActivity.class)
+                .setAction("com.jinian.app.REMINDER_OPEN")
                 .setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 .putExtra(EXTRA_SCHEDULE_ID, scheduleId)
                 .putExtra(EXTRA_ANNIVERSARY, anniversary);
-        // 同一分钟多条日程时，光用 at 当通知 id 会互相覆盖；带上日程 id 才唯一
-        String idBase = (scheduleId == null || scheduleId.isEmpty() ? "test|" : scheduleId + "|") + at;
+        // 同一分钟多条日程时，光用 at 当通知 id 会互相覆盖；带上所属记录 id 与类型才唯一
+        String idBase = (anniversary ? "a:" : "s:")
+                + (scheduleId == null || scheduleId.isEmpty() ? "test|" : scheduleId + "|") + at;
         int notificationId = idBase.hashCode();
         PendingIntent contentIntent = PendingIntent.getActivity(
                 app, notificationId, open,

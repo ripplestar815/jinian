@@ -16,6 +16,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.OutputStream;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * 注入到网页的 window.QuickDoNative。
@@ -30,6 +32,12 @@ final class QuickDoJsBridge {
 
     private final Activity activity;
     private final WebView webView;
+    /** 桌面卡片同步串行执行：网页连续调用按提交顺序落盘，避免多线程乱序覆盖新旧快照 */
+    private final ExecutorService widgetExecutor = Executors.newSingleThreadExecutor((runnable) -> {
+        Thread thread = new Thread(runnable, "qd-widget-sync");
+        thread.setDaemon(true);
+        return thread;
+    });
     private volatile String pendingPermissionCallback;
     private volatile String pendingMovingSlot;
     private volatile String pendingMovingCallback;
@@ -79,7 +87,7 @@ final class QuickDoJsBridge {
     /** 网页调用：QuickDoNative.setWidgetSnapshot(snapshotJson, callbackId) —— 同步桌面卡片快照 */
     @JavascriptInterface
     public void setWidgetSnapshot(String snapshotJson, String callbackId) {
-        new Thread(() -> {
+        widgetExecutor.execute(() -> {
             try {
                 TodayWidgetProvider.saveSnapshot(activity, snapshotJson);
                 resolve(callbackId, true, "");
@@ -88,13 +96,13 @@ final class QuickDoJsBridge {
                 resolve(callbackId, false,
                         message == null || message.isEmpty() ? "同步桌面卡片失败" : message);
             }
-        }).start();
+        });
     }
 
     /** 网页调用：QuickDoNative.setAnniversaryWidget(payloadJson, coversJson, callbackId) —— 同步纪念日卡片 */
     @JavascriptInterface
     public void setAnniversaryWidget(String payloadJson, String coversJson, String callbackId) {
-        new Thread(() -> {
+        widgetExecutor.execute(() -> {
             try {
                 AnniversaryWidgetProvider.saveSnapshot(activity, payloadJson, coversJson);
                 resolve(callbackId, true, "");
@@ -103,32 +111,32 @@ final class QuickDoJsBridge {
                 resolve(callbackId, false,
                         message == null || message.isEmpty() ? "同步纪念日卡片失败" : message);
             }
-        }).start();
+        });
     }
 
     /** 网页调用：QuickDoNative.getWidgetForms(callbackId) —— 读取已添加到桌面的卡片列表 */
     @JavascriptInterface
     public void getWidgetForms(String callbackId) {
-        new Thread(() -> {
+        widgetExecutor.execute(() -> {
             try {
                 resolve(callbackId, true, AnniversaryWidgetProvider.listForms(activity).toString());
             } catch (Exception e) {
                 resolve(callbackId, false, "读取卡片失败");
             }
-        }).start();
+        });
     }
 
     /** 网页调用：QuickDoNative.bindWidgetForm(formId, itemId, callbackId) —— 给某张纪念日卡片换绑 */
     @JavascriptInterface
     public void bindWidgetForm(String formId, String itemId, String callbackId) {
-        new Thread(() -> {
+        widgetExecutor.execute(() -> {
             try {
                 boolean ok = AnniversaryWidgetProvider.bind(activity, formId, itemId);
                 resolve(callbackId, ok, ok ? "" : "没有找到这张卡片，请删掉后重新添加");
             } catch (Exception e) {
                 resolve(callbackId, false, "更新卡片失败");
             }
-        }).start();
+        });
     }
 
     /** 网页调用：QuickDoNative.testReminder(callbackId) */

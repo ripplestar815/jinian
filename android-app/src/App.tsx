@@ -169,6 +169,8 @@ export default function App() {
   /** 点纪念日卡片进来时按 id 找对应那条；放 ref 里避免闭包拿旧列表 */
   const anniversariesRef = useRef<Anniversary[]>([]);
   anniversariesRef.current = anniversaries;
+  /** 冷启动时 IndexedDB 还没读完，先把要打开的纪念日 id 存下来，数据就绪后再弹详情 */
+  const pendingAnnivIdRef = useRef<string | null>(null);
 
   const [sectionId, setSectionId] = useState<string | null>(null);
   const [allTab, setAllTab] = useState<'open' | 'completed'>('open');
@@ -476,6 +478,7 @@ export default function App() {
         const id = payload.anniversaryId ?? '';
         const target = anniversariesRef.current.find((item) => item.id === id);
         if (target) openSheet({ kind: 'anniversary', initial: target });
+        else pendingAnnivIdRef.current = id;
         return;
       }
       if (payload.openToday) {
@@ -514,6 +517,19 @@ export default function App() {
       delete window.__qdLaunch;
     };
   }, []);
+
+  // 冷启动点纪念日卡片 / 纪念日提醒：原生 payload 可能先于 IndexedDB 首读到达，
+  // 等数据就绪后按 id 再补开一次详情（openSheet 定义在后面，这里直接用 state setter）
+  useEffect(() => {
+    const id = pendingAnnivIdRef.current;
+    if (id === null || !ready) return;
+    pendingAnnivIdRef.current = null;
+    const target = anniversaries.find((item) => item.id === id);
+    if (target) {
+      setToast(null);
+      setSheet({ kind: 'anniversary', initial: target });
+    }
+  }, [ready, anniversaries]);
 
   // 高亮闪一下就好，别一直亮着
   useEffect(() => {
