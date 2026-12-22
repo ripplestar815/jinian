@@ -108,6 +108,35 @@ export function CoverCropper({
     dialogRef.current?.focus();
   }, []);
 
+  // 裁剪层自己管 Tab 循环（不依赖背后面板，浏览器/外接键盘也能在层内切换控件）
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab') return;
+      const dialog = dialogRef.current;
+      if (!dialog) return;
+      const items = Array.from(
+        dialog.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((el) => el.getClientRects().length > 0);
+      if (items.length === 0) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey) {
+        if (!dialog.contains(active) || active === first) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (!dialog.contains(active) || active === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => document.removeEventListener('keydown', onKeyDown, true);
+  }, []);
+
   useEffect(
     () =>
       registerBackCloser(() => {
@@ -203,6 +232,17 @@ export function CoverCropper({
       role="dialog"
       aria-modal="true"
       aria-label="裁剪封面"
+      data-focus-trap="own"
+      onPointerDown={(event) => {
+        // 点到取景框、提示文字等非控件区域时，焦点别掉回背后的编辑面板
+        const target = event.target as HTMLElement | null;
+        if (
+          target &&
+          !target.closest('button, input, textarea, select, a[href], [tabindex]:not([tabindex="-1"])')
+        ) {
+          dialogRef.current?.focus({ preventScroll: true });
+        }
+      }}
     >
       <div className="bgcrop-head">
         <span className="bgcrop-title">裁剪封面</span>

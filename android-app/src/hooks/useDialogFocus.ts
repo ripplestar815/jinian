@@ -61,9 +61,9 @@ export function useDialogFocus(
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Tab') return;
       const active = document.activeElement;
-      // 面板上又弹了其它 dialog（例如封面裁剪 portal）：把 Tab 留给最上层浮层
-      const activeDialog = active instanceof Element ? active.closest('[role="dialog"]') : null;
-      if (activeDialog && activeDialog !== container) return;
+      // 带自己的 Tab 循环的子浮层（如封面裁剪）打开时，把焦点交给它自己管
+      if (active instanceof Element && active.closest('[data-focus-trap="own"]')) return;
+      if (!container.contains(active) && document.querySelector('[data-focus-trap="own"]')) return;
       const items = focusables();
       if (items.length === 0) return;
       const first = items[0];
