@@ -124,17 +124,22 @@ export function AnniversarySheet({
       if (event.key === 'Escape' && !coverCropSrc) onClose();
     };
     document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose, coverCropSrc]);
+
+  // body 滚动锁和 object URL 清理只在面板真正卸载时做；
+  // 不能跟 coverCropSrc 联动，否则选图后 state 变化会误 revoke 刚创建的 blob URL，导致「图片读不出来」。
+  useEffect(() => {
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
-      document.removeEventListener('keydown', onKey);
       document.body.style.overflow = prev;
       if (coverCropObjectUrlRef.current) {
         URL.revokeObjectURL(coverCropObjectUrlRef.current);
         coverCropObjectUrlRef.current = null;
       }
     };
-  }, [onClose, coverCropSrc]);
+  }, []);
 
   /** 进编辑时以当前记录为准，详情页里改过的置顶状态不会丢 */
   function startEdit() {
