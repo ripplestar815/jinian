@@ -33,7 +33,7 @@ interface PlanDate {
 /** 网页侧 ReminderPlanItem 的对应结构 */
 interface PlanItem {
   id: string;
-  /** 所属日程 id；通知点进来时用它定位并高亮那条日程 */
+  /** 所属日程 / 纪念日 id；通知点进来时用它定位并高亮 */
   scheduleId: string;
   title: string;
   content: string;
@@ -44,6 +44,8 @@ interface PlanItem {
   minute: number;
   daily: boolean;
   until: PlanDate | null;
+  /** true：纪念日提醒，点通知打开纪念日详情而不是日程 */
+  anniversary: boolean;
 }
 
 export interface ReminderSyncResult {
@@ -273,7 +275,13 @@ export class ReminderBridge {
       }
     }
     // 交给系统定时通知：到点由通知服务发，App 被清理也能弹
-    return await ReminderBridge.publishAt('记念 · 测试提醒', '看到这条说明到点提醒已经通了。', '', Date.now() + 60 * 1000);
+    return await ReminderBridge.publishAt(
+      '记念 · 测试提醒',
+      '看到这条说明到点提醒已经通了。',
+      '',
+      Date.now() + 60 * 1000,
+      false
+    );
   }
 
   /** 当前生效的提醒条数（给界面显示） */
@@ -302,7 +310,13 @@ export class ReminderBridge {
       if (delay <= 0 || delay > LOCAL_MAX_AHEAD_MS) {
         continue;
       }
-      const ok: boolean = await ReminderBridge.publishAt(item.title, item.content, item.scheduleId, at);
+      const ok: boolean = await ReminderBridge.publishAt(
+        item.title,
+        item.content,
+        item.scheduleId,
+        at,
+        item.anniversary === true
+      );
       if (ok) {
         count += 1;
       }
@@ -320,8 +334,9 @@ export class ReminderBridge {
   private static async publishAt(
     title: string,
     content: string,
-    scheduleId: string,
-    at: number
+    targetId: string,
+    at: number,
+    anniversary: boolean
   ): Promise<boolean> {
     try {
       const normal: notificationManager.NotificationBasicContent = {
@@ -344,7 +359,7 @@ export class ReminderBridge {
         // 到点自动清掉，不留在通知栏里堆积
         tapDismissed: true
       };
-      const agent: object | undefined = await ReminderBridge.wantAgentOf(scheduleId);
+      const agent: object | undefined = await ReminderBridge.wantAgentOf(targetId, anniversary);
       if (agent !== undefined) {
         request.wantAgent = agent;
       }
@@ -441,11 +456,18 @@ export class ReminderBridge {
    * 通知里带一个 WantAgent：用户点通知时由系统代拉起 EntryAbility。
    * 不带的话点通知只会把通知划掉（这正是「能看到提醒但点不进应用」的原因）。
    */
-  private static async wantAgentOf(scheduleId: string): Promise<object | undefined> {
+  private static async wantAgentOf(
+    targetId: string,
+    anniversary: boolean
+  ): Promise<object | undefined> {
     try {
       const params: Record<string, Object> = {};
-      if (scheduleId.length > 0) {
-        params['qdScheduleId'] = scheduleId;
+      if (targetId.length > 0) {
+        if (anniversary) {
+          params['qdOpenAnniversary'] = targetId;
+        } else {
+          params['qdScheduleId'] = targetId;
+        }
       }
       const info: wantAgent.WantAgentInfo = {
         wants: [
@@ -476,6 +498,13 @@ export class ReminderBridge {
 
   private static toRequest(item: PlanItem): reminderAgentManager.ReminderRequestCalendar {
     const date: PlanDate = { year: item.year, month: item.month, day: item.day };
+    const isAnniversary: boolean = item.anniversary === true;
+    const clickParams: Record<string, Object> = {};
+    if (isAnniversary) {
+      clickParams['qdOpenAnniversary'] = item.scheduleId;
+    } else {
+      clickParams['qdScheduleId'] = item.scheduleId;
+    }
     const req: reminderAgentManager.ReminderRequestCalendar = {
       reminderType: reminderAgentManager.ReminderType.REMINDER_TYPE_CALENDAR,
       dateTime: toDateTime(date, item.hour, item.minute),
@@ -490,7 +519,7 @@ export class ReminderBridge {
       wantAgent: {
         pkgName: BUNDLE,
         abilityName: ABILITY,
-        parameters: { 'qdScheduleId': item.scheduleId }
+        parameters: clickParams
       }
     };
     if (item.daily) {

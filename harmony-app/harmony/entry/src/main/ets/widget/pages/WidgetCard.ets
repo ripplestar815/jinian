@@ -50,9 +50,9 @@ struct WidgetCard {
   @LocalStorageProp('dateShort') dateShort: string = '今天';
   @LocalStorageProp('weekday') weekday: string = '';
   @LocalStorageProp('theme') theme: string = 'light';
+  @LocalStorageProp('themePreference') themePreference: string = '';
   @LocalStorageProp('pendingCount') pendingCount: string = '';
   @LocalStorageProp('completedToday') completedToday: string = '';
-  @LocalStorageProp('hidden') hidden: string = '0';
   @LocalStorageProp('stale') stale: string = '0';
   @LocalStorageProp('hasSnapshot') hasSnapshot: string = '0';
   @LocalStorageProp('itemsJson') @Watch('syncItems') itemsJson: string = '[]';
@@ -86,27 +86,52 @@ struct WidgetCard {
     return out;
   }
 
+  private followSystem(): boolean {
+    return this.themePreference === 'system';
+  }
+
   private isDark(): boolean {
     return this.theme === 'dark';
   }
 
-  private ink(): string {
+  // 跟随系统时不固化颜色：返回资源引用，由系统按深浅色即时解析 base / dark；
+  // 显式浅 / 深色（或旧快照没有偏好字段）仍按快照主题固化，行为不变。
+  private ink(): ResourceColor {
+    if (this.followSystem()) {
+      return $r('app.color.widget_ink');
+    }
     return this.isDark() ? INK_DARK : INK_LIGHT;
   }
 
-  private pencil(): string {
+  private pencil(): ResourceColor {
+    if (this.followSystem()) {
+      return $r('app.color.widget_pencil');
+    }
     return this.isDark() ? PENCIL_DARK : PENCIL_LIGHT;
   }
 
-  private rule(): string {
+  private rule(): ResourceColor {
+    if (this.followSystem()) {
+      return $r('app.color.widget_rule');
+    }
     return this.isDark() ? RULE_DARK : RULE_LIGHT;
   }
 
   private paperRes(): Resource {
+    if (this.followSystem()) {
+      return $r('app.media.widget_paper');
+    }
     if (this.isDark()) {
       return $r('app.media.widget_paper_dark');
     }
     return $r('app.media.widget_paper_light');
+  }
+
+  private bgColor(): ResourceColor {
+    if (this.followSystem()) {
+      return $r('app.color.widget_bg');
+    }
+    return this.isDark() ? '#23211F' : '#FBF6EA';
   }
 
   private itemCount(): number {
@@ -130,7 +155,7 @@ struct WidgetCard {
   private cardFooter(visible: number): string {
     const pending: number = this.pendingNumber();
     const completed: number = this.completedNumber();
-    if (this.hidden === '1' || pending === 0) {
+    if (pending === 0) {
       return '';
     }
     if (pending > visible) {
@@ -254,66 +279,6 @@ struct WidgetCard {
   }
 
   @Builder
-  hiddenBody(compact: boolean) {
-    if (compact) {
-      Column() {
-        Stack({ alignContent: Alignment.Center }) {
-          Image($r('app.media.widget_oval'))
-            .width(70)
-            .height(44)
-            .objectFit(ImageFit.Contain)
-          Text(this.pendingCount)
-            .fontSize(22)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(HIGH_INK)
-        }
-        Text('件事待办')
-          .fontSize(10)
-          .fontColor(this.pencil())
-          .margin({ top: 1 })
-        Text(this.footer.length > 0 ? this.footer : '内容已隐藏')
-          .fontSize(9)
-          .fontColor(this.pencil())
-          .margin({ top: 1 })
-          .maxLines(1)
-      }
-      .width('100%')
-      .layoutWeight(1)
-      .justifyContent(FlexAlign.Center)
-      .alignItems(HorizontalAlign.Center)
-    } else {
-      Row() {
-        Stack({ alignContent: Alignment.Center }) {
-          Image($r('app.media.widget_oval'))
-            .width(88)
-            .height(56)
-            .objectFit(ImageFit.Contain)
-          Text(this.pendingCount)
-            .fontSize(30)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(HIGH_INK)
-        }
-        Column() {
-          Text('件事待办')
-            .fontSize(15)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.ink())
-          Text(this.footer.length > 0 ? this.footer : '内容已隐藏')
-            .fontSize(11)
-            .fontColor(this.pencil())
-            .margin({ top: 3 })
-        }
-        .alignItems(HorizontalAlign.Start)
-        .margin({ left: 12 })
-        .layoutWeight(1)
-      }
-      .width('100%')
-      .layoutWeight(1)
-      .alignItems(VerticalAlign.Center)
-    }
-  }
-
-  @Builder
   compactCard() {
     Column() {
       this.header(true)
@@ -323,8 +288,6 @@ struct WidgetCard {
         .margin({ top: 6, bottom: 6 })
       if (this.stale === '1' || this.hasSnapshot !== '1' || this.pendingCount === '0') {
         this.promptBody(true)
-      } else if (this.hidden === '1') {
-        this.hiddenBody(true)
       } else {
         Column() {
           Column({ space: 8 }) {
@@ -369,8 +332,6 @@ struct WidgetCard {
         .margin({ top: 7, bottom: 7 })
       if (this.stale === '1' || this.hasSnapshot !== '1' || this.pendingCount === '0') {
         this.promptBody(false)
-      } else if (this.hidden === '1') {
-        this.hiddenBody(false)
       } else {
         Column() {
           Column() {
@@ -449,7 +410,7 @@ struct WidgetCard {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(this.isDark() ? '#23211F' : '#FBF6EA')
+    .backgroundColor(this.bgColor())
     .onClick(() => {
       this.openApp();
     })

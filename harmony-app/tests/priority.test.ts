@@ -10,10 +10,9 @@ import {
 import {
   sortByPriority,
   sortCompleted,
-  sortCompletedMemos,
   sortPast,
 } from '../src/lib/sort.ts';
-import type { Memo, Priority, Schedule } from '../src/types.ts';
+import type { Priority, Schedule } from '../src/types.ts';
 
 let failed = 0;
 
@@ -159,27 +158,6 @@ check(
   '已完成：完成时间倒序，同一时间按等级降序',
   [...completed].sort(sortCompleted).map((s) => s.id),
   ['done-late-high', 'done-late-low', 'done-old'],
-);
-
-// ---- 已完成备忘 ----
-const mkMemo = (id: string, completedAt: number | null, updatedAt: number): Memo => ({
-  id,
-  title: id,
-  body: id,
-  completedAt,
-  createdAt: 0,
-  deletedAt: null,
-  updatedAt,
-});
-const completedMemos = [
-  mkMemo('memo-old', 1000, 9000),
-  mkMemo('memo-late', 3000, 2000),
-  mkMemo('memo-late-edit', 3000, 4000),
-];
-check(
-  '已完成备忘：完成时间倒序，同一时间按修改时间倒序',
-  [...completedMemos].sort(sortCompletedMemos).map((m) => m.id),
-  ['memo-late-edit', 'memo-late', 'memo-old'],
 );
 
 console.log(failed === 0 ? '\n全部通过' : `\n${failed} 项失败`);

@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react';
-import { formatMD, fromISO } from '../lib/date';
-import { photoSaveName } from '../lib/photo-save';
+import { formatMD } from '../lib/date';
 import {
   MAX_RECORD_PHOTOS,
   dayLabel,
@@ -12,7 +11,6 @@ import {
 } from '../lib/records';
 import type { RecordEntry, RecordSection } from '../types';
 import { RecordsIcon } from './Icons';
-import { PhotoViewer } from './PhotoViewer';
 import { ThemeToggle } from './ThemeToggle';
 
 interface Props {
@@ -51,8 +49,6 @@ export function RecordSectionView({
   const groups = useMemo(() => groupByMonth(filteredEntries), [filteredEntries]);
   const latest = useMemo(() => latestEntry(entries), [entries]);
   const delta = useMemo(() => valueDelta(entries), [entries]);
-  /** 点开时间线里的照片全屏看 */
-  const [zoom, setZoom] = useState<{ entry: RecordEntry; index: number } | null>(null);
 
   const latestText = latest
     ? [formatValue(latest, section.unit), formatMD(latest.date)].filter(Boolean).join(' · ')
@@ -148,7 +144,7 @@ export function RecordSectionView({
                     className="record-entry"
                     role="button"
                     tabIndex={0}
-                    aria-label={`${formatMD(entry.date)}的记录`}
+                    aria-label={`${formatMD(entry.date)}的记录，点开编辑`}
                     onClick={() => onOpenEntry(entry)}
                     onKeyDown={(event) => {
                       if (event.key !== 'Enter' && event.key !== ' ') return;
@@ -160,19 +156,7 @@ export function RecordSectionView({
                     {photos.length > 0 ? (
                       <span className={`record-photos${photos.length === 1 ? ' single' : ''}`}>
                         {photos.map((photo, index) => (
-                          <button
-                            type="button"
-                            className="record-photo-tap"
-                            key={index}
-                            aria-label={`放大看第 ${index + 1} 张照片`}
-                            onClick={(event) => {
-                              // 点照片只看图，别顺手把整条记录打开
-                              event.stopPropagation();
-                              setZoom({ entry, index });
-                            }}
-                          >
-                            <img src={photo} alt="" loading="lazy" decoding="async" />
-                          </button>
+                          <img key={index} src={photo} alt="" loading="lazy" decoding="async" />
                         ))}
                       </span>
                     ) : null}
@@ -185,14 +169,6 @@ export function RecordSectionView({
           </ol>
         </section>
       ))}
-
-      {zoom ? (
-        <PhotoViewer
-          src={zoom.entry.photos[zoom.index] ?? ''}
-          name={photoSaveName(fromISO(zoom.entry.date).getTime(), zoom.index, zoom.entry.photos[zoom.index] ?? '')}
-          onClose={() => setZoom(null)}
-        />
-      ) : null}
     </>
   );
 }

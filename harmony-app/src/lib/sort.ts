@@ -1,6 +1,6 @@
 import { endDateOf, fromISO } from './date.ts';
 import { urgencyOf } from './urgency.ts';
-import type { Memo, Moment, Schedule } from '../types.ts';
+import type { Moment, Schedule } from '../types.ts';
 
 /** 同级内的次序：结束日较早 → 较新创建 → ID 稳定收尾 */
 function tieBreak(a: Schedule, b: Schedule): number {
@@ -55,41 +55,4 @@ export function sortCompleted(a: Schedule, b: Schedule): number {
 export function sortMoments(a: Moment, b: Moment): number {
   if (a.createdAt !== b.createdAt) return b.createdAt - a.createdAt;
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-}
-
-export function sortMemos(a: Memo, b: Memo): number {
-  if (a.updatedAt !== b.updatedAt) return b.updatedAt - a.updatedAt;
-  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-}
-
-/** 已完成备忘：最近完成的在前，同一时间按修改时间 */
-export function sortCompletedMemos(a: Memo, b: Memo): number {
-  const ca = a.completedAt ?? 0;
-  const cb = b.completedAt ?? 0;
-  if (ca !== cb) return cb - ca;
-  return sortMemos(a, b);
-}
-
-export function firstLine(body: string): string {
-  const line = body
-    .split('\n')
-    .map((l) => l.trim())
-    .find((l) => l.length > 0);
-  return line ?? '无标题备忘';
-}
-
-export function memoDisplayTitle(memo: Memo): string {
-  return memo.title.trim() || firstLine(memo.body);
-}
-
-export function memoExcerpt(memo: Memo): string {
-  return memo.title.trim()
-    ? memo.body.trim()
-    : memo.body
-        .split('\n')
-        .map((l) => l.trim())
-        .filter(Boolean)
-        .slice(1)
-        .join(' ')
-        .trim();
 }

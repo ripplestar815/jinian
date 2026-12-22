@@ -3,6 +3,22 @@
     {
       "name": "start_window_background",
       "value": "#FBF6EA"
+    },
+    {
+      "name": "widget_ink",
+      "value": "#2B2927"
+    },
+    {
+      "name": "widget_pencil",
+      "value": "#6F695F"
+    },
+    {
+      "name": "widget_rule",
+      "value": "#D9CFBB"
+    },
+    {
+      "name": "widget_bg",
+      "value": "#FBF6EA"
     }
   ]
 }

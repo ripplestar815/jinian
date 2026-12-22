@@ -113,6 +113,7 @@ const entry = (overrides: Partial<RecordEntry> = {}): RecordEntry => ({
     moments: [],
     recordSections: [section()],
     recordEntries: [entry({ photos: ['data:image/jpeg;base64,AAA'] })],
+    anniversaries: [],
     deviceId: 'dev-1',
     deviceName: '鸿蒙手机',
   });

@@ -4,6 +4,8 @@ import {
   COUNTDOWN_DAYS,
   MAX_REMINDERS,
   REMINDER_WINDOW_DAYS,
+  anniversaryReminderSlotOf,
+  anniversaryReminderSlotsOf,
   buildReminderPlan,
   describeReminder,
   parseReminderTime,
@@ -11,7 +13,7 @@ import {
   reminderSlotOf,
   reminderSlotsOf,
 } from '../src/lib/reminders.ts';
-import type { Schedule } from '../src/types.ts';
+import type { Anniversary, Schedule } from '../src/types.ts';
 
 let failed = 0;
 
@@ -358,6 +360,107 @@ check('读库失败仍允许手动关闭通知', reminderPlanForSync(null, false
     { now: NOW, today: TODAY },
   );
   check('每天打卡的文案', daily ? describeReminder(daily, TODAY) : null, '今天 09:00 · 每天');
+}
+
+// ---- 纪念日提醒 ----
+{
+  const anniversary = (overrides: Partial<Anniversary> = {}): Anniversary => ({
+    id: 'a1',
+    title: '她的生日',
+    date: '2026-12-25',
+    mode: 'until',
+    yearly: false,
+    note: '',
+    pinned: false,
+    cover: null,
+    reminder: { enabled: true, timing: 'same-day', time: '09:00', status: 'pending' },
+    createdAt: 1,
+    updatedAt: 1,
+    deletedAt: null,
+    ...overrides,
+  });
+
+  const same = anniversaryReminderSlotOf(anniversary(), { now: NOW, today: TODAY });
+  check(
+    '纪念日当天提醒',
+    same ? [same.date, same.hour, same.minute, same.content, same.anniversary, same.title, same.daily] : null,
+    ['2026-12-25', 9, 0, '就是今天', true, '她的生日', false],
+  );
+
+  const prev = anniversaryReminderSlotOf(
+    anniversary({ reminder: { enabled: true, timing: 'prev-day', time: '09:00', status: 'pending' } }),
+    { now: NOW, today: TODAY },
+  );
+  check('提前一天提醒', prev ? [prev.date, prev.content] : null, ['2026-12-24', '明天']);
+
+  const yearly = anniversaryReminderSlotOf(
+    anniversary({ date: '1998-12-25', yearly: true }),
+    { now: NOW, today: TODAY },
+  );
+  check('每年重复取下一次', yearly ? yearly.date : null, '2026-12-25');
+
+  const yearlyPast = anniversaryReminderSlotOf(
+    anniversary({ date: '1998-01-01', yearly: true }),
+    { now: NOW, today: TODAY },
+  );
+  check('今年已过的周年推到明年', yearlyPast ? yearlyPast.date : null, '2027-01-01');
+
+  check(
+    '关闭提醒不发',
+    anniversaryReminderSlotsOf(
+      anniversary({ reminder: { enabled: false, timing: 'same-day', time: '09:00', status: 'off' } }),
+      { now: NOW, today: TODAY },
+    ),
+    [],
+  );
+  check(
+    '纪念模式不提醒',
+    anniversaryReminderSlotsOf(anniversary({ mode: 'since', date: '2025-06-23' }), { now: NOW, today: TODAY }),
+    [],
+  );
+  check(
+    '已过的倒数日不提醒',
+    anniversaryReminderSlotsOf(anniversary({ date: '2026-12-01' }), { now: NOW, today: TODAY }),
+    [],
+  );
+  const tooLate = anniversaryReminderSlotOf(anniversary({ date: TODAY }), {
+    now: new Date(2026, 11, 8, 10, 0).getTime(),
+    today: TODAY,
+  });
+  check('当天时间已过不提醒', tooLate, null);
+
+  const plan = buildReminderPlan([schedule({ startDate: '2026-12-25' })], {
+    now: NOW,
+    today: TODAY,
+    anniversaries: [anniversary()],
+  });
+  check(
+    '同一份计划里同时有日程和纪念日提醒',
+    [
+      plan.some((item) => item.anniversary && item.scheduleId === 'a1'),
+      plan.some((item) => !item.anniversary && item.scheduleId === 's1'),
+    ],
+    [true, true],
+  );
+
+  const limited = buildReminderPlan([], {
+    now: NOW,
+    today: TODAY,
+    limit: 1,
+    anniversaries: [
+      anniversary({ id: 'a2', date: '2026-12-30' }),
+      anniversary({ id: 'a1', date: '2026-12-25' }),
+    ],
+  });
+  check('纪念日也按时间先后占名额', limited.map((item) => item.scheduleId), ['a1']);
+
+  const syncPlan = reminderPlanForSync([], true, TODAY, [anniversary()]);
+  check(
+    '同步计划带上纪念日',
+    syncPlan ? syncPlan.map((item) => [item.anniversary, item.scheduleId]) : null,
+    [[true, 'a1']],
+  );
+  check('总开关关闭不发纪念日提醒', reminderPlanForSync([], false, TODAY, [anniversary()]), []);
 }
 
 if (failed > 0) {

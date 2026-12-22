@@ -10,10 +10,18 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { PermissionResult, ReminderBridge, ReminderSyncResult } from './ReminderBridge';
 import { LaunchIntent } from './LaunchIntent';
 import {
+  AnniversaryWidgetSnapshot,
+  bindWidgetForm as bindAnniversaryForm,
+  listWidgetForms,
+  refreshAnniversaryForms,
   refreshWidgetForms,
+  saveAnniversarySnapshot,
   saveWidgetSnapshot,
+  updateAnniversaryForm,
   WidgetRefreshStats,
-  WidgetSnapshot
+  WidgetFormRecord,
+  WidgetSnapshot,
+  writeAnniversaryCovers
 } from './WidgetData';
 
 const WIDGET_LOG_DOMAIN: number = 0x0000;
@@ -52,6 +60,13 @@ interface WidgetSyncJob {
   receivedAt: number;
 }
 
+interface AnniversarySyncJob {
+  context: common.UIAbilityContext;
+  payloadJson: string;
+  coversJson: string;
+  callbackId: string;
+}
+
 /**
  * 暴露给网页的原生能力（window.QuickDoNative）。
  *
@@ -67,6 +82,8 @@ export class QuickDoBridge {
   private controller: webview.WebviewController | null = null;
   private widgetQueue: Array<WidgetSyncJob> = [];
   private widgetSyncBusy: boolean = false;
+  private anniversaryQueue: Array<AnniversarySyncJob> = [];
+  private anniversarySyncBusy: boolean = false;
 
   bind(context: common.UIAbilityContext, controller: webview.WebviewController): void {
     this.context = context;
@@ -263,6 +280,101 @@ export class QuickDoBridge {
         void this.drainWidgetQueue();
       }
     }
+  }
+
+  /** 网页调用：QuickDoNative.setAnniversaryWidget(payloadJson, coversJson, callbackId) */
+  setAnniversaryWidget(payloadJson: string, coversJson: string, callbackId: string): void {
+    const context = this.context;
+    if (context === null) {
+      this.resolve(callbackId, false, '应用还没准备好，请重试');
+      return;
+    }
+    this.anniversaryQueue.push({
+      context: context,
+      payloadJson: payloadJson,
+      coversJson: coversJson,
+      callbackId: callbackId
+    });
+    if (!this.anniversarySyncBusy) {
+      void this.drainAnniversaryQueue();
+    }
+  }
+
+  /** 串行处理纪念日快照与封面落盘，再刷新全部纪念日卡片 */
+  private async drainAnniversaryQueue(): Promise<void> {
+    if (this.anniversarySyncBusy) {
+      return;
+    }
+    const job: AnniversarySyncJob | undefined = this.anniversaryQueue.shift();
+    if (job === undefined) {
+      return;
+    }
+    this.anniversarySyncBusy = true;
+    try {
+      if (job.payloadJson.length > 200000) {
+        throw new Error('纪念日卡片数据过大');
+      }
+      if (job.coversJson.length > 8 * 1024 * 1024) {
+        throw new Error('纪念日封面过大');
+      }
+      const snapshot: AnniversaryWidgetSnapshot = saveAnniversarySnapshot(
+        job.context,
+        job.payloadJson
+      );
+      writeAnniversaryCovers(job.context, job.coversJson);
+      const stats: WidgetRefreshStats = await refreshAnniversaryForms(job.context, snapshot);
+      hilog.info(
+        WIDGET_LOG_DOMAIN,
+        WIDGET_LOG_TAG,
+        'anniversary sync updated=%{public}d skipped=%{public}d',
+        stats.updated,
+        stats.skipped
+      );
+      this.resolve(job.callbackId, true, '');
+    } catch (error) {
+      const err = error as BusinessError;
+      const message: string = err.message === undefined ? '同步纪念日卡片失败' : err.message;
+      hilog.warn(WIDGET_LOG_DOMAIN, WIDGET_LOG_TAG, 'anniversary sync failed: %{public}s', message);
+      this.resolve(job.callbackId, false, message);
+    } finally {
+      this.anniversarySyncBusy = false;
+      if (this.anniversaryQueue.length > 0) {
+        void this.drainAnniversaryQueue();
+      }
+    }
+  }
+
+  /** 网页调用：QuickDoNative.getWidgetForms(callbackId) → JSON 数组 */
+  getWidgetForms(callbackId: string): void {
+    const context = this.context;
+    if (context === null) {
+      this.resolve(callbackId, false, '应用还没准备好，请重试');
+      return;
+    }
+    try {
+      const forms: WidgetFormRecord[] = listWidgetForms(context);
+      this.resolve(callbackId, true, JSON.stringify(forms));
+    } catch (error) {
+      const err = error as BusinessError;
+      this.resolve(callbackId, false, err.message === undefined ? '读取卡片失败' : err.message);
+    }
+  }
+
+  /** 网页调用：QuickDoNative.bindWidgetForm(formId, itemId, callbackId) */
+  bindWidgetForm(formId: string, itemId: string, callbackId: string): void {
+    const context = this.context;
+    if (context === null) {
+      this.resolve(callbackId, false, '应用还没准备好，请重试');
+      return;
+    }
+    const ok: boolean = bindAnniversaryForm(context, formId, itemId);
+    if (!ok) {
+      this.resolve(callbackId, false, '没有找到这张卡片，请删掉后重新添加');
+      return;
+    }
+    updateAnniversaryForm(context, formId)
+      .then(() => this.resolve(callbackId, true, ''))
+      .catch(() => this.resolve(callbackId, true, ''));
   }
 
   private async applyPickMovingPhoto(

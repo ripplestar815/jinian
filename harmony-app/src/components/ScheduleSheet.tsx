@@ -3,7 +3,7 @@ import type { CSSProperties } from 'react';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { parseScheduleInput } from '../lib/parse';
 import type { ParseError } from '../lib/parse';
-import { addDays, diffDays, formatMD, formatYMD } from '../lib/date';
+import { addDays, diffDays, formatMD } from '../lib/date';
 import {
   DEFAULT_PRIORITY,
   PRIORITY_LABEL,
@@ -40,21 +40,14 @@ interface Draft {
 
 const DRAFTS = new Map<string, Draft>();
 
-export interface SwitchPayload {
-  title: string;
-  raw: string;
-  details: string;
-}
-
 interface Props {
   initial: Schedule | null;
   today: string;
-  /** 「改为备忘」时带过来的内容，只在新建时使用 */
+  /** 新建时带过来的一句话，解析器会认出里面的日期词 */
   prefill?: string;
   onClose: () => void;
   onSaved: (schedule: Schedule, isNew: boolean) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
-  onSwitchKind: (payload: SwitchPayload) => void;
   /** 开启提醒时申请系统通知权限；不传则按「已授权」处理 */
   onRequestPermission?: () => Promise<boolean>;
   /** 从平板右侧预览栏点「编辑」进来时直接停在表单 */
@@ -109,7 +102,6 @@ export function ScheduleSheet({
   onClose,
   onSaved,
   onDelete,
-  onSwitchKind,
   onRequestPermission,
   startInEdit = false,
 }: Props) {
@@ -176,13 +168,6 @@ export function ScheduleSheet({
   /** 结束日由「开始日 + 天数」推出来；用户手选过就以手选的为准 */
   const endDate =
     endOverride ?? (durationValid ? addDays(draft.startDate, durationDays - 1) : draft.startDate);
-
-  const preview = useMemo(() => {
-    if (!durationValid) return '持续天数为 1–3650 之间的整数';
-    const start = formatYMD(draft.startDate);
-    if (durationDays === 1) return `${start} · 1 天`;
-    return `${start}–${formatMD(addDays(draft.startDate, durationDays - 1))} · ${durationDays} 天`;
-  }, [draft.startDate, durationDays, durationValid]);
 
   function handleRaw(value: string) {
     const result = parseScheduleInput(value, today);
@@ -431,21 +416,6 @@ export function ScheduleSheet({
         <div className="sheet-head">
           <span className="sheet-title">{isCreate ? '新建日程' : '编辑日程'}</span>
           <div className="sheet-head-actions">
-            {isCreate ? (
-              <button
-                type="button"
-                className="btn-plain"
-                onClick={() =>
-                  onSwitchKind({
-                    title: draft.title.trim(),
-                    raw: draft.raw.trim() || draft.title.trim(),
-                    details: draft.details.trim(),
-                  })
-                }
-              >
-                改为备忘
-              </button>
-            ) : null}
             <button type="button" className="sheet-close" onClick={onClose} aria-label="关闭">
               ✕
             </button>
@@ -480,7 +450,7 @@ export function ScheduleSheet({
                 }}
               />
               <p className="hint">
-                把要做的事写成一句话，日期、天数会自动填好。例如「明天交表」「接下来三周复习英语」。
+                一句话写清做什么和日期，时间、天数会自动填好。
               </p>
             </div>
           ) : null}
@@ -519,7 +489,6 @@ export function ScheduleSheet({
               placeholder="地点、要带的东西、链接…"
               onChange={(e) => setDraft((d) => ({ ...d, details: e.target.value }))}
             />
-            <p className="hint">保存后点开这条日程即可查看详情，需要修改时点「编辑」。</p>
           </div>
         </section>
 
@@ -530,7 +499,27 @@ export function ScheduleSheet({
           </h2>
 
           <div className="field">
-            <span className="field-label">开始日</span>
+            <div className="field-label-row">
+              <span className="field-label">开始日</span>
+              <div className="chips field-label-chips" role="group" aria-label="快捷日期">
+                <button
+                  type="button"
+                  className="chip chip-compact"
+                  aria-pressed={draft.startDate === today}
+                  onClick={() => pickStart(today)}
+                >
+                  今天
+                </button>
+                <button
+                  type="button"
+                  className="chip chip-compact"
+                  aria-pressed={draft.startDate === addDays(today, 1)}
+                  onClick={() => pickStart(addDays(today, 1))}
+                >
+                  明天
+                </button>
+              </div>
+            </div>
             <div className="inline-date">
               <DatePicker
                 value={draft.startDate}
@@ -540,22 +529,6 @@ export function ScheduleSheet({
                 describedBy={dateBlocked ? 'start-error' : undefined}
                 triggerRef={startRef}
               />
-              <button
-                type="button"
-                className="chip"
-                aria-pressed={draft.startDate === today}
-                onClick={() => pickStart(today)}
-              >
-                今天
-              </button>
-              <button
-                type="button"
-                className="chip"
-                aria-pressed={draft.startDate === addDays(today, 1)}
-                onClick={() => pickStart(addDays(today, 1))}
-              >
-                明天
-              </button>
             </div>
             {draft.parseError &&
             (draft.parseError.code === 'invalid-date' || draft.parseError.code === 'conflict') ? (
@@ -610,7 +583,7 @@ export function ScheduleSheet({
               持续天数需为 1–3650 之间的整数
             </p>
           ) : null}
-          <p className="hint">改天数或改结束日，另一项会跟着变；结束日含在天数里。</p>
+          <p className="hint">结束日含在天数里；改其一，另一项自动跟着变。</p>
 
           <div className="field">
             <span className="field-label">完成方式</span>
@@ -631,9 +604,7 @@ export function ScheduleSheet({
             <p className="hint">
               {durationDays === 1
                 ? '只持续 1 天时两种方式效果相同。'
-                : draft.completionMode === 'once'
-                  ? '勾一次就结束整条日程。适合一次性能做完的事。'
-                  : '每天都出现在「今天」，只勾当天；到期后归档到「已完成」。适合持续复习、打卡。'}
+                : '整体完成：勾一次就结束。每天打卡：每天出现，只勾当天。'}
             </p>
           </div>
         </section>
@@ -669,9 +640,7 @@ export function ScheduleSheet({
             </span>
           </p>
           {draft.completionMode === 'once' ? (
-            <p className="hint">
-              这是初始等级。临近到期时系统会自动提高：过半 +1 · 剩 2 天 +1 · 剩 1 天 +2 · 到期 +3。
-            </p>
+            <p className="hint">初始等级；临近到期会自动提升（过半、剩 2 天、剩 1 天、到期）。</p>
           ) : null}
         </section>
 
@@ -727,19 +696,14 @@ export function ScheduleSheet({
               {draft.reminder.enabled ? (
                 <>
                   {notify.enabled && reminderPreview ? (
-                    <>
-                      <p className="hint">{reminderPreview}</p>
-                      <p className="hint">
-                        保存并同步后，以「设置 → 提醒 → 已登记提醒」里的系统确认结果为准。
-                      </p>
-                    </>
+                    <p className="hint">{reminderPreview}</p>
                   ) : null}
                   {notify.enabled ? (
                     <p className="hint">
                       {draft.completionMode === 'daily'
-                        ? '到点由系统弹通知，App 不在前台也会响；每天在设定时间提醒，当天已打卡则跳过，持续到结束日。'
-                        : '到点由系统弹通知，App 不在前台也会响；任务过半、到期前 3 天及到期当天提醒，重合日期只提醒一次，短任务不早于开始日。'}
-                      不在这里改，就沿用「设置 → 提醒」里的默认时间；全部提醒最多排 29 条，优先近期，空余名额补远期任务。
+                        ? '每天按设定时间提醒，当天已打卡跳过，到结束日为止'
+                        : '任务过半、到期前 3 天及到期当天提醒，重合日期只提醒一次'}
+                      ；最多 29 条，优先近期，保存后以「设置 → 提醒 → 已登记提醒」为准。
                     </p>
                   ) : null}
                   {reminderPermissionError ? (
@@ -749,19 +713,16 @@ export function ScheduleSheet({
                   ) : null}
                 </>
               ) : (
-                <p className="hint">开启后按所选完成方式弹系统通知；App 没在运行时也会提醒。</p>
+                <p className="hint">开启后到点由系统通知，App 没运行也会提醒。</p>
               )}
             </>
           ) : (
-            <p className="hint">
-              网页版没有系统通知，提醒只在手机 App 里生效。装到手机后打开同一个日程即可开启。
-            </p>
+            <p className="hint">网页版没有系统通知，装到手机 App 后打开这条日程即可开启。</p>
           )}
         </section>
         </div>
 
         <div className="save-bar">
-          <div className="preview">{preview}</div>
           <button type="button" className="btn-primary" disabled={saving} onClick={handleSave}>
             {saving ? '保存中…' : '保存'}
           </button>
