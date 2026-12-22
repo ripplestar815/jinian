@@ -1,6 +1,6 @@
 /** 库名沿用 quick-do：改了就等同换库，用户已有数据会读不到 */
 const DB_NAME = 'quick-do';
-const DB_VERSION = 5;
+export const DB_VERSION = 5;
 
 export const STORE_SCHEDULES = 'schedules';
 export const STORE_MEMOS = 'memos';

@@ -39,9 +39,11 @@ export function RestoreSheet({
   const sheetRef = useRef<HTMLElement | null>(null);
   useDialogFocus(sheetRef);
 
+  const hasLegacyMemos =
+    preview.memos.inserted + preview.memos.updated + preview.memos.removed > 0;
   const rows: Array<{ name: string; stats: RestorePreview['schedules'] }> = [
     { name: '日程', stats: preview.schedules },
-    { name: '备忘', stats: preview.memos },
+    ...(hasLegacyMemos ? [{ name: '旧版备忘', stats: preview.memos }] : []),
     { name: '随感', stats: preview.moments },
     { name: '记录分区', stats: preview.recordSections },
     { name: '记录', stats: preview.recordEntries },

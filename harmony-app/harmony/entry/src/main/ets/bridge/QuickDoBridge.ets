@@ -13,6 +13,7 @@ import {
   AnniversaryWidgetSnapshot,
   bindWidgetForm as bindAnniversaryForm,
   listWidgetForms,
+  reconcileWidgetForms,
   refreshAnniversaryForms,
   refreshWidgetForms,
   saveAnniversarySnapshot,
@@ -352,8 +353,13 @@ export class QuickDoBridge {
       return;
     }
     try {
-      const forms: WidgetFormRecord[] = listWidgetForms(context);
-      this.resolve(callbackId, true, JSON.stringify(forms));
+      reconcileWidgetForms(context)
+        .then((forms: WidgetFormRecord[]) => {
+          this.resolve(callbackId, true, JSON.stringify(forms));
+        })
+        .catch(() => {
+          this.resolve(callbackId, true, JSON.stringify(listWidgetForms(context)));
+        });
     } catch (error) {
       const err = error as BusinessError;
       this.resolve(callbackId, false, err.message === undefined ? '读取卡片失败' : err.message);
