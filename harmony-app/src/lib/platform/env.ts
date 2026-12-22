@@ -33,6 +33,12 @@ export interface QuickDoNativeBridge {
   clearMovingPhoto?: (callbackId: string) => void;
   /** 同步桌面卡片只读快照（JSON）；回调空串表示成功 */
   setWidgetSnapshot?: (snapshotJson: string, callbackId: string) => void;
+  /** 同步纪念日卡片快照与照片封面（JSON）；回调空串表示成功 */
+  setAnniversaryWidget?: (payloadJson: string, coversJson: string, callbackId: string) => void;
+  /** 读取已添加到桌面的卡片列表；回调 message 为 JSON 数组 */
+  getWidgetForms?: (callbackId: string) => void;
+  /** 给某张纪念日卡片换绑纪念日 */
+  bindWidgetForm?: (formId: string, itemId: string, callbackId: string) => void;
   /** 结束应用进程（首启隐私提示里「不同意并退出」用）；无回调 */
   exitApp?: () => void;
 }

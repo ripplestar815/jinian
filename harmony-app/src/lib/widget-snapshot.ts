@@ -29,16 +29,19 @@ export interface WidgetSnapshotItem {
 
 export type WidgetTheme = 'light' | 'dark';
 
+/** 与 useTheme 的 ThemePreference 对齐：system 表示卡片应跟随系统深浅色即时变化 */
+export type WidgetThemePreference = 'system' | 'light' | 'dark';
+
 export interface WidgetSnapshot {
   version: 1;
   /** 快照对应的自然日 YYYY-MM-DD；跨天后原生卡片据此提示更新 */
   date: string;
   dateLabel: string;
   weekday: string;
-  /** 跟随应用当前主题：浅色用纸张，深色用黑板 */
+  /** 跟随应用当前主题：浅色用纸张，深色用黑板；themePreference=system 时仅作旧壳兜底 */
   theme: WidgetTheme;
-  /** 隐藏内容时不下发标题和条目，只保留数量 */
-  hidden: boolean;
+  /** 主题偏好：system 时原生不固化颜色，交给系统深浅色资源即时切换 */
+  themePreference: WidgetThemePreference;
   pendingCount: number;
   completedToday: number;
   items: WidgetSnapshotItem[];
@@ -71,20 +74,21 @@ function completedTodayOf(schedules: readonly Schedule[], today: string): number
 export function buildWidgetSnapshot(
   schedules: readonly Schedule[],
   today: string,
-  options: { hidden: boolean; theme?: WidgetTheme; limit?: number; now?: number } = {
-    hidden: false,
-  },
+  options: {
+    theme?: WidgetTheme;
+    themePreference?: WidgetThemePreference;
+    limit?: number;
+    now?: number;
+  } = {},
 ): WidgetSnapshot {
   const pending = schedules.filter((schedule) => isPendingOn(schedule, today)).sort(byCurrentPriority(today));
   const limit = Math.max(1, Math.trunc(options.limit ?? WIDGET_ITEM_LIMIT));
   const date = fromISO(today);
-  const items: WidgetSnapshotItem[] = options.hidden
-    ? []
-    : pending.slice(0, limit).map((schedule) => ({
-        title: (schedule.title.trim() || '未命名日程').slice(0, 60),
-        meta: metaOf(schedule, today),
-        color: PRIORITY_COLORS[urgencyOf(schedule, today).current] ?? '#1f7038',
-      }));
+  const items: WidgetSnapshotItem[] = pending.slice(0, limit).map((schedule) => ({
+    title: (schedule.title.trim() || '未命名日程').slice(0, 60),
+    meta: metaOf(schedule, today),
+    color: PRIORITY_COLORS[urgencyOf(schedule, today).current] ?? '#1f7038',
+  }));
 
   return {
     version: 1,
@@ -92,7 +96,7 @@ export function buildWidgetSnapshot(
     dateLabel: `${date.getMonth() + 1} 月 ${date.getDate()} 日`,
     weekday: WEEKDAY_CN[date.getDay()],
     theme: options.theme === 'dark' ? 'dark' : 'light',
-    hidden: options.hidden,
+    themePreference: options.themePreference ?? 'system',
     pendingCount: pending.length,
     completedToday: completedTodayOf(schedules, today),
     items,

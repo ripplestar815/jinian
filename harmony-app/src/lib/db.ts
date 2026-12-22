@@ -1,12 +1,13 @@
 /** 库名沿用 quick-do：改了就等同换库，用户已有数据会读不到 */
 const DB_NAME = 'quick-do';
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 
 export const STORE_SCHEDULES = 'schedules';
 export const STORE_MEMOS = 'memos';
 export const STORE_MOMENTS = 'moments';
 export const STORE_RECORD_SECTIONS = 'recordSections';
 export const STORE_RECORD_ENTRIES = 'recordEntries';
+export const STORE_ANNIVERSARIES = 'anniversaries';
 export const STORE_META = 'meta';
 
 let dbPromise: Promise<IDBDatabase> | null = null;
@@ -67,6 +68,12 @@ export function openDB(): Promise<IDBDatabase> {
         entries = tx.objectStore(STORE_RECORD_ENTRIES);
       }
       ensureIndex(entries, 'updatedAt', 'updatedAt');
+
+      // v5：纪念日 / 倒计时。只新增表，旧备忘数据原样留着不做迁移
+      if (!db.objectStoreNames.contains(STORE_ANNIVERSARIES)) {
+        const anniversaries = db.createObjectStore(STORE_ANNIVERSARIES, { keyPath: 'id' });
+        anniversaries.createIndex('updatedAt', 'updatedAt');
+      }
     };
     req.onsuccess = () => {
       const db = req.result;

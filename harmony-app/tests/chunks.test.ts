@@ -9,7 +9,7 @@ import {
   summarizeBackupText,
 } from '../src/lib/backup.ts';
 import type { BackupFileSummary } from '../src/lib/backup.ts';
-import type { Memo, Moment, RecordEntry, RecordSection, Schedule } from '../src/types.ts';
+import type { Anniversary, Memo, Moment, RecordEntry, RecordSection, Schedule } from '../src/types.ts';
 
 let failed = 0;
 
@@ -79,6 +79,21 @@ const entry = (id: string, sectionId: string, date: string): RecordEntry => ({
   deletedAt: null,
 });
 
+const anniversary = (id: string, date: string): Anniversary => ({
+  id,
+  title: id,
+  date,
+  mode: 'until',
+  yearly: false,
+  note: '',
+  pinned: false,
+  cover: null,
+  reminder: { enabled: false, timing: 'same-day', time: '09:00', status: 'off' },
+  createdAt: 1,
+  updatedAt: 1,
+  deletedAt: null,
+});
+
 const meta = { deviceId: 'dev-1', deviceName: '测试机' };
 
 // ---- 按年份切分 ----
@@ -92,6 +107,7 @@ const meta = { deviceId: 'dev-1', deviceName: '测试机' };
       moments: [moment('p26', Date.UTC(2026, 0, 1))],
       recordSections: [section('rs1')],
       recordEntries: [entry('e24', 'rs1', '2024-03-02'), entry('e26', 'rs1', '2026-12-08')],
+      anniversaries: [],
     },
     { today: '2026-12-08' },
   );
@@ -125,13 +141,45 @@ const meta = { deviceId: 'dev-1', deviceName: '测试机' };
   ], [['s24', 's26'], ['m24'], ['p26'], ['e24', 'e26']]);
 }
 
+// ---- 纪念日按日期归年 ----
+{
+  const chunks = splitBackup(
+    {
+      ...meta,
+      schedules: [],
+      memos: [],
+      moments: [],
+      recordSections: [],
+      recordEntries: [],
+      anniversaries: [anniversary('a24', '2024-05-20'), anniversary('a27', '2027-01-01')],
+    },
+    { today: '2026-12-08' },
+  );
+  check(
+    '纪念日按日期分到不同年份',
+    chunks.map((chunk) => [chunk.year, chunk.payload.anniversaries.map((row) => row.id)]),
+    [
+      ['2024', ['a24']],
+      ['2027', ['a27']],
+    ],
+  );
+}
+
 // ---- 同年超限切 part ----
 {
   const rows = Array.from({ length: 6 }, (_, index) =>
     schedule(`big${index}`, '2025-06-01', 'X'.repeat(700)),
   );
   const chunks = splitBackup(
-    { ...meta, schedules: rows, memos: [], moments: [], recordSections: [], recordEntries: [] },
+    {
+      ...meta,
+      schedules: rows,
+      memos: [],
+      moments: [],
+      recordSections: [],
+      recordEntries: [],
+      anniversaries: [],
+    },
     { today: '2026-12-08', maxBytes: 2000 },
   );
   check('超限切成多份', chunks.length > 1, true);
@@ -159,6 +207,7 @@ const meta = { deviceId: 'dev-1', deviceName: '测试机' };
       moments: [],
       recordSections: [section('rs1')],
       recordEntries: [],
+      anniversaries: [],
     },
     { today: '2026-12-08' },
   );
@@ -172,7 +221,15 @@ const meta = { deviceId: 'dev-1', deviceName: '测试机' };
 {
   const tombstone = { ...schedule('gone', '2023-01-02'), deletedAt: 99 };
   const chunks = splitBackup(
-    { ...meta, schedules: [tombstone], memos: [], moments: [], recordSections: [], recordEntries: [] },
+    {
+      ...meta,
+      schedules: [tombstone],
+      memos: [],
+      moments: [],
+      recordSections: [],
+      recordEntries: [],
+      anniversaries: [],
+    },
     { today: '2026-12-08' },
   );
   check('墓碑保留在分片里', chunks[0].payload.schedules[0].deletedAt, 99);
@@ -191,6 +248,7 @@ const meta = { deviceId: 'dev-1', deviceName: '测试机' };
       moments: [moment('p1', Date.UTC(2026, 0, 1))],
       recordSections: [section('rs1')],
       recordEntries: [entry('e1', 'rs1', '2026-12-08')],
+      anniversaries: [],
     },
     { today: '2026-12-08' },
   );
@@ -218,7 +276,7 @@ const meta = { deviceId: 'dev-1', deviceName: '测试机' };
     background: { image: 'private-tall', wide: 'private-wide', blur: 10, veil: 30 },
   };
   const input = {
-    ...meta, settings, memos: [], recordEntries: [], recordSections: [],
+    ...meta, settings, memos: [], recordEntries: [], recordSections: [], anniversaries: [],
     schedules: [schedule('a', '2025-01-01'), schedule('b', '2026-01-01')],
     moments: [moment('photo', Date.UTC(2026, 1, 1))],
   };

@@ -89,7 +89,7 @@ check(
 
 // 关键回归：底部导航切多少次都只按一次返回就回今天
 let state: BackState = { sheetOpen: false, view: 'today', sectionId: null };
-const tabs: BackState['view'][] = ['all', 'moments', 'memo', 'records', 'settings', 'all', 'memo'];
+const tabs: BackState['view'][] = ['all', 'moments', 'anniversary', 'records', 'settings', 'all', 'anniversary'];
 for (const view of tabs) state = { ...state, view };
 check('切 7 次后返回一次就回今天', plan(state, 0, 9000), {
   action: 'go-today',

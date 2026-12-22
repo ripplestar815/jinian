@@ -2,6 +2,7 @@ import {
   getAllBatch,
   putMany,
   runTx,
+  STORE_ANNIVERSARIES,
   STORE_MEMOS,
   STORE_MOMENTS,
   STORE_RECORD_ENTRIES,
@@ -12,18 +13,22 @@ import { toISO } from './date.ts';
 import { addStats, emptyStats, mergeRecords } from './merge.ts';
 import type { MergeStats } from './merge.ts';
 import {
+  normalizeAnniversary,
   normalizeMemo,
   normalizeMoment,
   normalizeRecordEntry,
   normalizeRecordSection,
   normalizeSchedule,
 } from './normalize.ts';
-import type { Memo, Moment, RecordEntry, RecordSection, Schedule } from '../types.ts';
+import type { Anniversary, Memo, Moment, RecordEntry, RecordSection, Schedule } from '../types.ts';
 
 /** 备份文件里的 app 标记。改名后仍保留 quick-do，旧备份才认得出 */
 export const BACKUP_APP = 'quick-do';
-/** v1：只有三份数组；v2：补 deletedAt / 设置 / 设备信息；v3：加记录分区与记录条目 */
-export const BACKUP_VERSION = 3;
+/**
+ * v1：只有三份数组；v2：补 deletedAt / 设置 / 设备信息；v3：加记录分区与记录条目；
+ * v4：加纪念日。旧版本 App 读到 v4 会提示「来自更新版本」，避免导入时悄悄丢掉纪念日。
+ */
+export const BACKUP_VERSION = 4;
 
 /** 80MB 上限：超过基本是选错文件，先在解析前挡住，别把页面内存打爆 */
 const MAX_TEXT_LENGTH = 80 * 1024 * 1024;
@@ -34,6 +39,7 @@ const DATA_STORES = [
   STORE_MOMENTS,
   STORE_RECORD_SECTIONS,
   STORE_RECORD_ENTRIES,
+  STORE_ANNIVERSARIES,
 ] as const;
 
 export interface BackupSettings {
@@ -63,6 +69,7 @@ export interface BackupPayload {
   moments: Moment[];
   recordSections: RecordSection[];
   recordEntries: RecordEntry[];
+  anniversaries: Anniversary[];
   settings?: BackupSettings;
   /** 分批导出时的分片信息（单文件备份没有这个字段） */
   chunk?: BackupChunkInfo;
@@ -86,7 +93,7 @@ export interface ChunkAnalysis {
 
 export type BackupData = Pick<
   BackupPayload,
-  'schedules' | 'memos' | 'moments' | 'recordSections' | 'recordEntries'
+  'schedules' | 'memos' | 'moments' | 'recordSections' | 'recordEntries' | 'anniversaries'
 >;
 
 export interface RestorePreview {
@@ -95,6 +102,7 @@ export interface RestorePreview {
   moments: MergeStats;
   recordSections: MergeStats;
   recordEntries: MergeStats;
+  anniversaries: MergeStats;
   total: MergeStats;
 }
 
@@ -128,6 +136,7 @@ export function buildBackup(input: BackupData & {
     moments: input.moments,
     recordSections: input.recordSections,
     recordEntries: input.recordEntries,
+    anniversaries: input.anniversaries,
     settings: exportSettings(input.settings),
   };
 }
@@ -166,7 +175,8 @@ export function parseBackup(text: string): BackupPayload {
     Array.isArray(raw.memos) ||
     Array.isArray(raw.moments) ||
     Array.isArray(raw.recordSections) ||
-    Array.isArray(raw.recordEntries);
+    Array.isArray(raw.recordEntries) ||
+    Array.isArray(raw.anniversaries);
   if (raw.app !== BACKUP_APP && !hasData) {
     throw new Error('这不是 记念的备份文件');
   }
@@ -190,6 +200,7 @@ export function parseBackup(text: string): BackupPayload {
     moments: rowsOf(raw.moments).map(normalizeMoment),
     recordSections: rowsOf(raw.recordSections).map(normalizeRecordSection),
     recordEntries: rowsOf(raw.recordEntries).map(normalizeRecordEntry),
+    anniversaries: rowsOf(raw.anniversaries).map(normalizeAnniversary),
     settings,
     ...(chunk ? { chunk } : {}),
   };
@@ -357,6 +368,7 @@ export async function collectLocal(): Promise<BackupData> {
     moments: raw[STORE_MOMENTS].map(normalizeMoment),
     recordSections: raw[STORE_RECORD_SECTIONS].map(normalizeRecordSection),
     recordEntries: raw[STORE_RECORD_ENTRIES].map(normalizeRecordEntry),
+    anniversaries: raw[STORE_ANNIVERSARIES].map(normalizeAnniversary),
   };
 }
 
@@ -392,7 +404,8 @@ function summarize(
   const moments = mergeRecords(local.moments, payload.moments);
   const recordSections = mergeRecords(local.recordSections, payload.recordSections);
   const recordEntries = mergeRecords(local.recordEntries, payload.recordEntries);
-  const total = [schedules, memos, moments, recordSections, recordEntries]
+  const anniversaries = mergeRecords(local.anniversaries, payload.anniversaries);
+  const total = [schedules, memos, moments, recordSections, recordEntries, anniversaries]
     .map((result) => result.stats)
     .reduce(addStats, emptyStats());
   return {
@@ -402,6 +415,7 @@ function summarize(
       moments: moments.items,
       recordSections: recordSections.items,
       recordEntries: recordEntries.items,
+      anniversaries: anniversaries.items,
     },
     changed: {
       schedules: diffByUpdatedAt(local.schedules, schedules.items),
@@ -409,6 +423,7 @@ function summarize(
       moments: diffByUpdatedAt(local.moments, moments.items),
       recordSections: diffByUpdatedAt(local.recordSections, recordSections.items),
       recordEntries: diffByUpdatedAt(local.recordEntries, recordEntries.items),
+      anniversaries: diffByUpdatedAt(local.anniversaries, anniversaries.items),
     },
     preview: {
       schedules: schedules.stats,
@@ -416,6 +431,7 @@ function summarize(
       moments: moments.stats,
       recordSections: recordSections.stats,
       recordEntries: recordEntries.stats,
+      anniversaries: anniversaries.stats,
       total,
     },
   };
@@ -446,7 +462,8 @@ export async function applyRestore(
       changed.memos.length +
       changed.moments.length +
       changed.recordSections.length +
-      changed.recordEntries.length >
+      changed.recordEntries.length +
+      changed.anniversaries.length >
     0
   ) {
     await runTx([...DATA_STORES], (tx) => {
@@ -455,6 +472,7 @@ export async function applyRestore(
       putMany(tx, STORE_MOMENTS, changed.moments);
       putMany(tx, STORE_RECORD_SECTIONS, changed.recordSections);
       putMany(tx, STORE_RECORD_ENTRIES, changed.recordEntries);
+      putMany(tx, STORE_ANNIVERSARIES, changed.anniversaries);
     });
   }
 
@@ -485,8 +503,8 @@ export interface BackupChunk {
   year: string | null;
 }
 
-type ChunkKind = 'schedules' | 'memos' | 'moments' | 'recordEntries';
-type ChunkRecord = Schedule | Memo | Moment | RecordEntry;
+type ChunkKind = 'schedules' | 'memos' | 'moments' | 'recordEntries' | 'anniversaries';
+type ChunkRecord = Schedule | Memo | Moment | RecordEntry | Anniversary;
 
 interface ChunkItem {
   kind: ChunkKind;
@@ -500,6 +518,7 @@ interface YearBucket {
   memos: Memo[];
   moments: Moment[];
   recordEntries: RecordEntry[];
+  anniversaries: Anniversary[];
 }
 
 const CHUNK_OVERHEAD = 400;
@@ -526,6 +545,7 @@ function assembleChunkJson(
   memoParts: string[],
   momentParts: string[],
   entryParts: string[],
+  anniversaryParts: string[],
 ): string {
   const fields: string[] = [
     `"app":${JSON.stringify(payload.app)}`,
@@ -538,6 +558,7 @@ function assembleChunkJson(
     `"moments":[${momentParts.join(',')}]`,
     `"recordSections":${sectionsJson}`,
     `"recordEntries":[${entryParts.join(',')}]`,
+    `"anniversaries":[${anniversaryParts.join(',')}]`,
   ];
   if (payload.settings !== undefined) {
     fields.push(`"settings":${JSON.stringify(payload.settings)}`);
@@ -572,7 +593,7 @@ export function splitBackup(
   const bucketOf = (year: string): YearBucket => {
     let bucket = buckets.get(year);
     if (!bucket) {
-      bucket = { schedules: [], memos: [], moments: [], recordEntries: [] };
+      bucket = { schedules: [], memos: [], moments: [], recordEntries: [], anniversaries: [] };
       buckets.set(year, bucket);
     }
     return bucket;
@@ -589,6 +610,9 @@ export function splitBackup(
   }
   for (const record of input.recordEntries) {
     bucketOf(yearOfDate(record.date, record.createdAt)).recordEntries.push(record);
+  }
+  for (const record of input.anniversaries) {
+    bucketOf(yearOfDate(record.date, record.createdAt)).anniversaries.push(record);
   }
 
   const buildChunkEntry = (
@@ -610,12 +634,14 @@ export function splitBackup(
       moments: [],
       recordSections: input.recordSections,
       recordEntries: [],
+      anniversaries: [],
       settings: includeSettings ? exportSettings(input.settings) : undefined,
     };
     const scheduleParts: string[] = [];
     const memoParts: string[] = [];
     const momentParts: string[] = [];
     const entryParts: string[] = [];
+    const anniversaryParts: string[] = [];
 
     for (const item of items) {
       if (item.kind === 'schedules') {
@@ -627,6 +653,9 @@ export function splitBackup(
       } else if (item.kind === 'moments') {
         payload.moments.push(item.record as Moment);
         momentParts.push(item.serialized);
+      } else if (item.kind === 'anniversaries') {
+        payload.anniversaries.push(item.record as Anniversary);
+        anniversaryParts.push(item.serialized);
       } else {
         payload.recordEntries.push(item.record as RecordEntry);
         entryParts.push(item.serialized);
@@ -640,6 +669,7 @@ export function splitBackup(
       memoParts,
       momentParts,
       entryParts,
+      anniversaryParts,
     );
     return {
       name,
@@ -668,6 +698,9 @@ export function splitBackup(
     }
     for (const record of bucket.recordEntries) {
       items.push({ kind: 'recordEntries', record, ...serializeItem(record) });
+    }
+    for (const record of bucket.anniversaries) {
+      items.push({ kind: 'anniversaries', record, ...serializeItem(record) });
     }
 
     const baseSize = sectionsSize + CHUNK_OVERHEAD;
@@ -749,6 +782,7 @@ export async function importBackupSequence(
     moments: local.moments.slice(),
     recordSections: local.recordSections.slice(),
     recordEntries: local.recordEntries.slice(),
+    anniversaries: local.anniversaries.slice(),
   };
 
   // 持久维护各表 id -> updatedAt 版本映射，避免每个分片重建 Map
@@ -758,6 +792,7 @@ export async function importBackupSequence(
     moments: new Map(state.moments.map((row) => [row.id, row.updatedAt])),
     recordSections: new Map(state.recordSections.map((row) => [row.id, row.updatedAt])),
     recordEntries: new Map(state.recordEntries.map((row) => [row.id, row.updatedAt])),
+    anniversaries: new Map(state.anniversaries.map((row) => [row.id, row.updatedAt])),
   };
 
   const stats = {
@@ -766,6 +801,7 @@ export async function importBackupSequence(
     moments: emptyStats(),
     recordSections: emptyStats(),
     recordEntries: emptyStats(),
+    anniversaries: emptyStats(),
   };
   let files = 0;
   let settings: BackupSettings | undefined;
@@ -779,19 +815,25 @@ export async function importBackupSequence(
     const momentResult = mergeRecords(state.moments, payload.moments);
     const sectionResult = mergeRecords(state.recordSections, payload.recordSections);
     const entryResult = mergeRecords(state.recordEntries, payload.recordEntries);
+    const anniversaryResult = mergeRecords(state.anniversaries, payload.anniversaries);
 
     const changedSchedules = diffAndSyncVersionMap(versions.schedules, scheduleResult.items);
     const changedMemos = diffAndSyncVersionMap(versions.memos, memoResult.items);
     const changedMoments = diffAndSyncVersionMap(versions.moments, momentResult.items);
     const changedSections = diffAndSyncVersionMap(versions.recordSections, sectionResult.items);
     const changedEntries = diffAndSyncVersionMap(versions.recordEntries, entryResult.items);
+    const changedAnniversaries = diffAndSyncVersionMap(
+      versions.anniversaries,
+      anniversaryResult.items,
+    );
 
     if (
       changedSchedules.length +
         changedMemos.length +
         changedMoments.length +
         changedSections.length +
-        changedEntries.length >
+        changedEntries.length +
+        changedAnniversaries.length >
       0
     ) {
       await runTx([...DATA_STORES], (tx) => {
@@ -800,6 +842,7 @@ export async function importBackupSequence(
         putMany(tx, STORE_MOMENTS, changedMoments);
         putMany(tx, STORE_RECORD_SECTIONS, changedSections);
         putMany(tx, STORE_RECORD_ENTRIES, changedEntries);
+        putMany(tx, STORE_ANNIVERSARIES, changedAnniversaries);
       });
     }
 
@@ -808,12 +851,14 @@ export async function importBackupSequence(
     state.moments = momentResult.items;
     state.recordSections = sectionResult.items;
     state.recordEntries = entryResult.items;
+    state.anniversaries = anniversaryResult.items;
 
     stats.schedules = addStats(stats.schedules, scheduleResult.stats);
     stats.memos = addStats(stats.memos, memoResult.stats);
     stats.moments = addStats(stats.moments, momentResult.stats);
     stats.recordSections = addStats(stats.recordSections, sectionResult.stats);
     stats.recordEntries = addStats(stats.recordEntries, entryResult.stats);
+    stats.anniversaries = addStats(stats.anniversaries, anniversaryResult.stats);
 
     onProgress?.(files);
   }
@@ -824,6 +869,7 @@ export async function importBackupSequence(
     stats.moments,
     stats.recordSections,
     stats.recordEntries,
+    stats.anniversaries,
   ].reduce(addStats, emptyStats());
 
   return { preview: { ...stats, total }, files, settings };

@@ -254,7 +254,7 @@ export function RecordEntrySheet({ section, initial, today, onClose, onSaved, on
               hidden
               onChange={handleFiles}
             />
-            <p className="hint">照片会压缩后保存在本机，不会上传。</p>
+            <p className="hint">点照片可放大、保存到相册；照片只存本机，不上传。</p>
           </section>
 
           <section className="sheet-section">

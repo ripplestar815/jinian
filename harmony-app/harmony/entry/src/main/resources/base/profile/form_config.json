@@ -10,7 +10,7 @@
         "designWidth": 720,
         "autoDesignWidth": true
       },
-      "colorMode": "light",
+      "colorMode": "auto",
       "isDynamic": true,
       "isDefault": true,
       "updateEnabled": true,
@@ -18,6 +18,25 @@
       "updateDuration": 0,
       "defaultDimension": "2*2",
       "supportDimensions": ["2*2", "2*4"]
+    },
+    {
+      "name": "anniversary",
+      "displayName": "纪念日",
+      "description": "只读展示指定纪念日或倒计时，每天自动更新天数",
+      "src": "./ets/widget/pages/AnniversaryCard.ets",
+      "uiSyntax": "arkts",
+      "window": {
+        "designWidth": 720,
+        "autoDesignWidth": true
+      },
+      "colorMode": "auto",
+      "isDynamic": true,
+      "isDefault": false,
+      "updateEnabled": true,
+      "scheduledUpdateTime": "00:05",
+      "updateDuration": 0,
+      "defaultDimension": "2*2",
+      "supportDimensions": ["2*2"]
     }
   ]
 }

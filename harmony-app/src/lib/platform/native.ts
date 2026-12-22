@@ -2,6 +2,7 @@ import { isNativePlatform, nativeBridge } from './env.ts';
 import type { QuickDoNativeBridge } from './env.ts';
 import type { ReminderPlanItem } from '../reminders.ts';
 import type { WidgetSnapshot } from '../widget-snapshot.ts';
+import type { AnniversaryWidgetSnapshot } from '../anniversary-widget.ts';
 
 /**
  * ArkWeb 的 javaScriptProxy 只能同步返回简单值，异步结果由原生侧回灌
@@ -49,7 +50,10 @@ async function callNative(
     | 'pickMovingPhoto'
     | 'getMovingPhoto'
     | 'clearMovingPhoto'
-    | 'setWidgetSnapshot',
+    | 'setWidgetSnapshot'
+    | 'setAnniversaryWidget'
+    | 'getWidgetForms'
+    | 'bindWidgetForm',
   invoke: (bridge: QuickDoNativeBridge, id: string) => void,
   options: { timeoutMs?: number; timeoutMessage: string },
 ): Promise<{ ok: boolean; message: string }> {
@@ -291,11 +295,77 @@ export async function syncNativeWidgetSnapshot(snapshot: WidgetSnapshot): Promis
   if (!ok) throw new Error(message || '同步桌面卡片失败');
 }
 
+/** 当前原生壳是否支持纪念日卡片（旧版壳没有这个方法） */
+export function supportsNativeAnniversaryWidget(): boolean {
+  if (!isNativePlatform()) return false;
+  const bridge = nativeBridge();
+  return !!bridge && typeof bridge.setAnniversaryWidget === 'function';
+}
+
+/** 原生端：同步纪念日快照与照片封面，刷新全部纪念日卡片 */
+export async function syncNativeAnniversaryWidget(
+  snapshot: AnniversaryWidgetSnapshot,
+  covers: Record<string, string>,
+): Promise<void> {
+  const { ok, message } = await callNative(
+    'setAnniversaryWidget',
+    (bridge, id) =>
+      bridge.setAnniversaryWidget?.(JSON.stringify(snapshot), JSON.stringify(covers), id),
+    { timeoutMs: 10_000, timeoutMessage: '同步纪念日卡片超时' },
+  );
+  if (!ok) throw new Error(message || '同步纪念日卡片失败');
+}
+
+export interface NativeWidgetForm {
+  formId: string;
+  dimension: string;
+  kind: 'today' | 'anniversary';
+  itemId: string;
+}
+
+/** 原生端：读取已添加到桌面的卡片（含每张纪念日卡片的绑定） */
+export async function getNativeWidgetForms(): Promise<NativeWidgetForm[]> {
+  const { ok, message } = await callNative(
+    'getWidgetForms',
+    (bridge, id) => bridge.getWidgetForms?.(id),
+    { timeoutMs: 3000, timeoutMessage: '读取桌面卡片超时' },
+  );
+  if (!ok) throw new Error(message || '读取桌面卡片失败');
+  const rows = parseJson<unknown[]>(message, []);
+  if (!Array.isArray(rows)) return [];
+  const out: NativeWidgetForm[] = [];
+  for (const row of rows) {
+    if (typeof row !== 'object' || row === null) continue;
+    const value = row as Record<string, unknown>;
+    if (typeof value.formId !== 'string' || value.formId.length === 0) continue;
+    out.push({
+      formId: value.formId,
+      dimension: typeof value.dimension === 'string' ? value.dimension : '',
+      kind: value.kind === 'anniversary' ? 'anniversary' : 'today',
+      itemId: typeof value.itemId === 'string' ? value.itemId : '',
+    });
+  }
+  return out;
+}
+
+/** 原生端：把某张纪念日卡片换绑到指定纪念日 */
+export async function bindNativeAnniversaryForm(formId: string, itemId: string): Promise<void> {
+  const { ok, message } = await callNative(
+    'bindWidgetForm',
+    (bridge, id) => bridge.bindWidgetForm?.(formId, itemId, id),
+    { timeoutMs: 5000, timeoutMessage: '更新卡片超时' },
+  );
+  if (!ok) throw new Error(message || '更新卡片失败');
+}
+
 export interface LaunchIntentPayload {
   scheduleId: string;
   date?: string;
   /** 点桌面卡片进来：切回「今天」 */
   openToday?: boolean;
+  /** 点纪念日卡片进来：切到「纪念」并打开对应那条 */
+  openAnniversary?: boolean;
+  anniversaryId?: string;
 }
 
 /**
@@ -312,6 +382,13 @@ export async function takeNativeLaunchIntent(): Promise<LaunchIntentPayload | nu
     );
     if (!ok || !message) return null;
     const data = JSON.parse(message) as LaunchIntentPayload;
+    if (data.openAnniversary === true) {
+      return {
+        scheduleId: '',
+        openAnniversary: true,
+        anniversaryId: typeof data.anniversaryId === 'string' ? data.anniversaryId : '',
+      };
+    }
     if (data.openToday === true) return { scheduleId: '', openToday: true };
     return typeof data.scheduleId === 'string' && data.scheduleId.length > 0 ? data : null;
   } catch {

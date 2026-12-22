@@ -1,7 +1,7 @@
 import type { ComponentType } from 'react';
 import {
   AllIcon,
-  MemoIcon,
+  AnniversaryIcon,
   MomentsIcon,
   PlusIcon,
   RecordsIcon,
@@ -9,7 +9,7 @@ import {
   TodayIcon,
 } from './Icons';
 
-export type View = 'today' | 'all' | 'moments' | 'memo' | 'records' | 'settings';
+export type View = 'today' | 'all' | 'moments' | 'anniversary' | 'records' | 'settings';
 
 interface Props {
   view: View;
@@ -21,7 +21,7 @@ export const NAV_TABS: Array<{ key: View; label: string; icon: ComponentType<{ c
   { key: 'today', label: '今天', icon: TodayIcon },
   { key: 'all', label: '全部', icon: AllIcon },
   { key: 'moments', label: '随感', icon: MomentsIcon },
-  { key: 'memo', label: '备忘', icon: MemoIcon },
+  { key: 'anniversary', label: '纪念', icon: AnniversaryIcon },
   { key: 'records', label: '记录', icon: RecordsIcon },
   { key: 'settings', label: '设置', icon: SettingsIcon },
 ];
@@ -55,7 +55,7 @@ export function BottomNav({ view, onChange, onNew }: Props) {
       {NAV_TABS.slice(0, 3).map((tab) => (
         <Tab key={tab.key} tab={tab} active={view === tab.key} onClick={() => onChange(tab.key)} />
       ))}
-      <button type="button" className="nav-new" onClick={onNew} aria-label="新建日程、备忘或随感">
+      <button type="button" className="nav-new" onClick={onNew} aria-label="新建日程、纪念日或随感">
         <PlusIcon className="nav-new-icon" />
         <span className="nav-new-label">新建</span>
       </button>

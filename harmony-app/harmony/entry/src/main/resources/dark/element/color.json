@@ -1,0 +1,20 @@
+{
+  "color": [
+    {
+      "name": "widget_ink",
+      "value": "#F3EDE0"
+    },
+    {
+      "name": "widget_pencil",
+      "value": "#C2B9A8"
+    },
+    {
+      "name": "widget_rule",
+      "value": "#443F38"
+    },
+    {
+      "name": "widget_bg",
+      "value": "#23211F"
+    }
+  ]
+}

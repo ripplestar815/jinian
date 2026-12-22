@@ -6,13 +6,13 @@ import { TodayOverview } from './components/TodayOverview';
 import { SchedulePane } from './components/SchedulePane';
 import { TodayView } from './components/TodayView';
 import { AllView } from './components/AllView';
-import { MemoView } from './components/MemoView';
+import { AnniversaryView } from './components/AnniversaryView';
 import { RecordsView } from './components/RecordsView';
 import { RecordSectionView } from './components/RecordSectionView';
 import { MomentsView } from './components/MomentsView';
 import { SettingsView } from './components/SettingsView';
 import { ScheduleSheet } from './components/ScheduleSheet';
-import { MemoSheet } from './components/MemoSheet';
+import { AnniversarySheet } from './components/AnniversarySheet';
 import { MomentSheet } from './components/MomentSheet';
 import { RecordSectionSheet } from './components/RecordSectionSheet';
 import { RecordEntrySheet } from './components/RecordEntrySheet';
@@ -29,15 +29,19 @@ import {
 import { addDays, endDateOf, isActiveOn, startOfWeek, toISO } from './lib/date';
 import { isNativePlatform } from './lib/platform/env';
 import {
+  bindNativeAnniversaryForm,
+  getNativeWidgetForms,
   requestNativeNotificationPermission,
   saveTextFile,
   sendNativeTestReminder,
+  supportsNativeAnniversaryWidget,
   supportsNativeWidget,
+  syncNativeAnniversaryWidget,
   syncNativeReminders,
   syncNativeWidgetSnapshot,
   takeNativeLaunchIntent,
 } from './lib/platform/native';
-import type { LaunchIntentPayload } from './lib/platform/native';
+import type { LaunchIntentPayload, NativeWidgetForm } from './lib/platform/native';
 import { reminderPlanForSync, reminderPlanSignature } from './lib/reminders';
 import {
   markNotifyPermissionAsked,
@@ -69,21 +73,24 @@ import { getDeviceId, getDeviceName } from './lib/device';
 import { readPreference, useTheme } from './lib/theme';
 import { buildWidgetSnapshot } from './lib/widget-snapshot';
 import { createWidgetSnapshotSync } from './lib/widget-sync';
-import { readWidgetHidden, writeWidgetHidden } from './lib/widget-prefs';
 import {
   byCurrentPriority,
   sortCompleted,
-  sortCompletedMemos,
-  sortMemos,
   sortMoments,
   sortPast,
 } from './lib/sort';
-import type { Memo, Moment, RecordEntry, RecordSection, Schedule } from './types';
+import { sortAnniversaries } from './lib/anniversary';
+import {
+  anniversaryWidgetSignature,
+  buildAnniversaryWidgetSnapshot,
+  collectAnniversaryCovers,
+} from './lib/anniversary-widget';
+import type { Anniversary, Moment, RecordEntry, RecordSection, Schedule } from './types';
 import { useOverscroll } from './hooks/useOverscroll';
 
 type SheetState =
   | { kind: 'schedule'; initial: Schedule | null; prefill?: string; edit?: boolean }
-  | { kind: 'memo'; initial: Memo | null; prefill?: { title: string; body: string } }
+  | { kind: 'anniversary'; initial: Anniversary | null }
   | { kind: 'moment'; initial: Moment | null }
   | { kind: 'record-section'; initial: RecordSection | null }
   | { kind: 'record-entry'; section: RecordSection; initial: RecordEntry | null }
@@ -120,21 +127,19 @@ interface ReminderSyncState {
 
 export default function App() {
   const today = useToday();
-  const { mode: themeMode } = useTheme();
+  const { mode: themeMode, preference: themePreference } = useTheme();
   const {
     schedules,
-    memos,
     moments,
     recordSections,
     recordEntries,
+    anniversaries,
     trashEntries,
     ready,
     loadError,
     reloadAll,
     saveSchedule,
     removeSchedule,
-    saveMemo,
-    removeMemo,
     clearCompleted,
     saveMoment,
     removeMoment,
@@ -142,6 +147,8 @@ export default function App() {
     removeSectionWithEntries,
     saveEntry,
     removeEntry,
+    saveAnniversary,
+    removeAnniversary,
   } = useAppData();
 
   const [view, setView] = useState<View>('today');
@@ -159,10 +166,12 @@ export default function App() {
     if (!target) return 'today';
     return isActiveOn(target.startDate, target.durationDays, today) ? 'today' : 'all';
   };
+  /** 点纪念日卡片进来时按 id 找对应那条；放 ref 里避免闭包拿旧列表 */
+  const anniversariesRef = useRef<Anniversary[]>([]);
+  anniversariesRef.current = anniversaries;
 
   const [sectionId, setSectionId] = useState<string | null>(null);
   const [allTab, setAllTab] = useState<'open' | 'completed'>('open');
-  const [memoTab, setMemoTab] = useState<'open' | 'completed'>('open');
   const [sheet, setSheet] = useState<SheetState | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const trashCount = trashEntries.length;
@@ -195,11 +204,18 @@ export default function App() {
   const [reminderNonce, setReminderNonce] = useState(0);
   /** 通知总开关 + 默认提醒时间（只用于新建日程） */
   const notifyPrefs = useNotifyPrefs();
-  /** 桌面卡片是否隐藏待办标题 */
-  const [widgetHidden, setWidgetHidden] = useState<boolean>(() => readWidgetHidden());
-  const changeWidgetHidden = useCallback((next: boolean) => {
-    setWidgetHidden(next);
-    writeWidgetHidden(next);
+  /** 已添加到桌面的卡片（设置页里给纪念日卡片换绑用） */
+  const [widgetForms, setWidgetForms] = useState<NativeWidgetForm[]>([]);
+  const refreshWidgetForms = useCallback(async () => {
+    if (!isNativePlatform() || !supportsNativeAnniversaryWidget()) {
+      setWidgetForms([]);
+      return;
+    }
+    try {
+      setWidgetForms(await getNativeWidgetForms());
+    } catch {
+      /* 读取失败不影响设置页其他内容 */
+    }
   }, []);
 
   /** 上次成功下发给原生侧的提醒计划签名（含 today），无实质变化不重排原生闹钟 */
@@ -212,7 +228,7 @@ export default function App() {
     today: 0,
     all: 0,
     moments: 0,
-    memo: 0,
+    anniversary: 0,
     records: 0,
     settings: 0,
   });
@@ -225,6 +241,23 @@ export default function App() {
       toastTimer.current = window.setTimeout(() => setToast(null), duration);
     },
     [],
+  );
+
+  useEffect(() => {
+    if (view === 'settings') void refreshWidgetForms();
+  }, [view, refreshWidgetForms]);
+
+  const bindAnniversaryCard = useCallback(
+    async (formId: string, itemId: string) => {
+      try {
+        await bindNativeAnniversaryForm(formId, itemId);
+        await refreshWidgetForms();
+        showToast('卡片已更新');
+      } catch (e) {
+        showToast(e instanceof Error ? e.message : '更新卡片失败，请重试');
+      }
+    },
+    [refreshWidgetForms, showToast],
   );
 
   const markRestoreBusy = useCallback((value: boolean) => {
@@ -292,8 +325,13 @@ export default function App() {
   // 通知总开关关闭时下发空计划，由原生侧清空已登记的提醒
   const reminderPlan = useMemo(() => {
     if (!isNativePlatform()) return null;
-    return reminderPlanForSync(ready ? schedules : null, notifyPrefs.enabled, today);
-  }, [ready, schedules, today, notifyPrefs.enabled]);
+    return reminderPlanForSync(
+      ready ? schedules : null,
+      notifyPrefs.enabled,
+      today,
+      ready ? anniversaries : [],
+    );
+  }, [ready, schedules, anniversaries, today, notifyPrefs.enabled]);
 
   useEffect(() => {
     if (!reminderPlan) return;
@@ -333,8 +371,11 @@ export default function App() {
   const widgetSyncRef = useRef<ReturnType<typeof createWidgetSnapshotSync> | null>(null);
   const widgetSnapshot = useMemo(() => {
     if (!ready || !isNativePlatform()) return null;
-    return buildWidgetSnapshot(schedules, today, { hidden: widgetHidden, theme: themeMode });
-  }, [ready, schedules, today, widgetHidden, themeMode]);
+    return buildWidgetSnapshot(schedules, today, {
+      theme: themeMode,
+      themePreference,
+    });
+  }, [ready, schedules, today, themeMode, themePreference]);
 
   useEffect(() => {
     if (!widgetSnapshot || !supportsNativeWidget()) return;
@@ -425,6 +466,18 @@ export default function App() {
    */
   useEffect(() => {
     const openFromLaunch = (payload: LaunchIntentPayload) => {
+      if (payload.openAnniversary) {
+        setSheet(null);
+        setSectionId(null);
+        setSelectedScheduleId(null);
+        setOverviewOpen(false);
+        if (viewRef.current !== 'anniversary') setView('anniversary');
+        if (mainRef.current) mainRef.current.scrollTop = 0;
+        const id = payload.anniversaryId ?? '';
+        const target = anniversariesRef.current.find((item) => item.id === id);
+        if (target) openSheet({ kind: 'anniversary', initial: target });
+        return;
+      }
       if (payload.openToday) {
         setSheet(null);
         setSectionId(null);
@@ -553,19 +606,37 @@ export default function App() {
     };
   }, [schedules, trashSchedules, today]);
 
-  const memoLists = useMemo(() => {
-    const openMemos: Memo[] = [];
-    const completedMemos: Memo[] = [];
-    for (const m of memos) {
-      if (m.completedAt === null) openMemos.push(m);
-      else completedMemos.push(m);
-    }
-    openMemos.sort(sortMemos);
-    completedMemos.sort(sortCompletedMemos);
-    return { openMemos, completedMemos };
-  }, [memos]);
-
   const sortedMoments = useMemo(() => [...moments].sort(sortMoments), [moments]);
+
+  const sortedAnniversaries = useMemo(
+    () => sortAnniversaries(anniversaries, today),
+    [anniversaries, today],
+  );
+
+  // 纪念日卡片：条目、绑定顺序和封面推给原生；天数由原生每天 00:05 自己重算
+  const anniversaryWidgetSigRef = useRef('');
+  const anniversaryWidget = useMemo(() => {
+    if (!ready || !isNativePlatform()) return null;
+    return {
+      snapshot: buildAnniversaryWidgetSnapshot(sortedAnniversaries, today),
+      covers: collectAnniversaryCovers(sortedAnniversaries),
+    };
+  }, [ready, sortedAnniversaries, today]);
+
+  useEffect(() => {
+    if (!anniversaryWidget || !supportsNativeAnniversaryWidget()) return;
+    const signature = anniversaryWidgetSignature(
+      anniversaryWidget.snapshot,
+      anniversaryWidget.covers,
+    );
+    if (signature === anniversaryWidgetSigRef.current) return;
+    anniversaryWidgetSigRef.current = signature;
+    void syncNativeAnniversaryWidget(anniversaryWidget.snapshot, anniversaryWidget.covers).catch(
+      () => {
+        anniversaryWidgetSigRef.current = '';
+      },
+    );
+  }, [anniversaryWidget]);
 
   const currentSection = useMemo(
     () => (sectionId ? recordSections.find((section) => section.id === sectionId) ?? null : null),
@@ -692,7 +763,7 @@ export default function App() {
   }, [goToday, showToast]);
 
   const openNew = useCallback(() => {
-    if (view === 'memo') openSheet({ kind: 'memo', initial: null });
+    if (view === 'anniversary') openSheet({ kind: 'anniversary', initial: null });
     else if (view === 'moments') openSheet({ kind: 'moment', initial: null });
     else if (view === 'records') {
       if (currentSection) openSheet({ kind: 'record-entry', section: currentSection, initial: null });
@@ -715,8 +786,8 @@ export default function App() {
     }
   };
 
-  const handleMemoSaved = async (memo: Memo) => {
-    await saveMemo(memo);
+  const handleAnniversarySaved = async (anniversary: Anniversary) => {
+    await saveAnniversary(anniversary);
     closeSheet();
     showToast('已保存');
   };
@@ -727,10 +798,22 @@ export default function App() {
     void reloadAll({ quiet: true });
   };
 
-  const handleMemoDelete = async (id: string) => {
-    await removeMemo(id);
+  const handleAnniversaryDelete = async (id: string) => {
+    await removeAnniversary(id);
     showToast('已删除', '回收站', () => openSheet({ kind: 'trash' }), 6000);
     void reloadAll({ quiet: true });
+  };
+
+  /** 详情页直接置顶 / 取消置顶：保存后把新记录回填给面板，按钮文案跟着变 */
+  const handleAnniversaryTogglePin = async (anniversary: Anniversary) => {
+    const next: Anniversary = { ...anniversary, pinned: !anniversary.pinned, updatedAt: Date.now() };
+    await saveAnniversary(next);
+    setSheet((prev) =>
+      prev?.kind === 'anniversary' && prev.initial?.id === next.id
+        ? { ...prev, initial: next }
+        : prev,
+    );
+    showToast(next.pinned ? '已置顶' : '已取消置顶');
   };
 
   const handleMomentSaved = async (moment: Moment) => {
@@ -1071,50 +1154,9 @@ export default function App() {
     }
   }
 
-  /** 备忘勾选完成 / 取消完成 */
-  async function toggleMemoDone(memo: Memo, done: boolean, allowUndo = true) {
-    const next: Memo = {
-      ...memo,
-      completedAt: done ? Date.now() : null,
-      updatedAt: Date.now(),
-    };
+  async function handleClearCompleted(ids: readonly string[]) {
     try {
-      await saveMemo(next);
-    } catch {
-      showToast('操作失败，请重试');
-      return;
-    }
-    if (allowUndo) {
-      showToast(done ? '已完成' : '已恢复', '撤销', () => {
-        void toggleMemoDone(next, !done, false);
-      });
-    }
-  }
-
-  /** 日程 → 备忘：保留用户敲的原句，日期词留给备忘正文 */
-  const switchToMemo = (payload: { title: string; raw: string; details: string }) => {
-    const text = [payload.raw.trim() || payload.title.trim(), payload.details.trim()]
-      .filter(Boolean)
-      .join('\n\n');
-    setSheet({ kind: 'memo', initial: null, prefill: { title: '', body: text } });
-  };
-
-  /** 备忘 → 日程：标题和正文首行都带过去，解析器会把日期词认出来 */
-  const switchToSchedule = (payload: { title: string; body: string }) => {
-    const title = payload.title.trim();
-    const firstLine =
-      payload.body
-        .split('\n')
-        .map((line) => line.trim())
-        .find((line) => line.length > 0) ?? '';
-    const parts = [title, firstLine].filter(Boolean);
-    const text = parts[0] === parts[1] ? parts[0] : parts.join(' ');
-    setSheet({ kind: 'schedule', initial: null, prefill: text });
-  };
-
-  async function handleClearCompleted(kind: 'schedules' | 'memos', ids: readonly string[]) {
-    try {
-      const result = await clearCompleted(kind, ids, today);
+      const result = await clearCompleted(ids, today);
       await reloadAll({ quiet: true });
       if (result.cleared === 0) {
         showToast('这些记录状态已变化，本次未清空任何记录');
@@ -1184,7 +1226,7 @@ export default function App() {
                 else void toggleDone(s, true);
               }}
               onToggleCompleted={(s) => void toggleDone(s, false)}
-              onClearCompleted={(ids) => handleClearCompleted('schedules', ids)}
+              onClearCompleted={(ids) => handleClearCompleted(ids)}
               onNew={openNew}
               flashId={flashId}
               overviewOpen={!expanded && overviewOpen}
@@ -1193,16 +1235,12 @@ export default function App() {
               overviewContent={renderOverview(true)}
             />
           ) : null}
-          {view === 'memo' ? (
-            <MemoView
-              openMemos={memoLists.openMemos}
-              completedMemos={memoLists.completedMemos}
-              tab={memoTab}
-              onTab={setMemoTab}
+          {view === 'anniversary' ? (
+            <AnniversaryView
+              anniversaries={sortedAnniversaries}
+              today={today}
               loading={!ready}
-              onOpen={(m) => openSheet({ kind: 'memo', initial: m })}
-              onToggleDone={(m, done) => void toggleMemoDone(m, done)}
-              onClearCompleted={(ids) => handleClearCompleted('memos', ids)}
+              onOpen={(item) => openSheet({ kind: 'anniversary', initial: item })}
               onNew={openNew}
             />
           ) : null}
@@ -1249,7 +1287,7 @@ export default function App() {
             <SettingsView
               counts={{
                 schedules: schedules.length,
-                memos: memos.length,
+                anniversaries: anniversaries.length,
                 moments: moments.length,
                 sections: recordSections.length,
                 entries: recordEntries.length,
@@ -1265,8 +1303,12 @@ export default function App() {
               notifyTime={notifyPrefs.time}
               plannedReminders={reminderPlan ? reminderPlan.length : null}
               widgetSupported={isNativePlatform()}
-              widgetHidden={widgetHidden}
-              onChangeWidgetHidden={changeWidgetHidden}
+              anniversaryCards={widgetForms.filter((form) => form.kind === 'anniversary')}
+              anniversaryItems={sortedAnniversaries.map((item) => ({
+                id: item.id,
+                title: item.title.trim() || '未命名纪念日',
+              }))}
+              onBindAnniversaryCard={(formId, itemId) => void bindAnniversaryCard(formId, itemId)}
               dualWallpaper={layout !== 'compact'}
               onChangeNotifyEnabled={changeNotifyEnabled}
               onChangeNotifyTime={changeNotifyTime}
@@ -1310,20 +1352,20 @@ export default function App() {
           onClose={closeSheet}
           onSaved={handleScheduleSaved}
           onDelete={handleScheduleDelete}
-          onSwitchKind={switchToMemo}
           onRequestPermission={requestNotificationPermission}
         />
       ) : null}
 
-      {sheet?.kind === 'memo' ? (
-        <MemoSheet
+      {sheet?.kind === 'anniversary' ? (
+        <AnniversarySheet
           key={sheet.initial?.id ?? 'create'}
           initial={sheet.initial}
-          prefill={sheet.prefill}
+          today={today}
           onClose={closeSheet}
-          onSaved={handleMemoSaved}
-          onDelete={handleMemoDelete}
-          onSwitchKind={switchToSchedule}
+          onSaved={handleAnniversarySaved}
+          onDelete={handleAnniversaryDelete}
+          onTogglePin={handleAnniversaryTogglePin}
+          onRequestPermission={requestNotificationPermission}
         />
       ) : null}
 

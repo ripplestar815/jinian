@@ -1,6 +1,7 @@
 import { addDays, diffDays, endDateOf, toISO } from './date.ts';
 import { halfDateOf, urgencyOf } from './urgency.ts';
-import type { ReminderTiming, Schedule } from '../types.ts';
+import { nextOccurrence } from './anniversary.ts';
+import type { Anniversary, ReminderTiming, Schedule } from '../types.ts';
 
 /**
  * 到点提醒的计算层（纯函数，不碰 DOM / IndexedDB）：
@@ -24,9 +25,9 @@ export const COUNTDOWN_DAYS = 3;
 
 /** 给原生侧的提醒条目（对应 reminderAgentManager.ReminderRequestCalendar） */
 export interface ReminderPlanItem {
-  /** 唯一标识：日程 id + 触发日 */
+  /** 唯一标识：所属记录 id + 触发日 */
   id: string;
-  /** 所属日程 id；通知点进来时用它定位日程 */
+  /** 所属日程 / 纪念日 id；通知点进来时用它定位并高亮 */
   scheduleId: string;
   title: string;
   content: string;
@@ -39,6 +40,8 @@ export interface ReminderPlanItem {
   daily: boolean;
   /** 重复到哪天为止（含）；daily 才有 */
   until: { year: number; month: number; day: number } | null;
+  /** true：纪念日提醒（点击通知打开纪念日详情，而不是日程） */
+  anniversary: boolean;
 }
 
 /** 计算出来的提醒（带首次触发时间戳，供排序与界面展示） */
@@ -115,6 +118,7 @@ export function reminderSlotsOf(
     minute,
     daily,
     until: until === null ? null : partsOf(until),
+    anniversary: false,
     at: atOf(day, hour, minute),
   });
 
@@ -158,15 +162,64 @@ export function reminderSlotOf(
   return reminderSlotsOf(schedule, options)[0] ?? null;
 }
 
+/**
+ * 纪念日提醒：只对倒数模式生效（和「每年重复」一致）。
+ * 每年重复的纪念日自动算下一次；普通倒数日只在还没到点的那一天提醒一次。
+ */
+export function anniversaryReminderSlotsOf(
+  item: Anniversary,
+  options: { now?: number; today?: string } = {},
+): ReminderSlot[] {
+  const reminder = item.reminder;
+  if (!reminder?.enabled) return [];
+  if (item.deletedAt !== null) return [];
+  if (item.mode !== 'until') return [];
+  if (!item.date) return [];
+
+  const now = options.now ?? Date.now();
+  const today = options.today ?? toISO(new Date(now));
+  const { hour, minute } = parseReminderTime(reminder.time);
+  const target = item.yearly ? nextOccurrence(item.date, today) : item.date;
+  const day = shiftDay(target, reminder.timing);
+  if (atOf(day, hour, minute) <= now) return [];
+
+  // 文案按「提醒响的那天」来写：当天提醒就是今天，提前一天就是明天
+  const content = reminder.timing === 'prev-day' ? '明天' : '就是今天';
+  const slot: ReminderSlot = {
+    id: `anniversary:${item.id}@${day}`,
+    scheduleId: item.id,
+    title: item.title.trim() || '纪念日',
+    content,
+    date: day,
+    ...partsOf(day),
+    hour,
+    minute,
+    daily: false,
+    until: null,
+    anniversary: true,
+    at: atOf(day, hour, minute),
+  };
+  return [slot];
+}
+
+/** 单条纪念日 → 最近的一条提醒；没有则为 null */
+export function anniversaryReminderSlotOf(
+  item: Anniversary,
+  options: { now?: number; today?: string } = {},
+): ReminderSlot | null {
+  return anniversaryReminderSlotsOf(item, options)[0] ?? null;
+}
+
 /** null 暂停同步并保留系统提醒，空数组明确要求系统清空提醒。 */
 export function reminderPlanForSync(
   schedules: Schedule[] | null,
   enabled: boolean,
   today: string,
+  anniversaries: readonly Anniversary[] = [],
 ): ReminderSlot[] | null {
   if (!enabled) return [];
   if (schedules === null) return null;
-  return buildReminderPlan(schedules, { today });
+  return buildReminderPlan(schedules, { today, anniversaries });
 }
 
 /**
@@ -177,7 +230,13 @@ export function reminderPlanForSync(
  */
 export function buildReminderPlan(
   schedules: Schedule[],
-  options: { now?: number; today?: string; limit?: number; windowDays?: number } = {},
+  options: {
+    now?: number;
+    today?: string;
+    limit?: number;
+    windowDays?: number;
+    anniversaries?: readonly Anniversary[];
+  } = {},
 ): ReminderSlot[] {
   const now = options.now ?? Date.now();
   const today = options.today ?? toISO(new Date(now));
@@ -185,24 +244,33 @@ export function buildReminderPlan(
   const limit = Math.max(1, Math.trunc(options.limit ?? MAX_REMINDERS));
 
   const allSlots: ReminderSlot[] = [];
-  const slotsBySchedule = new Map<string, ReminderSlot[]>();
+  /** 每个提醒对象的槽都归到同一个 key 下：日程和纪念日 id 各自命名空间，互不冲突 */
+  const slotsByTarget = new Map<string, ReminderSlot[]>();
   for (const schedule of schedules) {
     const slots = reminderSlotsOf(schedule, { now, today });
     if (slots.length === 0) continue;
-    slotsBySchedule.set(schedule.id, slots);
+    slotsByTarget.set(`s:${schedule.id}`, slots);
+    allSlots.push(...slots);
+  }
+  for (const anniversary of options.anniversaries ?? []) {
+    const slots = anniversaryReminderSlotsOf(anniversary, { now, today });
+    if (slots.length === 0) continue;
+    slotsByTarget.set(`a:${anniversary.id}`, slots);
     allSlots.push(...slots);
   }
 
+  const targetKeyOf = (slot: ReminderSlot) =>
+    `${slot.anniversary ? 'a' : 's'}:${slot.scheduleId}`;
   const compare = (a: ReminderSlot, b: ReminderSlot) => a.at - b.at || a.id.localeCompare(b.id);
   const selected: ReminderSlot[] = [];
   const selectedIds = new Set<string>();
-  const coveredSchedules = new Set<string>();
+  const coveredTargets = new Set<string>();
 
   const take = (slot: ReminderSlot) => {
     if (selected.length >= limit || selectedIds.has(slot.id)) return;
     selected.push(slot);
     selectedIds.add(slot.id);
-    coveredSchedules.add(slot.scheduleId);
+    coveredTargets.add(targetKeyOf(slot));
   };
 
   const near = allSlots.filter((slot) => slot.date <= horizon).sort(compare);
@@ -213,8 +281,8 @@ export function buildReminderPlan(
 
   if (selected.length < limit) {
     const firstFar: ReminderSlot[] = [];
-    for (const [scheduleId, slots] of slotsBySchedule) {
-      if (coveredSchedules.has(scheduleId)) continue;
+    for (const [targetKey, slots] of slotsByTarget) {
+      if (coveredTargets.has(targetKey)) continue;
       const next = slots.find((slot) => !selectedIds.has(slot.id));
       if (next) firstFar.push(next);
     }
@@ -252,6 +320,7 @@ export function reminderPlanSignature(plan: readonly ReminderPlanItem[], today: 
     minute: item.minute,
     daily: item.daily,
     until: item.until,
+    anniversary: item.anniversary,
   }));
   return `${today}|${JSON.stringify(items)}`;
 }

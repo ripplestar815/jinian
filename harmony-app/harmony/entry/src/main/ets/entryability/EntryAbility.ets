@@ -38,9 +38,17 @@ export default class EntryAbility extends UIAbility {
       return;
     }
     const rawOpenToday: Object | undefined = params['qdOpenToday'];
+    const rawOpenAnniversary: Object | undefined = params['qdOpenAnniversary'];
     const rawId: Object | undefined = params['qdScheduleId'];
     let payload: LaunchPayload | null = null;
-    if (rawOpenToday !== undefined && typeof rawOpenToday === 'string' && (rawOpenToday as string).length > 0) {
+    if (rawOpenAnniversary !== undefined && typeof rawOpenAnniversary === 'string') {
+      payload = {
+        scheduleId: '',
+        date: '',
+        openAnniversary: true,
+        anniversaryId: rawOpenAnniversary as string
+      };
+    } else if (rawOpenToday !== undefined && typeof rawOpenToday === 'string' && (rawOpenToday as string).length > 0) {
       payload = { scheduleId: '', date: '', openToday: true };
     } else if (rawId !== undefined && typeof rawId === 'string') {
       const scheduleId: string = rawId as string;

@@ -18,6 +18,9 @@ export interface LaunchPayload {
   date: string;
   /** 点桌面卡片进来：切回「今天」 */
   openToday?: boolean;
+  /** 点纪念日卡片进来：切到「纪念」并打开对应那条 */
+  openAnniversary?: boolean;
+  anniversaryId?: string;
 }
 
 export class LaunchIntent {
