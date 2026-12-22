@@ -109,15 +109,30 @@ public class MainActivity extends BridgeActivity {
         String payload;
         try {
             JSONObject json = new JSONObject();
-            if (intent.getBooleanExtra(TodayWidgetProvider.EXTRA_OPEN_TODAY, false)) {
+            if (intent.getBooleanExtra(AnniversaryWidgetProvider.EXTRA_OPEN_ANNIVERSARY, false)) {
+                // 点纪念日卡片进来：切到「纪念」并打开对应那条（空 id 时只切页）
+                String anniversaryId = intent.getStringExtra(AnniversaryWidgetProvider.EXTRA_ANNIVERSARY_ID);
+                json.put("scheduleId", "");
+                json.put("date", "");
+                json.put("openAnniversary", true);
+                json.put("anniversaryId", anniversaryId == null ? "" : anniversaryId);
+            } else if (intent.getBooleanExtra(TodayWidgetProvider.EXTRA_OPEN_TODAY, false)) {
                 json.put("scheduleId", "");
                 json.put("date", "");
                 json.put("openToday", true);
             } else {
                 String scheduleId = intent.getStringExtra(ReminderScheduler.EXTRA_SCHEDULE_ID);
                 if (scheduleId == null || scheduleId.isEmpty()) return;
-                json.put("scheduleId", scheduleId);
-                json.put("date", "");
+                if (intent.getBooleanExtra(ReminderScheduler.EXTRA_ANNIVERSARY, false)) {
+                    // 点纪念日提醒通知进来：打开纪念日详情
+                    json.put("scheduleId", "");
+                    json.put("date", "");
+                    json.put("openAnniversary", true);
+                    json.put("anniversaryId", scheduleId);
+                } else {
+                    json.put("scheduleId", scheduleId);
+                    json.put("date", "");
+                }
             }
             payload = json.toString();
         } catch (Exception e) {

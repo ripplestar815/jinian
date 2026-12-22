@@ -37,6 +37,7 @@ final class ReminderScheduler {
     static final String EXTRA_AT = "at";
     static final String EXTRA_WEEKLY = "daily";
     static final String EXTRA_UNTIL = "until";
+    static final String EXTRA_ANNIVERSARY = "anniversary";
 
     private static final String PREFS = "qd_reminder_state";
     private static final String KEY_IDS = "request_codes";
@@ -94,6 +95,7 @@ final class ReminderScheduler {
             String title = item.optString("title", "记念");
             String content = item.optString("content", "");
             boolean daily = item.optBoolean("daily", false);
+            boolean anniversary = item.optBoolean("anniversary", false);
             int hour = item.optInt("hour", 9);
             int minute = item.optInt("minute", 0);
 
@@ -128,7 +130,7 @@ final class ReminderScheduler {
                 continue;
             }
 
-            if (scheduleOne(context, scheduleId, title, content, at.getTimeInMillis(), daily, until)) {
+            if (scheduleOne(context, scheduleId, title, content, at.getTimeInMillis(), daily, until, anniversary)) {
                 count++;
             }
         }
@@ -136,11 +138,12 @@ final class ReminderScheduler {
     }
 
     static boolean scheduleOne(Context context, String scheduleId, String title, String content,
-                               long at, boolean daily, long until) {
+                               long at, boolean daily, long until, boolean anniversary) {
         Context app = context.getApplicationContext();
         AlarmManager alarmManager = (AlarmManager) app.getSystemService(Context.ALARM_SERVICE);
         if (alarmManager == null) return false;
-        int requestCode = (scheduleId + "|" + at).hashCode();
+        // 纪念日与日程各自命名空间，避免同一 id 撞码
+        int requestCode = ((anniversary ? "a:" : "s:") + scheduleId + "|" + at).hashCode();
 
         Intent intent = new Intent(app, ReminderReceiver.class)
                 .setAction(ACTION_REMIND)
@@ -149,7 +152,8 @@ final class ReminderScheduler {
                 .putExtra(EXTRA_CONTENT, content)
                 .putExtra(EXTRA_AT, at)
                 .putExtra(EXTRA_WEEKLY, daily)
-                .putExtra(EXTRA_UNTIL, until);
+                .putExtra(EXTRA_UNTIL, until)
+                .putExtra(EXTRA_ANNIVERSARY, anniversary);
         PendingIntent pending = PendingIntent.getBroadcast(
                 app, requestCode, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -185,7 +189,7 @@ final class ReminderScheduler {
         ensureChannel(context);
         return scheduleOne(context, "", "记念 · 测试提醒",
                 "看到这条说明到点提醒已经通了。",
-                System.currentTimeMillis() + 60_000L, false, 0L);
+                System.currentTimeMillis() + 60_000L, false, 0L, false);
     }
 
     /** 重启 / 应用更新后闹钟会被系统清掉，用上次的计划重新排一遍 */
@@ -219,14 +223,16 @@ final class ReminderScheduler {
         prefs(app).edit().remove(KEY_IDS).apply();
     }
 
-    static void postNotification(Context context, String scheduleId, String title, String content, long at) {
+    static void postNotification(Context context, String scheduleId, String title, String content,
+                                 long at, boolean anniversary) {
         Context app = context.getApplicationContext();
         ensureChannel(app);
         if (!areNotificationsEnabled(app)) return;
 
         Intent open = new Intent(app, MainActivity.class)
                 .setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                .putExtra(EXTRA_SCHEDULE_ID, scheduleId);
+                .putExtra(EXTRA_SCHEDULE_ID, scheduleId)
+                .putExtra(EXTRA_ANNIVERSARY, anniversary);
         // 同一分钟多条日程时，光用 at 当通知 id 会互相覆盖；带上日程 id 才唯一
         String idBase = (scheduleId == null || scheduleId.isEmpty() ? "test|" : scheduleId + "|") + at;
         int notificationId = idBase.hashCode();

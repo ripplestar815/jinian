@@ -7,7 +7,7 @@ import {
   BACKUP_APP,
   BACKUP_VERSION,
 } from '../src/lib/backup.ts';
-import type { Memo, Moment, Schedule } from '../src/types.ts';
+import type { Anniversary, Memo, Moment, Schedule } from '../src/types.ts';
 
 let failed = 0;
 
@@ -71,6 +71,21 @@ const moment = (id: string): Moment => ({
   deletedAt: null,
 });
 
+const anniversary = (id: string): Anniversary => ({
+  id,
+  title: '在一起',
+  date: '2024-05-20',
+  mode: 'since',
+  yearly: true,
+  note: '',
+  pinned: true,
+  cover: null,
+  reminder: { enabled: false, timing: 'same-day', time: '09:00', status: 'off' },
+  createdAt: 1,
+  updatedAt: 1,
+  deletedAt: null,
+});
+
 // ---- v2 打包 + 解析往返 ----
 {
   const payload = buildBackup({
@@ -79,6 +94,7 @@ const moment = (id: string): Moment => ({
     moments: [moment('p1')],
     recordSections: [],
     recordEntries: [],
+    anniversaries: [anniversary('a1')],
     deviceId: 'dev-1',
     deviceName: '鸿蒙手机',
     settings: { theme: 'dark' },
@@ -90,8 +106,18 @@ const moment = (id: string): Moment => ({
   check('往返日程条数', parsed.schedules.length, 1);
   check('往返备忘条数', parsed.memos.length, 1);
   check('往返随感条数', parsed.moments.length, 1);
+  check('往返纪念日条数', parsed.anniversaries.length, 1);
+  check('往返纪念日字段', [parsed.anniversaries[0].mode, parsed.anniversaries[0].yearly, parsed.anniversaries[0].pinned], ['since', true, true]);
   check('往返设备名', parsed.deviceName, '鸿蒙手机');
   check('往返保留 retired 字段', parsed.schedules[0].deletedAt, null);
+}
+
+// ---- 旧备份没有纪念日：解析成空数组 ----
+{
+  const parsed = parseBackup(
+    JSON.stringify({ app: 'quick-do', version: 3, schedules: [], memos: [], moments: [] }),
+  );
+  check('旧备份纪念日为空', parsed.anniversaries, []);
 }
 
 // ---- v1 旧备份：没有 deletedAt / completionMode ----

@@ -20,8 +20,9 @@ public class ReminderReceiver extends BroadcastReceiver {
         long at = intent.getLongExtra(ReminderScheduler.EXTRA_AT, System.currentTimeMillis());
         boolean daily = intent.getBooleanExtra(ReminderScheduler.EXTRA_WEEKLY, false);
         long until = intent.getLongExtra(ReminderScheduler.EXTRA_UNTIL, 0L);
+        boolean anniversary = intent.getBooleanExtra(ReminderScheduler.EXTRA_ANNIVERSARY, false);
 
-        ReminderScheduler.postNotification(context, scheduleId, title, content, at);
+        ReminderScheduler.postNotification(context, scheduleId, title, content, at, anniversary);
 
         if (daily) {
             Calendar next = Calendar.getInstance();
@@ -29,7 +30,7 @@ public class ReminderReceiver extends BroadcastReceiver {
             next.add(Calendar.DAY_OF_MONTH, 1);
             long nextAt = next.getTimeInMillis();
             if (until <= 0L || nextAt <= until) {
-                ReminderScheduler.scheduleOne(context, scheduleId, title, content, nextAt, true, until);
+                ReminderScheduler.scheduleOne(context, scheduleId, title, content, nextAt, true, until, anniversary);
             }
         }
     }

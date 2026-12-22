@@ -23,6 +23,7 @@ public class JinianApplication extends Application {
                     @Override
                     public void onReceive(Context context, Intent intent) {
                         TodayWidgetProvider.refreshAll(context);
+                        AnniversaryWidgetProvider.refreshAll(context);
                     }
                 },
                 new IntentFilter(Intent.ACTION_CONFIGURATION_CHANGED),

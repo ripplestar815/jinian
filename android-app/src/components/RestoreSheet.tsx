@@ -45,6 +45,7 @@ export function RestoreSheet({
     { name: '随感', stats: preview.moments },
     { name: '记录分区', stats: preview.recordSections },
     { name: '记录', stats: preview.recordEntries },
+    { name: '纪念日', stats: preview.anniversaries },
   ];
 
   return (

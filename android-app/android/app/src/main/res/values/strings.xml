@@ -6,4 +6,6 @@
     <string name="custom_url_scheme">com.jinian.app</string>
     <string name="widget_today_label">记念 · 今日待办</string>
     <string name="widget_today_description">只读展示今天的待办，支持 2×2 小卡与 2×4 宽卡</string>
+    <string name="widget_anniversary_label">记念 · 纪念日</string>
+    <string name="widget_anniversary_description">只读展示指定纪念日或倒计时，每天自动更新天数</string>
 </resources>

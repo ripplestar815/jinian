@@ -2,7 +2,16 @@ import { isValidISODate, toISO } from './date.ts';
 import { normalizePriority } from './priority.ts';
 import { MAX_MOMENT_PHOTOS } from './moments.ts';
 import { defaultReminder } from '../types.ts';
-import type { Memo, Moment, RecordEntry, RecordSection, ReminderConfig, Schedule } from '../types.ts';
+import type {
+  Anniversary,
+  AnniversaryCover,
+  Memo,
+  Moment,
+  RecordEntry,
+  RecordSection,
+  ReminderConfig,
+  Schedule,
+} from '../types.ts';
 
 /**
  * 读库 / 读备份时把旧数据补齐成当前结构。
@@ -100,6 +109,37 @@ export function normalizeMoment(row: unknown): Moment {
     deletedAt: optionalTime(r.deletedAt),
     createdAt: finiteOr(r.createdAt, now),
     updatedAt: finiteOr(r.updatedAt, now),
+  };
+}
+
+function normalizeCover(value: unknown): AnniversaryCover | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const c = value as Partial<AnniversaryCover>;
+  if (c.kind !== 'preset' && c.kind !== 'photo') return null;
+  if (typeof c.value !== 'string' || c.value.length === 0) return null;
+  return { kind: c.kind, value: c.value };
+}
+
+export function normalizeAnniversary(row: unknown): Anniversary {
+  const r = (row ?? {}) as Partial<Anniversary>;
+  const now = Date.now();
+  const createdAt = finiteOr(r.createdAt, now);
+  return {
+    ...(r as Anniversary),
+    id: typeof r.id === 'string' ? r.id : `a-${now}`,
+    title: typeof r.title === 'string' ? r.title : '',
+    // 日期坏了就退回创建那天，别让列表漏掉这条
+    date:
+      typeof r.date === 'string' && isValidISODate(r.date) ? r.date : toISO(new Date(createdAt)),
+    mode: r.mode === 'since' ? 'since' : 'until',
+    yearly: r.yearly === true,
+    note: typeof r.note === 'string' ? r.note : '',
+    pinned: r.pinned === true,
+    cover: normalizeCover(r.cover),
+    reminder: normalizeReminder(r.reminder),
+    deletedAt: optionalTime(r.deletedAt),
+    createdAt,
+    updatedAt: finiteOr(r.updatedAt, createdAt),
   };
 }
 

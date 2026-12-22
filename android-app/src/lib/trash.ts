@@ -5,21 +5,23 @@ import {
   getRecord,
   putRecord,
   runTx,
+  STORE_ANNIVERSARIES,
   STORE_MEMOS,
   STORE_MOMENTS,
   STORE_RECORD_ENTRIES,
   STORE_RECORD_SECTIONS,
   STORE_SCHEDULES,
 } from './db.ts';
-import { formatMD, formatRange } from './date.ts';
+import { formatMD, formatRange, formatYMD } from './date.ts';
 import {
+  normalizeAnniversary,
   normalizeMemo,
   normalizeMoment,
   normalizeRecordEntry,
   normalizeRecordSection,
   normalizeSchedule,
 } from './normalize.ts';
-import type { Memo, Moment, RecordEntry, RecordSection, Schedule } from '../types.ts';
+import type { Anniversary, Memo, Moment, RecordEntry, RecordSection, Schedule } from '../types.ts';
 
 /** 回收站保留天数 */
 export const TRASH_TTL_DAYS = 30;
@@ -30,11 +32,18 @@ const TRASH_STORES = [
   STORE_MOMENTS,
   STORE_RECORD_SECTIONS,
   STORE_RECORD_ENTRIES,
+  STORE_ANNIVERSARIES,
 ] as const;
 
-export type TrashKind = 'schedule' | 'memo' | 'moment' | 'record-section' | 'record-entry';
+export type TrashKind =
+  | 'schedule'
+  | 'memo'
+  | 'moment'
+  | 'record-section'
+  | 'record-entry'
+  | 'anniversary';
 
-export type TrashRecord = Schedule | Memo | Moment | RecordSection | RecordEntry;
+export type TrashRecord = Schedule | Memo | Moment | RecordSection | RecordEntry | Anniversary;
 
 /** 与 getAllBatch 的返回键名保持一致，便于启动时复用同一份读取结果 */
 export interface TrashRawRows {
@@ -43,6 +52,7 @@ export interface TrashRawRows {
   moments?: readonly unknown[];
   recordSections?: readonly unknown[];
   recordEntries?: readonly unknown[];
+  anniversaries?: readonly unknown[];
 }
 
 export interface NormalizedTrashRows {
@@ -51,6 +61,7 @@ export interface NormalizedTrashRows {
   moments: Moment[];
   recordSections: RecordSection[];
   recordEntries: RecordEntry[];
+  anniversaries: Anniversary[];
 }
 
 export function normalizeTrashRows(raw: TrashRawRows): NormalizedTrashRows {
@@ -60,6 +71,7 @@ export function normalizeTrashRows(raw: TrashRawRows): NormalizedTrashRows {
     moments: (raw.moments ?? []).map(normalizeMoment),
     recordSections: (raw.recordSections ?? []).map(normalizeRecordSection),
     recordEntries: (raw.recordEntries ?? []).map(normalizeRecordEntry),
+    anniversaries: (raw.anniversaries ?? []).map(normalizeAnniversary),
   };
 }
 
@@ -69,6 +81,7 @@ export interface ExpiredRows {
   moments: Moment[];
   recordSections: RecordSection[];
   recordEntries: RecordEntry[];
+  anniversaries: Anniversary[];
 }
 
 export interface ExpiredInfo {
@@ -102,6 +115,8 @@ function storeOf(kind: TrashKind): string {
       return STORE_RECORD_SECTIONS;
     case 'record-entry':
       return STORE_RECORD_ENTRIES;
+    case 'anniversary':
+      return STORE_ANNIVERSARIES;
   }
 }
 
@@ -159,6 +174,13 @@ function describe(
         subtitle: `${context.sectionTitle || '记录'} · ${formatMD(e.date)}`,
       };
     }
+    case 'anniversary': {
+      const a = record as Anniversary;
+      return {
+        title: a.title.trim() || '未命名纪念日',
+        subtitle: `${a.mode === 'since' ? '纪念' : '倒数'} · ${formatYMD(a.date)}`,
+      };
+    }
   }
 }
 
@@ -200,6 +222,7 @@ export function buildTrashEntries(rows: NormalizedTrashRows): TrashEntry[] {
   for (const row of rows.moments) push('moment', row);
   for (const row of sections) push('record-section', row);
   for (const row of entries) push('record-entry', row);
+  for (const row of rows.anniversaries) push('anniversary', row);
 
   return result.sort((a, b) => b.deletedAt - a.deletedAt);
 }
@@ -315,6 +338,9 @@ export function findExpiredRows(
   const expiredMoments = rows.moments.filter(
     (row) => row.deletedAt !== null && row.deletedAt < cutoff,
   );
+  const expiredAnniversaries = rows.anniversaries.filter(
+    (row) => row.deletedAt !== null && row.deletedAt < cutoff,
+  );
   const expiredSections = rows.recordSections.filter(
     (row) => row.deletedAt !== null && row.deletedAt < cutoff,
   );
@@ -329,7 +355,8 @@ export function findExpiredRows(
     expiredMemos.length +
     expiredMoments.length +
     expiredSections.length +
-    expiredEntries.length;
+    expiredEntries.length +
+    expiredAnniversaries.length;
 
   return {
     expired: {
@@ -338,6 +365,7 @@ export function findExpiredRows(
       moments: expiredMoments,
       recordSections: expiredSections,
       recordEntries: expiredEntries,
+      anniversaries: expiredAnniversaries,
     },
     cutoff,
     count,
@@ -358,7 +386,8 @@ export async function purgeExpiredRows(
     expired.memos.length +
     expired.moments.length +
     expired.recordSections.length +
-    expired.recordEntries.length;
+    expired.recordEntries.length +
+    expired.anniversaries.length;
   if (total === 0) return deleted;
 
   await runTx([...TRASH_STORES], (tx) => {
@@ -367,6 +396,7 @@ export async function purgeExpiredRows(
     const momentsStore = tx.objectStore(STORE_MOMENTS);
     const sectionsStore = tx.objectStore(STORE_RECORD_SECTIONS);
     const entriesStore = tx.objectStore(STORE_RECORD_ENTRIES);
+    const anniversariesStore = tx.objectStore(STORE_ANNIVERSARIES);
 
     const plain = new Map<string, boolean>();
     const sections = new Map<string, boolean>();
@@ -413,6 +443,9 @@ export async function purgeExpiredRows(
       deleteRows(expired.recordEntries, entriesStore, 'record-entry', (row) =>
         entries.get(row.id) === true || sections.get(row.sectionId) === true,
       );
+      deleteRows(expired.anniversaries, anniversariesStore, 'anniversary', (row) =>
+        plain.get(`${STORE_ANNIVERSARIES}:${row.id}`) === true,
+      );
     };
 
     const queueCheck = (
@@ -450,6 +483,9 @@ export async function purgeExpiredRows(
     }
     for (const row of expired.recordEntries) {
       queueCheck(entriesStore, row.id, entries);
+    }
+    for (const row of expired.anniversaries) {
+      queueCheck(anniversariesStore, row.id, plain, `${STORE_ANNIVERSARIES}:${row.id}`);
     }
   });
 

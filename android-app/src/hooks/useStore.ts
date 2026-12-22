@@ -6,6 +6,7 @@ import {
   putMany,
   putRecord,
   runTx,
+  STORE_ANNIVERSARIES,
   STORE_MEMOS,
   STORE_MOMENTS,
   STORE_RECORD_ENTRIES,
@@ -13,6 +14,7 @@ import {
   STORE_SCHEDULES,
 } from '../lib/db';
 import {
+  normalizeAnniversary,
   normalizeMemo,
   normalizeMoment,
   normalizeRecordEntry,
@@ -28,7 +30,7 @@ import {
   trashEntryKey,
 } from '../lib/trash';
 import type { TrashEntry } from '../lib/trash';
-import type { Memo, Moment, RecordEntry, RecordSection, Schedule } from '../types';
+import type { Anniversary, Memo, Moment, RecordEntry, RecordSection, Schedule } from '../types';
 
 interface Tracked {
   id: string;
@@ -41,6 +43,7 @@ const ALL_STORES = [
   STORE_MOMENTS,
   STORE_RECORD_SECTIONS,
   STORE_RECORD_ENTRIES,
+  STORE_ANNIVERSARIES,
 ] as const;
 
 interface AppCollectionState {
@@ -49,6 +52,7 @@ interface AppCollectionState {
   moments: Moment[];
   recordSections: RecordSection[];
   recordEntries: RecordEntry[];
+  anniversaries: Anniversary[];
 }
 
 function upsertActive<T extends Tracked>(list: readonly T[], value: T): T[] {
@@ -75,6 +79,7 @@ export function useAppData() {
     moments: [],
     recordSections: [],
     recordEntries: [],
+    anniversaries: [],
   });
   const [trashEntries, setTrashEntries] = useState<TrashEntry[]>([]);
   const [ready, setReady] = useState(false);
@@ -109,6 +114,7 @@ export function useAppData() {
           moments: rows.moments.filter((item) => item.deletedAt === null),
           recordSections: rows.recordSections.filter((item) => item.deletedAt === null),
           recordEntries: rows.recordEntries.filter((item) => item.deletedAt === null),
+          anniversaries: rows.anniversaries.filter((item) => item.deletedAt === null),
         };
 
         let trash = buildTrashEntries(rows);
@@ -195,30 +201,23 @@ export function useAppData() {
   );
 
   /**
-   * 只处理确认过的记录。事务内复核状态，状态已变化的记录跳过而不是中止整批，
+   * 只处理确认过的日程。事务内复核状态，状态已变化的记录跳过而不是中止整批，
    * 避免一条误触导致整次清空失败。
    */
   const clearCompleted = useCallback(
-    async (
-      kind: 'schedules' | 'memos',
-      ids: readonly string[],
-      today: string,
-    ): Promise<{ cleared: number; skipped: number }> => {
+    async (ids: readonly string[], today: string): Promise<{ cleared: number; skipped: number }> => {
       const selected = new Set(ids);
       if (selected.size === 0) return { cleared: 0, skipped: 0 };
       const now = Date.now();
-      const storeName = kind === 'schedules' ? STORE_SCHEDULES : STORE_MEMOS;
       const clearedIds: string[] = [];
 
-      await runTx([storeName], (tx) => {
-        const store = tx.objectStore(storeName);
+      await runTx([STORE_SCHEDULES], (tx) => {
+        const store = tx.objectStore(STORE_SCHEDULES);
         for (const id of selected) {
           const req = store.get(id);
           req.onsuccess = () => {
             const row = req.result;
-            const completed = row != null && (kind === 'schedules'
-              ? isArchivedOn(normalizeSchedule(row), today)
-              : normalizeMemo(row).completedAt !== null);
+            const completed = row != null && isArchivedOn(normalizeSchedule(row), today);
             if (!completed || row.deletedAt != null) return;
             store.put({ ...row, deletedAt: now, updatedAt: now });
             clearedIds.push(id);
@@ -228,9 +227,10 @@ export function useAppData() {
 
       if (clearedIds.length > 0) {
         const cleared = new Set(clearedIds);
-        commit((prev) => kind === 'schedules'
-          ? { ...prev, schedules: prev.schedules.filter((s) => !cleared.has(s.id)) }
-          : { ...prev, memos: prev.memos.filter((m) => !cleared.has(m.id)) });
+        commit((prev) => ({
+          ...prev,
+          schedules: prev.schedules.filter((s) => !cleared.has(s.id)),
+        }));
       }
       return { cleared: clearedIds.length, skipped: selected.size - clearedIds.length };
     },
@@ -320,12 +320,35 @@ export function useAppData() {
     [commit],
   );
 
+  const saveAnniversary = useCallback(
+    async (value: Anniversary) => {
+      await putRecord(STORE_ANNIVERSARIES, value);
+      commit((prev) => ({ ...prev, anniversaries: upsertActive(prev.anniversaries, value) }));
+    },
+    [commit],
+  );
+
+  const removeAnniversary = useCallback(
+    async (id: string) => {
+      const current = dataRef.current.anniversaries.find((item) => item.id === id);
+      if (!current) return;
+      const now = Date.now();
+      await putRecord(STORE_ANNIVERSARIES, { ...current, deletedAt: now, updatedAt: now });
+      commit((prev) => ({
+        ...prev,
+        anniversaries: prev.anniversaries.filter((item) => item.id !== id),
+      }));
+    },
+    [commit],
+  );
+
   return {
     schedules: data.schedules,
     memos: data.memos,
     moments: data.moments,
     recordSections: data.recordSections,
     recordEntries: data.recordEntries,
+    anniversaries: data.anniversaries,
     trashEntries,
     ready,
     loadError,
@@ -341,6 +364,8 @@ export function useAppData() {
     removeSectionWithEntries,
     saveEntry,
     removeEntry,
+    saveAnniversary,
+    removeAnniversary,
   };
 }
 
