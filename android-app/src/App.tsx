@@ -171,6 +171,11 @@ export default function App() {
   anniversariesRef.current = anniversaries;
   /** 冷启动时 IndexedDB 还没读完，先把要打开的纪念日 id 存下来，数据就绪后再弹详情 */
   const pendingAnnivIdRef = useRef<string | null>(null);
+  /** 冷启动时 IndexedDB 还没读完，先把要定位的日程 id 存下来，数据就绪后再切页高亮 */
+  const pendingScheduleIdRef = useRef<string | null>(null);
+  /** 数据是否已首读完成；放 ref 里给只注册一次的启动回调判断 */
+  const readyRef = useRef(ready);
+  readyRef.current = ready;
 
   const [sectionId, setSectionId] = useState<string | null>(null);
   const [allTab, setAllTab] = useState<'open' | 'completed'>('open');
@@ -468,6 +473,9 @@ export default function App() {
    */
   useEffect(() => {
     const openFromLaunch = (payload: LaunchIntentPayload) => {
+      // 新载荷覆盖之前还没消费的冷启动目标，避免旧日程 pending effect 反向覆盖新页面
+      pendingAnnivIdRef.current = null;
+      pendingScheduleIdRef.current = null;
       if (payload.openAnniversary) {
         setSheet(null);
         setSectionId(null);
@@ -478,7 +486,7 @@ export default function App() {
         const id = payload.anniversaryId ?? '';
         const target = anniversariesRef.current.find((item) => item.id === id);
         if (target) openSheet({ kind: 'anniversary', initial: target });
-        else pendingAnnivIdRef.current = id;
+        else if (!readyRef.current) pendingAnnivIdRef.current = id;
         return;
       }
       if (payload.openToday) {
@@ -491,14 +499,20 @@ export default function App() {
         return;
       }
       if (!payload.scheduleId) return;
+      const id = payload.scheduleId;
+      if (!readyRef.current) {
+        // 数据还没读完：先存下 id，等首读完成后再判断落到「今天」还是「全部」并高亮
+        pendingScheduleIdRef.current = id;
+        return;
+      }
       setSheet(null);
       setSectionId(null);
-      const targetView: View = launchViewRef.current(payload.scheduleId);
+      const targetView: View = launchViewRef.current(id);
       if (viewRef.current !== targetView) {
         setView(targetView);
       }
       if (mainRef.current) mainRef.current.scrollTop = 0;
-      setFlashId(payload.scheduleId);
+      setFlashId(id);
     };
     const onLaunch = (payloadJson: string) => {
       try {
@@ -530,6 +544,20 @@ export default function App() {
       setSheet({ kind: 'anniversary', initial: target });
     }
   }, [ready, anniversaries]);
+
+  // 冷启动点日程提醒：原生 payload 可能先于 IndexedDB 首读到达，
+  // 等数据就绪后再按 id 判断目标视图并高亮，避免非「今天」的日程落错页或高亮被提前清掉
+  useEffect(() => {
+    const id = pendingScheduleIdRef.current;
+    if (id === null || !ready) return;
+    pendingScheduleIdRef.current = null;
+    setSheet(null);
+    setSectionId(null);
+    const targetView: View = launchViewRef.current(id);
+    if (viewRef.current !== targetView) setView(targetView);
+    if (mainRef.current) mainRef.current.scrollTop = 0;
+    setFlashId(id);
+  }, [ready, schedules, today]);
 
   // 高亮闪一下就好，别一直亮着
   useEffect(() => {

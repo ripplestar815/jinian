@@ -1,8 +1,10 @@
 package com.jinian.app;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -15,9 +17,11 @@ import android.webkit.WebView;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.IOException;
 import java.io.OutputStream;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 
 /**
  * 注入到网页的 window.QuickDoNative。
@@ -38,9 +42,17 @@ final class QuickDoJsBridge {
         thread.setDaemon(true);
         return thread;
     });
+    /** 提醒计划同步串行执行：连续改动按提交顺序重排闹钟 */
+    private final ExecutorService reminderExecutor = Executors.newSingleThreadExecutor((runnable) -> {
+        Thread thread = new Thread(runnable, "qd-reminder-sync");
+        thread.setDaemon(true);
+        return thread;
+    });
     private volatile String pendingPermissionCallback;
     private volatile String pendingMovingSlot;
     private volatile String pendingMovingCallback;
+    private volatile String pendingSaveItems;
+    private volatile String pendingSaveCallback;
 
     QuickDoJsBridge(Activity activity, WebView webView) {
         this.activity = activity;
@@ -58,7 +70,7 @@ final class QuickDoJsBridge {
     /** 网页调用：QuickDoNative.setReminders(planJson, callbackId) */
     @JavascriptInterface
     public void setReminders(String planJson, String callbackId) {
-        new Thread(() -> {
+        runReminder(() -> {
             int count = -1;
             try {
                 count = ReminderScheduler.reschedule(activity, planJson);
@@ -81,13 +93,13 @@ final class QuickDoJsBridge {
             } catch (Exception e) {
                 resolve(callbackId, false, "提醒同步失败");
             }
-        }).start();
+        });
     }
 
     /** 网页调用：QuickDoNative.setWidgetSnapshot(snapshotJson, callbackId) —— 同步桌面卡片快照 */
     @JavascriptInterface
     public void setWidgetSnapshot(String snapshotJson, String callbackId) {
-        widgetExecutor.execute(() -> {
+        runWidget(() -> {
             try {
                 TodayWidgetProvider.saveSnapshot(activity, snapshotJson);
                 resolve(callbackId, true, "");
@@ -102,7 +114,7 @@ final class QuickDoJsBridge {
     /** 网页调用：QuickDoNative.setAnniversaryWidget(payloadJson, coversJson, callbackId) —— 同步纪念日卡片 */
     @JavascriptInterface
     public void setAnniversaryWidget(String payloadJson, String coversJson, String callbackId) {
-        widgetExecutor.execute(() -> {
+        runWidget(() -> {
             try {
                 AnniversaryWidgetProvider.saveSnapshot(activity, payloadJson, coversJson);
                 resolve(callbackId, true, "");
@@ -117,7 +129,7 @@ final class QuickDoJsBridge {
     /** 网页调用：QuickDoNative.getWidgetForms(callbackId) —— 读取已添加到桌面的卡片列表 */
     @JavascriptInterface
     public void getWidgetForms(String callbackId) {
-        widgetExecutor.execute(() -> {
+        runWidget(() -> {
             try {
                 resolve(callbackId, true, AnniversaryWidgetProvider.listForms(activity).toString());
             } catch (Exception e) {
@@ -129,7 +141,7 @@ final class QuickDoJsBridge {
     /** 网页调用：QuickDoNative.bindWidgetForm(formId, itemId, callbackId) —— 给某张纪念日卡片换绑 */
     @JavascriptInterface
     public void bindWidgetForm(String formId, String itemId, String callbackId) {
-        widgetExecutor.execute(() -> {
+        runWidget(() -> {
             try {
                 boolean ok = AnniversaryWidgetProvider.bind(activity, formId, itemId);
                 resolve(callbackId, ok, ok ? "" : "没有找到这张卡片，请删掉后重新添加");
@@ -142,8 +154,10 @@ final class QuickDoJsBridge {
     /** 网页调用：QuickDoNative.testReminder(callbackId) */
     @JavascriptInterface
     public void testReminder(String callbackId) {
-        boolean ok = ReminderScheduler.scheduleTest(activity);
-        resolve(callbackId, ok, ok ? "" : "测试提醒排程失败");
+        runReminder(() -> {
+            boolean ok = ReminderScheduler.scheduleTest(activity);
+            resolve(callbackId, ok, ok ? "" : "测试提醒排程失败");
+        });
     }
 
     /** 网页调用：QuickDoNative.requestNotificationPermission(callbackId) */
@@ -158,9 +172,17 @@ final class QuickDoJsBridge {
             resolve(callbackId, true, "{\"allowed\":false}");
             return;
         }
+        if (pendingPermissionCallback != null) {
+            // 上一次申请还开着系统弹窗，别覆盖回调让它干等超时
+            resolve(callbackId, true, "{\"allowed\":false}");
+            return;
+        }
         pendingPermissionCallback = callbackId;
         if (activity instanceof MainActivity) {
-            ((MainActivity) activity).requestNotificationPermissionInternal();
+            activity.runOnUiThread(
+                    () -> ((MainActivity) activity).requestNotificationPermissionInternal());
+        } else {
+            onPermissionResult(false);
         }
     }
 
@@ -168,28 +190,30 @@ final class QuickDoJsBridge {
     @JavascriptInterface
     public void openNotificationSettings(String callbackId) {
         String pkg = activity.getPackageName();
-        try {
-            Intent intent;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                        .putExtra(Settings.EXTRA_APP_PACKAGE, pkg);
-            } else {
-                intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-                        .setData(Uri.fromParts("package", pkg, null));
-            }
-            activity.startActivity(intent);
-            resolve(callbackId, true, "");
-        } catch (Exception e) {
-            // 个别定制系统没有通知设置页，降级到应用详情
+        activity.runOnUiThread(() -> {
             try {
-                Intent fallback = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-                        .setData(Uri.fromParts("package", pkg, null));
-                activity.startActivity(fallback);
+                Intent intent;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, pkg);
+                } else {
+                    intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                            .setData(Uri.fromParts("package", pkg, null));
+                }
+                activity.startActivity(intent);
                 resolve(callbackId, true, "");
-            } catch (Exception ignored) {
-                resolve(callbackId, false, "打不开系统通知设置");
+            } catch (Exception e) {
+                // 个别定制系统没有通知设置页，降级到应用详情
+                try {
+                    Intent fallback = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                            .setData(Uri.fromParts("package", pkg, null));
+                    activity.startActivity(fallback);
+                    resolve(callbackId, true, "");
+                } catch (Exception ignored) {
+                    resolve(callbackId, false, "打不开系统通知设置");
+                }
             }
-        }
+        });
     }
 
     /** 网页调用：QuickDoNative.takeLaunchIntent(callbackId) */
@@ -201,6 +225,42 @@ final class QuickDoJsBridge {
     /** 网页调用：QuickDoNative.savePhotos(itemsJson, callbackId) —— 存进系统相册 */
     @JavascriptInterface
     public void savePhotos(String itemsJson, String callbackId) {
+        if (Build.VERSION.SDK_INT < 29
+                && activity.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                != PackageManager.PERMISSION_GRANTED) {
+            // Android 8/9 写公共相册需要运行时存储权限；先申请，授权后再继续保存
+            if (!(activity instanceof MainActivity)) {
+                resolve(callbackId, false, "没有存储权限，无法保存到相册");
+                return;
+            }
+            if (pendingSaveCallback != null) {
+                resolve(callbackId, false, "正在申请存储权限，请稍候再试");
+                return;
+            }
+            pendingSaveItems = itemsJson;
+            pendingSaveCallback = callbackId;
+            activity.runOnUiThread(
+                    () -> ((MainActivity) activity).requestLegacyStoragePermissionInternal());
+            return;
+        }
+        savePhotosInternal(itemsJson, callbackId);
+    }
+
+    /** MainActivity 转发：Android 8/9 存储权限申请结果 */
+    void onLegacyStorageResult(boolean granted) {
+        String itemsJson = pendingSaveItems;
+        String callbackId = pendingSaveCallback;
+        pendingSaveItems = null;
+        pendingSaveCallback = null;
+        if (callbackId == null) return;
+        if (!granted) {
+            resolve(callbackId, false, "没有存储权限，无法保存到相册，请在系统设置里允许后再试");
+            return;
+        }
+        savePhotosInternal(itemsJson == null ? "[]" : itemsJson, callbackId);
+    }
+
+    private void savePhotosInternal(String itemsJson, String callbackId) {
         new Thread(() -> {
             int saved = 0;
             try {
@@ -314,11 +374,11 @@ final class QuickDoJsBridge {
             }
             uri = activity.getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
             if (uri == null) return false;
-            OutputStream out = activity.getContentResolver().openOutputStream(uri);
-            if (out == null) return false;
-            out.write(bytes);
-            out.flush();
-            out.close();
+            try (OutputStream out = activity.getContentResolver().openOutputStream(uri)) {
+                if (out == null) throw new IOException("无法打开相册输出流");
+                out.write(bytes);
+                out.flush();
+            }
             if (Build.VERSION.SDK_INT >= 29) {
                 ContentValues done = new ContentValues();
                 done.put(MediaStore.Images.Media.IS_PENDING, 0);
@@ -345,10 +405,51 @@ final class QuickDoJsBridge {
         }
     }
 
-    /** 热启动：把「点通知要看的日程」推给已经加载好的页面 */
+    /**
+     * 热启动：把「点通知要看的日程」推给已经加载好的页面。
+     * 页面还没注册 __qdLaunch 时脚本返回 pending，暂存载荷留给页面启动后 take 取走。
+     */
     void pushLaunch(String payloadJson) {
-        String script = "window.__qdLaunch&&window.__qdLaunch(" + JSONObject.quote(payloadJson) + ")";
-        evaluate(script);
+        if (payloadJson == null || webView == null) return;
+        String script = "(function(){try{if(typeof window.__qdLaunch==='function'){"
+                + "window.__qdLaunch(" + JSONObject.quote(payloadJson) + ");return 'ok';}"
+                + "}catch(e){}return 'pending';})()";
+        webView.post(() -> {
+            try {
+                webView.evaluateJavascript(script, value -> {
+                    if (value != null && value.contains("\"ok\"")) {
+                        MainActivity.consumePendingLaunch(payloadJson);
+                    }
+                });
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    /** Activity 销毁时关掉后台线程池，别让重建残留空闲线程 */
+    void shutdown() {
+        pendingPermissionCallback = null;
+        pendingMovingCallback = null;
+        pendingMovingSlot = null;
+        pendingSaveCallback = null;
+        pendingSaveItems = null;
+        widgetExecutor.shutdown();
+        reminderExecutor.shutdown();
+    }
+
+    /** Activity 销毁过程中 JS 仍可能回调；线程池已关闭时安静丢弃即可 */
+    private void runWidget(Runnable task) {
+        try {
+            widgetExecutor.execute(task);
+        } catch (RejectedExecutionException ignored) {
+        }
+    }
+
+    private void runReminder(Runnable task) {
+        try {
+            reminderExecutor.execute(task);
+        } catch (RejectedExecutionException ignored) {
+        }
     }
 
     private void resolve(String callbackId, boolean ok, String message) {

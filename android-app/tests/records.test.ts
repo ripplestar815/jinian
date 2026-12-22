@@ -115,7 +115,7 @@ const entry = (overrides: Partial<RecordEntry> = {}): RecordEntry => ({
     recordEntries: [entry({ photos: ['data:image/jpeg;base64,AAA'] })],
     anniversaries: [],
     deviceId: 'dev-1',
-    deviceName: '鸿蒙手机',
+    deviceName: '安卓手机',
   });
   check('备份版本升到 v3', payload.version, BACKUP_VERSION);
   check('备份带分区', payload.recordSections.length, 1);

@@ -4,8 +4,6 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 
-import java.util.Calendar;
-
 /**
  * 闹钟到点：弹通知；每天打卡类提醒顺手把下一次也排上。
  */
@@ -21,17 +19,10 @@ public class ReminderReceiver extends BroadcastReceiver {
         boolean daily = intent.getBooleanExtra(ReminderScheduler.EXTRA_WEEKLY, false);
         long until = intent.getLongExtra(ReminderScheduler.EXTRA_UNTIL, 0L);
         boolean anniversary = intent.getBooleanExtra(ReminderScheduler.EXTRA_ANNIVERSARY, false);
+        int hour = intent.getIntExtra(ReminderScheduler.EXTRA_HOUR, -1);
+        int minute = intent.getIntExtra(ReminderScheduler.EXTRA_MINUTE, -1);
 
-        ReminderScheduler.postNotification(context, scheduleId, title, content, at, anniversary);
-
-        if (daily) {
-            Calendar next = Calendar.getInstance();
-            next.setTimeInMillis(at);
-            next.add(Calendar.DAY_OF_MONTH, 1);
-            long nextAt = next.getTimeInMillis();
-            if (until <= 0L || nextAt <= until) {
-                ReminderScheduler.scheduleOne(context, scheduleId, title, content, nextAt, true, until, anniversary);
-            }
-        }
+        ReminderScheduler.onAlarm(context, scheduleId, title, content, at, daily, until,
+                anniversary, hour, minute);
     }
 }

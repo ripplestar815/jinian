@@ -16,6 +16,7 @@ import type { CompletionMode, Priority, Schedule } from '../types';
 import { useNotifyPrefs } from '../lib/notify-prefs';
 import { newId } from '../lib/id';
 import { isNativePlatform } from '../lib/platform/env';
+import { notificationSettingsPath } from '../lib/device';
 import { describeReminder, reminderSlotOf } from '../lib/reminders';
 import { TimePicker } from './TimePicker';
 import { DatePicker } from './DatePicker';
@@ -238,7 +239,7 @@ export function ScheduleSheet({
     try {
       const allowed = await onRequestPermission();
       setReminderPermissionError(
-        allowed ? null : '系统通知没开，到点不会弹。去「设置 → 通知和状态栏 → 记念」里打开。',
+        allowed ? null : `系统通知没开，到点不会弹。去「${notificationSettingsPath()}」里打开。`,
       );
     } catch {
       setReminderPermissionError('申请通知权限失败，可在设置页重试。');

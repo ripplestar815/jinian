@@ -450,7 +450,7 @@ export async function previewRestore(payload: BackupPayload): Promise<RestorePre
   return preview;
 }
 
-/** 真正写入：五张表一个事务，仅落盘变化行；可传入预演阶段已算好的 plan 避免二次扫库 */
+/** 真正写入：六张表一个事务，仅落盘变化行；可传入预演阶段已算好的 plan 避免二次扫库 */
 export async function applyRestore(
   payload: BackupPayload,
   precomputed?: RestorePlan,
