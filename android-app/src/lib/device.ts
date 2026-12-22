@@ -1,5 +1,5 @@
 import { getMeta, setMeta } from './db.ts';
-import { isNativePlatform } from './platform/env';
+import { isNativePlatform, platform } from './platform/env';
 
 const DEVICE_KEY = 'deviceId';
 
@@ -17,5 +17,6 @@ export async function getDeviceId(): Promise<string> {
 }
 
 export function getDeviceName(): string {
-  return isNativePlatform() ? '鸿蒙手机' : '网页';
+  if (!isNativePlatform()) return '网页';
+  return platform === 'android' ? '安卓手机' : '鸿蒙手机';
 }

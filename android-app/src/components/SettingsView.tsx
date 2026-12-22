@@ -10,6 +10,7 @@ import type { CropTarget } from './BackgroundCropper';
 import { PrivacyPolicyText } from './PrivacyPolicyText';
 import { useTheme } from '../lib/theme';
 import type { ThemePreference } from '../lib/theme';
+import { DB_VERSION } from '../lib/db';
 import {
   FONT_SCALE_MAX,
   FONT_SCALE_MIN,
@@ -413,7 +414,7 @@ export function SettingsView({
           </div>
           <div className="settings-block">
             <p className="settings-hint">
-              添加「记念 · 今日待办」桌面卡片后，会只读展示今天的待办；小号卡片显示前两条，宽卡显示前四条。点击卡片进入今天页。
+              添加「今日待办」桌面卡片后，会只读展示今天的待办；小号卡片显示前两条，宽卡显示前四条。点击卡片进入今天页。
             </p>
           </div>
           <div className="settings-block">
@@ -423,31 +424,35 @@ export function SettingsView({
                 {anniversaryCards.length > 0 ? `${anniversaryCards.length} 张` : '未添加'}
               </span>
             </div>
-            {anniversaryCards.map((card, index) => {
-              const bound = anniversaryItems.some((item) => item.id === card.itemId);
-              return (
-                <div className="settings-row" key={card.formId}>
-                  <span>卡片 {index + 1}</span>
-                  <select
-                    className="widget-bind-select"
-                    value={bound ? card.itemId : ''}
-                    aria-label={`卡片 ${index + 1} 显示的纪念日`}
-                    onChange={(event) => onBindAnniversaryCard(card.formId, event.target.value)}
-                  >
-                    {!bound ? <option value="">选择纪念日</option> : null}
-                    {anniversaryItems.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.title}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              );
-            })}
+            {anniversaryCards.length > 0 && anniversaryItems.length > 0
+              ? anniversaryCards.map((card, index) => {
+                  const bound = anniversaryItems.some((item) => item.id === card.itemId);
+                  return (
+                    <div className="settings-row" key={card.formId}>
+                      <span>卡片 {index + 1}</span>
+                      <select
+                        className="widget-bind-select"
+                        value={bound ? card.itemId : ''}
+                        aria-label={`卡片 ${index + 1} 显示的纪念日`}
+                        onChange={(event) => onBindAnniversaryCard(card.formId, event.target.value)}
+                      >
+                        {!bound ? <option value="">选择纪念日</option> : null}
+                        {anniversaryItems.map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {item.title}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  );
+                })
+              : null}
             <p className="settings-hint">
               {anniversaryCards.length > 0
-                ? '每张纪念日卡片可以单独指定显示哪一条，换绑后桌面立即更新；点击卡片直接打开对应纪念日。'
-                : '在桌面添加「记念 · 纪念日」卡片后，可在这里为每张卡片指定显示哪一条纪念日。'}
+                ? anniversaryItems.length > 0
+                  ? '每张纪念日卡片可以单独指定显示哪一条，换绑后桌面立即更新；点击卡片直接打开对应纪念日。'
+                  : '还没有纪念日，先在「纪念」页新建一条，卡片会自动显示第一条并可以在这里换绑。'
+                : '在桌面添加「纪念日」卡片后，可在这里为每张卡片指定显示哪一条纪念日。'}
             </p>
           </div>
         </section>
@@ -1013,7 +1018,7 @@ export function SettingsView({
           </div>
           <div className="settings-row">
             <span>存储</span>
-            <span className="settings-value">IndexedDB · schema v5</span>
+            <span className="settings-value">IndexedDB · schema v{DB_VERSION}</span>
           </div>
           <div className="settings-row">
             <span>同步</span>
