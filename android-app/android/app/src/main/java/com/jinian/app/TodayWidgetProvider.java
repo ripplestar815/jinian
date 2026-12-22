@@ -139,7 +139,6 @@ public class TodayWidgetProvider extends AppWidgetProvider {
             return views;
         }
 
-        boolean hidden = snapshot.optBoolean("hidden", false);
         int pendingCount = Math.max(0, snapshot.optInt("pendingCount", 0));
         int completedToday = Math.max(0, snapshot.optInt("completedToday", 0));
         String date = snapshot.optString("date", "");
@@ -153,7 +152,7 @@ public class TodayWidgetProvider extends AppWidgetProvider {
         JSONArray items = snapshot.optJSONArray("items");
         if (items == null) items = new JSONArray();
         int limit = Math.min(MAX_ITEMS, itemRowIds.length);
-        int shown = hidden ? 0 : Math.min(limit, items.length());
+        int shown = Math.min(limit, items.length());
         boolean stale = !isToday(date);
 
         StringBuilder countsText = new StringBuilder();
@@ -166,10 +165,10 @@ public class TodayWidgetProvider extends AppWidgetProvider {
         views.setTextViewText(R.id.widget_counts, countsText.toString());
         views.setViewVisibility(R.id.widget_counts, View.VISIBLE);
 
-        if (hidden || shown == 0) {
+        if (shown == 0) {
             views.setViewVisibility(R.id.widget_items, View.GONE);
             views.setViewVisibility(R.id.widget_placeholder, View.VISIBLE);
-            views.setTextViewText(R.id.widget_placeholder, hidden ? "内容已隐藏" : "今天没有待办");
+            views.setTextViewText(R.id.widget_placeholder, "今天没有待办");
         } else {
             views.setViewVisibility(R.id.widget_items, View.VISIBLE);
             views.setViewVisibility(R.id.widget_placeholder, View.GONE);
@@ -244,12 +243,10 @@ public class TodayWidgetProvider extends AppWidgetProvider {
             throw new IllegalArgumentException("桌面卡片数据过大");
         }
         JSONObject value = new JSONObject(raw);
-        Object hiddenRaw = value.opt("hidden");
         if (value.optInt("version", 0) != 1
                 || !(value.opt("date") instanceof String)
                 || !(value.opt("dateLabel") instanceof String)
                 || !(value.opt("weekday") instanceof String)
-                || !(hiddenRaw instanceof Boolean)
                 || !(value.opt("pendingCount") instanceof Number)
                 || !(value.opt("completedToday") instanceof Number)
                 || !(value.opt("items") instanceof JSONArray)) {
@@ -283,7 +280,6 @@ public class TodayWidgetProvider extends AppWidgetProvider {
         normalized.put("themePreference",
                 "system".equals(themePreference) || "light".equals(themePreference) || "dark".equals(themePreference)
                         ? themePreference : "");
-        normalized.put("hidden", ((Boolean) hiddenRaw).booleanValue());
         normalized.put("pendingCount", Math.max(0, value.optInt("pendingCount", 0)));
         normalized.put("completedToday", Math.max(0, value.optInt("completedToday", 0)));
         normalized.put("items", cleanItems);

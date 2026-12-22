@@ -67,7 +67,7 @@ const NOW = new Date(2026, 11, 14, 9, 30).getTime();
       completedDays: ['2026-12-13'],
     }),
   ];
-  const snapshot = buildWidgetSnapshot(rows, TODAY, { hidden: false, now: NOW });
+  const snapshot = buildWidgetSnapshot(rows, TODAY, { now: NOW });
   check('版本', snapshot.version, 1);
   check('日期文案', snapshot.dateLabel, '12 月 14 日');
   check('星期', snapshot.weekday, '周一');
@@ -80,7 +80,7 @@ const NOW = new Date(2026, 11, 14, 9, 30).getTime();
   const dueToday = buildWidgetSnapshot(
     [schedule({ id: 'due', title: '今天到期', priority: 5 })],
     TODAY,
-    { hidden: false, now: NOW },
+    { now: NOW },
   );
   check('今天到期按提升后的 8 级取色', dueToday.items[0].color, '#9a4d0c');
   check('单次日程文案', snapshot.items[0].meta, '还剩 2 天');
@@ -91,13 +91,13 @@ const NOW = new Date(2026, 11, 14, 9, 30).getTime();
   check('默认浅色主题', snapshot.theme, 'light');
   check(
     '深色主题跟随应用',
-    buildWidgetSnapshot(rows, TODAY, { hidden: false, theme: 'dark', now: NOW }).theme,
+    buildWidgetSnapshot(rows, TODAY, { theme: 'dark', now: NOW }).theme,
     'dark',
   );
   check('默认主题偏好为跟随系统', snapshot.themePreference, 'system');
   check(
     '主题偏好随参数下发',
-    buildWidgetSnapshot(rows, TODAY, { hidden: false, theme: 'dark', themePreference: 'dark', now: NOW })
+    buildWidgetSnapshot(rows, TODAY, { theme: 'dark', themePreference: 'dark', now: NOW })
       .themePreference,
     'dark',
   );
@@ -107,29 +107,24 @@ const NOW = new Date(2026, 11, 14, 9, 30).getTime();
   const many: Schedule[] = Array.from({ length: 6 }, (_, index) =>
     schedule({ id: `m${index}`, title: `任务 ${index}`, priority: (index + 1) as Schedule['priority'] }),
   );
-  const full = buildWidgetSnapshot(many, TODAY, { hidden: false, now: NOW });
+  const full = buildWidgetSnapshot(many, TODAY, { now: NOW });
   check('最多下发 4 条', full.items.length, WIDGET_ITEM_LIMIT);
   check('待办总数仍是全部', full.pendingCount, 6);
 
-  const hidden = buildWidgetSnapshot(many, TODAY, { hidden: true, now: NOW });
-  check('隐藏内容不携带标题', hidden.items, []);
-  check('隐藏内容保留数量', hidden.pendingCount, 6);
-  check('隐藏标记', hidden.hidden, true);
 }
 
 {
-  const empty = buildWidgetSnapshot([], TODAY, { hidden: false, now: NOW });
+  const empty = buildWidgetSnapshot([], TODAY, { now: NOW });
   check('空列表待办数为 0', [empty.pendingCount, empty.items.length, empty.completedToday], [0, 0, 0]);
 
   const longTitle = buildWidgetSnapshot(
     [schedule({ title: '很长的标题'.repeat(20) })],
     TODAY,
-    { hidden: false, now: NOW },
+    { now: NOW },
   );
   check('标题截断到 60 字', longTitle.items[0].title.length, 60);
 
   const noTitle = buildWidgetSnapshot([schedule({ title: '   ' })], TODAY, {
-    hidden: false,
     now: NOW,
   });
   check('空标题兜底', noTitle.items[0].title, '未命名日程');

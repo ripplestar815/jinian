@@ -66,7 +66,7 @@ export function useTheme() {
   const [system, setSystem] = useState<ThemeMode>(() => systemMode());
 
   // 系统主题变化（只在「跟随系统」时影响实际显示）
-  // 进程被冻结期间可能收不到 change 事件，回前台时补读一次，保证界面与卡片快照不过期
+  // 应用切到后台时 WebView 可能收不到 change 事件，回前台补读一次，保证界面与卡片快照不过期
   useEffect(() => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const onChange = () => setSystem(mq.matches ? 'dark' : 'light');

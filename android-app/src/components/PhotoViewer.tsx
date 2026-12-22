@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { isNativePlatform } from '../lib/platform/env';
 import { saveOnePhoto } from '../lib/photo-save';
 
@@ -20,11 +21,16 @@ export function PhotoViewer({ src, name, onClose }: Props) {
   const native = isNativePlatform();
 
   useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose();
     };
     document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = prevOverflow;
+    };
   }, [onClose]);
 
   async function handleSave(event: React.MouseEvent<HTMLButtonElement>) {
@@ -43,7 +49,9 @@ export function PhotoViewer({ src, name, onClose }: Props) {
     }
   }
 
-  return (
+  // 挂到 body：调用方可能在带 transform 的容器里（.view / .sheet 的入场动画会留下
+  // transform），那里面的 position: fixed 会以容器为包含块，遮罩就跟着页面一起滚了
+  return createPortal(
     <div
       className="moment-zoom photo-viewer"
       role="dialog"
@@ -51,7 +59,9 @@ export function PhotoViewer({ src, name, onClose }: Props) {
       aria-label="看大图"
       onClick={onClose}
     >
-      <img src={src} alt="照片" />
+      <div className="photo-viewer-stage">
+        <img src={src} alt="照片" />
+      </div>
       <button type="button" className="moment-zoom-close" onClick={onClose} aria-label="关闭">
         ✕
       </button>
@@ -61,6 +71,7 @@ export function PhotoViewer({ src, name, onClose }: Props) {
         </button>
         {msg ? <p className="photo-viewer-msg">{msg}</p> : null}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

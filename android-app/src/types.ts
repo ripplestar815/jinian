@@ -66,6 +66,33 @@ export interface Memo extends Tracked {
   completedAt: number | null;
 }
 
+/** until：倒数（距离目标日还有多久）；since：纪念（从起始日已经多久） */
+export type AnniversaryMode = 'until' | 'since';
+
+/** 封面：preset 用打包的生成图，photo 用自己的照片；null 表示没指定，按标题自动取一张 */
+export interface AnniversaryCover {
+  kind: 'preset' | 'photo';
+  /** preset 时是封面编号（cover-01…）；photo 时是压缩后的 JPEG data URL */
+  value: string;
+}
+
+export interface Anniversary extends Tracked {
+  id: string;
+  title: string;
+  /** 自然日 YYYY-MM-DD：倒数模式是目标日，纪念模式是起始日 */
+  date: string;
+  mode: AnniversaryMode;
+  /** 每年重复：生日、周年这类每年都过的日期；只对倒数模式有意义 */
+  yearly: boolean;
+  /** 一句话备注，可为空 */
+  note: string;
+  /** 置顶：列表排最前，也是桌面卡片默认绑定的那个 */
+  pinned: boolean;
+  cover: AnniversaryCover | null;
+  /** 到点提醒；默认关闭，只对倒数模式生效 */
+  reminder: ReminderConfig;
+}
+
 /** 记录分区：头发长度、健身成果这类长期跟踪的主题 */
 export interface RecordSection extends Tracked {
   id: string;

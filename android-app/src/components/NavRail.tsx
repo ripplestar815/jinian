@@ -19,7 +19,7 @@ export function NavRail({ view, onChange, onNew }: Props) {
         type="button"
         className="nav-rail-new"
         onClick={onNew}
-        aria-label="新建日程、备忘或随感"
+        aria-label="新建日程、纪念日或随感"
       >
         <PlusIcon className="nav-rail-new-icon" />
         <span>新建</span>

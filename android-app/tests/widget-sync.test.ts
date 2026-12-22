@@ -38,8 +38,8 @@ function schedule(overrides: Partial<Schedule> = {}): Schedule {
 const TODAY = '2026-12-14';
 const NOW = new Date(2026, 11, 14, 9, 30).getTime();
 
-function snapshotOf(title: string, now = NOW, hidden = false): WidgetSnapshot {
-  return buildWidgetSnapshot([schedule({ title })], TODAY, { hidden, now });
+function snapshotOf(title: string, now = NOW): WidgetSnapshot {
+  return buildWidgetSnapshot([schedule({ title })], TODAY, { now });
 }
 
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -49,12 +49,10 @@ async function main() {
     const base = snapshotOf('交报告');
     const later = snapshotOf('交报告', NOW + 5000);
     check('内容相同但生成时间不同，签名一致', widgetSnapshotSignature(base), widgetSnapshotSignature(later));
-    check('隐藏开关变化会改变签名', widgetSnapshotSignature(base) !== widgetSnapshotSignature(snapshotOf('交报告', NOW, true)), true);
     check('标题变化会改变签名', widgetSnapshotSignature(base) !== widgetSnapshotSignature(snapshotOf('洗车')), true);
-    const tomorrow = buildWidgetSnapshot([schedule()], '2026-12-15', { hidden: false, now: NOW });
+    const tomorrow = buildWidgetSnapshot([schedule()], '2026-12-15', { now: NOW });
     check('跨天会改变签名', widgetSnapshotSignature(base) !== widgetSnapshotSignature(tomorrow), true);
     const forced = buildWidgetSnapshot([schedule()], TODAY, {
-      hidden: false,
       themePreference: 'light',
       now: NOW,
     });

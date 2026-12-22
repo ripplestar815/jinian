@@ -65,7 +65,7 @@ export function TrashSheet({ onClose, onChanged }: Props) {
               <span className="sec-name">已删除</span>
             </h2>
             <p className="settings-hint">
-              删掉的日程、备忘、随感、记录分区和记录会在这里保留 {TRASH_TTL_DAYS} 天，到期自动清掉。
+              删掉的日程、纪念日、便签、随感、记录分区和记录会在这里保留 {TRASH_TTL_DAYS} 天，到期自动清掉。
               恢复分区会连同它下面的记录一起回来。
             </p>
 

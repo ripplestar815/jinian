@@ -58,12 +58,11 @@ export function PlusIcon({ className }: IconProps) {
   );
 }
 
-export function MemoIcon({ className }: IconProps) {
+/** 纪念：一颗手绘的心，纪念日 / 倒计时 */
+export function AnniversaryIcon({ className }: IconProps) {
   return (
     <HandSvg className={className}>
-      <path d="M6.1 4.6 15.3 4.3 19 8.1 18.8 19.3 6.3 19.6Z" />
-      <path d="M15.1 4.5 15 8.3 18.8 8.2" />
-      <path d="M8.6 12.2 15.9 12M8.7 15.6 13.7 15.5" />
+      <path d="M12 19.3C7.7 16 4.7 13.3 4.7 9.8 4.7 7.5 6.5 5.9 8.6 5.9c1.4 0 2.7.8 3.4 2 .7-1.2 2-2 3.4-2 2.1 0 3.9 1.6 3.9 3.9 0 3.5-3 6.2-7.3 9.5Z" />
     </HandSvg>
   );
 }

@@ -50,7 +50,7 @@ interface ReminderSyncView {
 interface Props {
   counts: {
     schedules: number;
-    memos: number;
+    anniversaries: number;
     moments: number;
     sections: number;
     entries: number;
@@ -71,9 +71,11 @@ interface Props {
   plannedReminders: number | null;
   /** 当前环境是否支持桌面卡片（只有 App 里有） */
   widgetSupported: boolean;
-  /** 桌面卡片是否只显示数量、隐藏待办标题 */
-  widgetHidden: boolean;
-  onChangeWidgetHidden: (hidden: boolean) => void;
+  /** 已添加到桌面的纪念日卡片 */
+  anniversaryCards: Array<{ formId: string; dimension: string; itemId: string }>;
+  /** 可绑定的纪念日（已排序，置顶在最前） */
+  anniversaryItems: Array<{ id: string; title: string }>;
+  onBindAnniversaryCard: (formId: string, itemId: string) => void;
   /** 平板：横屏和竖屏各裁一张背景；手机仍是一张 */
   dualWallpaper: boolean;
   onChangeNotifyEnabled: (next: boolean) => void;
@@ -101,8 +103,9 @@ export function SettingsView({
   notifyTime,
   plannedReminders,
   widgetSupported,
-  widgetHidden,
-  onChangeWidgetHidden,
+  anniversaryCards,
+  anniversaryItems,
+  onBindAnniversaryCard,
   dualWallpaper,
   onChangeNotifyEnabled,
   onChangeNotifyTime,
@@ -122,6 +125,10 @@ export function SettingsView({
   const [bgCropSrc, setBgCropSrc] = useState<string | null>(null);
   const [bgError, setBgError] = useState<string | null>(null);
   const [dynamicOn, setDynamicOn] = useState(() => isDynamicWallpaperActive());
+  /** 背景区里的两个子页：静态图片 / 动态照片 */
+  const [bgTab, setBgTab] = useState<'image' | 'dynamic'>(() =>
+    isDynamicWallpaperActive() ? 'dynamic' : 'image',
+  );
   const [dynamicSet, setDynamicSet] = useState<DynamicWallpaperSet | null>(null);
   const [dynamicTuning, setDynamicTuning] = useState(() => readDynamicTuning());
   const [dynamicBusy, setDynamicBusy] = useState(false);
@@ -163,7 +170,6 @@ export function SettingsView({
       window.removeEventListener('quick-do:dynamic-bg', sync);
     };
   }, []);
-
   /** 连点版本号 7 次才露出调试用的「发测试提醒」，正常界面/截图里看不到 */
   const versionTaps = useRef(0);
   const [debugMode, setDebugMode] = useState(false);
@@ -403,36 +409,45 @@ export function SettingsView({
         <section className="zone">
           <div className="zone-head">
             <span className="zone-name">桌面卡片</span>
-            <span className="zone-note">只读今日待办</span>
+            <span className="zone-note">今日待办 · 纪念日</span>
+          </div>
+          <div className="settings-block">
+            <p className="settings-hint">
+              添加「记念 · 今日待办」桌面卡片后，会只读展示今天的待办；小号卡片显示前两条，宽卡显示前四条。点击卡片进入今天页。
+            </p>
           </div>
           <div className="settings-block">
             <div className="settings-row">
-              <span>卡片内容</span>
+              <span>纪念日卡片</span>
               <span className="settings-value">
-                {widgetHidden ? '仅显示数量' : '显示待办标题'}
+                {anniversaryCards.length > 0 ? `${anniversaryCards.length} 张` : '未添加'}
               </span>
             </div>
-            <div className="settings-chips" role="group" aria-label="桌面卡片内容显示">
-              <button
-                type="button"
-                className="chip"
-                aria-pressed={!widgetHidden}
-                onClick={() => onChangeWidgetHidden(false)}
-              >
-                显示标题
-              </button>
-              <button
-                type="button"
-                className="chip"
-                aria-pressed={widgetHidden}
-                onClick={() => onChangeWidgetHidden(true)}
-              >
-                隐藏标题
-              </button>
-            </div>
+            {anniversaryCards.map((card, index) => {
+              const bound = anniversaryItems.some((item) => item.id === card.itemId);
+              return (
+                <div className="settings-row" key={card.formId}>
+                  <span>卡片 {index + 1}</span>
+                  <select
+                    className="widget-bind-select"
+                    value={bound ? card.itemId : ''}
+                    aria-label={`卡片 ${index + 1} 显示的纪念日`}
+                    onChange={(event) => onBindAnniversaryCard(card.formId, event.target.value)}
+                  >
+                    {!bound ? <option value="">选择纪念日</option> : null}
+                    {anniversaryItems.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              );
+            })}
             <p className="settings-hint">
-              添加「记念 · 今日待办」桌面卡片后，会只读展示今天的待办；小号卡片显示前两条，宽卡显示前四条。
-              点击卡片进入今天页；隐藏标题时只显示数量，不把待办内容交给卡片。
+              {anniversaryCards.length > 0
+                ? '每张纪念日卡片可以单独指定显示哪一条，换绑后桌面立即更新；点击卡片直接打开对应纪念日。'
+                : '在桌面添加「记念 · 纪念日」卡片后，可在这里为每张卡片指定显示哪一条纪念日。'}
             </p>
           </div>
         </section>
@@ -441,71 +456,156 @@ export function SettingsView({
       <section className="zone">
         <div className="zone-head">
           <span className="zone-name">背景</span>
-          <span className="zone-note">{image || wide ? '自定义图片' : '默认点阵纸'}</span>
+          <span className="zone-note">
+            {dynamicOn ? '动态照片' : image || wide ? '自定义图片' : '默认点阵纸'}
+          </span>
         </div>
         <div className="settings-block">
-          {dualWallpaper ? (
+          {supportsDynamicWallpaper() ? (
+            <div className="settings-chips" role="tablist" aria-label="背景类型">
+              <button
+                type="button"
+                className="chip"
+                role="tab"
+                aria-selected={bgTab === 'image'}
+                aria-pressed={bgTab === 'image'}
+                onClick={() => setBgTab('image')}
+              >
+                图片
+              </button>
+              <button
+                type="button"
+                className="chip"
+                role="tab"
+                aria-selected={bgTab === 'dynamic'}
+                aria-pressed={bgTab === 'dynamic'}
+                onClick={() => setBgTab('dynamic')}
+              >
+                动态照片
+              </button>
+            </div>
+          ) : null}
+
+          {!supportsDynamicWallpaper() || bgTab === 'image' ? (
             <>
-              <div className="bg-slots">
-                <section className="bg-slot">
-                  <div className="bg-slot-head">
-                    <span className="bg-slot-name">横屏</span>
-                    <button
-                      type="button"
-                      className="chip"
-                      onClick={() => pickBackground('wide')}
-                    >
-                      {wide ? '更换' : '选择图片'}
-                    </button>
-                  </div>
-                  {wide ? (
-                    <div className="bg-preview bg-preview-wide">
-                      <img src={wide} alt="横屏背景预览" />
-                      <span className="bg-preview-veil" aria-hidden="true" />
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      className="bg-slot-empty"
-                      onClick={() => pickBackground('wide')}
-                    >
-                      未设置
-                    </button>
-                  )}
-                  {!wide && image ? <p className="settings-hint">暂用竖屏那张</p> : null}
-                </section>
-
-                <section className="bg-slot">
-                  <div className="bg-slot-head">
-                    <span className="bg-slot-name">竖屏</span>
-                    <button
-                      type="button"
-                      className="chip"
-                      onClick={() => pickBackground('tall')}
-                    >
-                      {image ? '更换' : '选择图片'}
-                    </button>
-                  </div>
-                  {image ? (
-                    <div className="bg-preview bg-preview-tall">
-                      <img src={image} alt="竖屏背景预览" />
-                      <span className="bg-preview-veil" aria-hidden="true" />
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      className="bg-slot-empty"
-                      onClick={() => pickBackground('tall')}
-                    >
-                      未设置
-                    </button>
-                  )}
-                  {!image && wide ? <p className="settings-hint">暂用横屏那张</p> : null}
-                </section>
-              </div>
-
-              {image || wide ? (
+              {dynamicOn ? (
+                <p className="settings-hint">
+                  动态照片正在使用，会覆盖这里的图片；可在「动态照片」里移除。
+                </p>
+              ) : null}
+              {dualWallpaper ? (
                 <>
+                  <div className="bg-slots">
+                    <section className="bg-slot">
+                      <div className="bg-slot-head">
+                        <span className="bg-slot-name">横屏</span>
+                        <button
+                          type="button"
+                          className="chip"
+                          onClick={() => pickBackground('wide')}
+                        >
+                          {wide ? '更换' : '选择图片'}
+                        </button>
+                      </div>
+                      {wide ? (
+                        <div className="bg-preview bg-preview-wide">
+                          <img src={wide} alt="横屏背景预览" />
+                          <span className="bg-preview-veil" aria-hidden="true" />
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="bg-slot-empty"
+                          onClick={() => pickBackground('wide')}
+                        >
+                          未设置
+                        </button>
+                      )}
+                      {!wide && image ? <p className="settings-hint">暂用竖屏那张</p> : null}
+                    </section>
+
+                    <section className="bg-slot">
+                      <div className="bg-slot-head">
+                        <span className="bg-slot-name">竖屏</span>
+                        <button
+                          type="button"
+                          className="chip"
+                          onClick={() => pickBackground('tall')}
+                        >
+                          {image ? '更换' : '选择图片'}
+                        </button>
+                      </div>
+                      {image ? (
+                        <div className="bg-preview bg-preview-tall">
+                          <img src={image} alt="竖屏背景预览" />
+                          <span className="bg-preview-veil" aria-hidden="true" />
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="bg-slot-empty"
+                          onClick={() => pickBackground('tall')}
+                        >
+                          未设置
+                        </button>
+                      )}
+                      {!image && wide ? <p className="settings-hint">暂用横屏那张</p> : null}
+                    </section>
+                  </div>
+
+                  {image || wide ? (
+                    <>
+                      <label className="settings-slider">
+                        <span>
+                          虚化 <b>{blur}px</b>
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={MAX_BG_BLUR}
+                          step={1}
+                          value={blur}
+                          onChange={(event) => setBlur(Number(event.target.value))}
+                        />
+                      </label>
+                      <label className="settings-slider">
+                        <span>
+                          遮罩 <b>{veil}%</b>
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={MAX_BG_VEIL}
+                          step={2}
+                          value={veil}
+                          onChange={(event) => setVeil(Number(event.target.value))}
+                        />
+                      </label>
+                      <div className="settings-actions">
+                        <button type="button" className="btn-plain" onClick={resetBackground}>
+                          恢复默认
+                        </button>
+                      </div>
+                      <p className="settings-hint">横屏、竖屏各一张，只在本机，不进备份。</p>
+                    </>
+                  ) : (
+                    <p className="settings-hint">不选就是默认点阵纸；两个方向可以各选一张。</p>
+                  )}
+                </>
+              ) : image ? (
+                <>
+                  <div className="bg-preview">
+                    <img src={image} alt="当前背景预览" />
+                    <span className="bg-preview-veil" aria-hidden="true" />
+                  </div>
+                  <div className="settings-actions">
+                    <button type="button" className="chip" onClick={() => pickBackground('tall')}>
+                      更换图片
+                    </button>
+                    <button type="button" className="btn-plain" onClick={resetBackground}>
+                      恢复默认
+                    </button>
+                  </div>
                   <label className="settings-slider">
                     <span>
                       虚化 <b>{blur}px</b>
@@ -532,229 +632,172 @@ export function SettingsView({
                       onChange={(event) => setVeil(Number(event.target.value))}
                     />
                   </label>
-                  <div className="settings-actions">
-                    <button type="button" className="btn-plain" onClick={resetBackground}>
-                      恢复默认
-                    </button>
-                  </div>
-                  <p className="settings-hint">横屏、竖屏各一张，只在本机，不进备份。</p>
+                  <p className="settings-hint">图片只存本机，不进备份。</p>
                 </>
               ) : (
-                <p className="settings-hint">不选就是默认点阵纸；两个方向可以各选一张。</p>
+                <>
+                  <button
+                    type="button"
+                    className="photo-pick bg-pick"
+                    onClick={() => pickBackground('tall')}
+                  >
+                    <MomentsIcon className="photo-pick-icon" />
+                    <span>从相册选择背景图</span>
+                  </button>
+                  <p className="settings-hint">不选就是默认点阵纸。</p>
+                </>
               )}
-            </>
-          ) : image ? (
-            <>
-              <div className="bg-preview">
-                <img src={image} alt="当前背景预览" />
-                <span className="bg-preview-veil" aria-hidden="true" />
-              </div>
-              <div className="settings-actions">
-                <button type="button" className="chip" onClick={() => pickBackground('tall')}>
-                  更换图片
-                </button>
-                <button type="button" className="btn-plain" onClick={resetBackground}>
-                  恢复默认
-                </button>
-              </div>
-              <label className="settings-slider">
-                <span>
-                  虚化 <b>{blur}px</b>
-                </span>
-                <input
-                  type="range"
-                  min={0}
-                  max={MAX_BG_BLUR}
-                  step={1}
-                  value={blur}
-                  onChange={(event) => setBlur(Number(event.target.value))}
-                />
-              </label>
-              <label className="settings-slider">
-                <span>
-                  遮罩 <b>{veil}%</b>
-                </span>
-                <input
-                  type="range"
-                  min={0}
-                  max={MAX_BG_VEIL}
-                  step={2}
-                  value={veil}
-                  onChange={(event) => setVeil(Number(event.target.value))}
-                />
-              </label>
-              <p className="settings-hint">图片只存本机，不进备份。</p>
+              <input
+                ref={bgFileRef}
+                className="bg-file-input"
+                type="file"
+                accept="image/*"
+                hidden
+                onChange={handleBackgroundFile}
+              />
+              {bgError ? (
+                <p className="err" role="alert">
+                  {bgError}
+                </p>
+              ) : null}
             </>
           ) : (
             <>
-              <button
-                type="button"
-                className="photo-pick bg-pick"
-                onClick={() => pickBackground('tall')}
-              >
-                <MomentsIcon className="photo-pick-icon" />
-                <span>从相册选择背景图</span>
-              </button>
-              <p className="settings-hint">不选就是默认点阵纸。</p>
-            </>
-          )}
-          <input
-            ref={bgFileRef}
-            className="bg-file-input"
-            type="file"
-            accept="image/*"
-            hidden
-            onChange={handleBackgroundFile}
-          />
-          {bgError ? (
-            <p className="err" role="alert">
-              {bgError}
-            </p>
-          ) : null}
-        </div>
-      </section>
-
-      {supportsDynamicWallpaper() ? (
-        <section className="zone">
-          <div className="zone-head">
-            <span className="zone-name">动态壁纸 · 实验</span>
-            <span className="zone-note">{dynamicOn ? '已开启' : '本机'}</span>
-          </div>
-          <div className="settings-block">
-            <p className="settings-hint">
-              选一张动态照片，取其中的短视频静音循环；默认不虚化，耗电会比静态背景高。
-            </p>
-            {dualWallpaper ? (
-              <div className="bg-slots">
-                {(['wide', 'tall'] as DynamicWallpaperSlot[]).map((slot) => {
-                  const media = dynamicSet?.[slot] ?? null;
-                  const name = slot === 'wide' ? '横屏' : '竖屏';
-                  return (
-                    <section className="bg-slot" key={slot}>
-                      <div className="bg-slot-head">
-                        <span className="bg-slot-name">{name}</span>
-                        <button
-                          type="button"
-                          className="chip"
-                          onClick={() => handlePickDynamic(slot)}
-                          disabled={dynamicBusy}
-                        >
-                          {media ? '更换' : '选择动态照片'}
-                        </button>
-                      </div>
-                      {media ? (
-                        <div
-                          className={`bg-preview ${slot === 'wide' ? 'bg-preview-wide' : 'bg-preview-tall'}`}
-                        >
-                          {media.coverUrl ? (
-                            <img src={media.coverUrl} alt={`${name}动态壁纸封面`} />
-                          ) : (
-                            <video src={media.videoUrl} muted playsInline preload="metadata" />
-                          )}
-                          <span className="bg-preview-veil" aria-hidden="true" />
+              <p className="settings-hint">
+                选一张动态照片，取其中的短视频静音循环；默认不虚化，耗电会比静态背景高。
+              </p>
+              {dualWallpaper ? (
+                <div className="bg-slots">
+                  {(['wide', 'tall'] as DynamicWallpaperSlot[]).map((slot) => {
+                    const media = dynamicSet?.[slot] ?? null;
+                    const name = slot === 'wide' ? '横屏' : '竖屏';
+                    return (
+                      <section className="bg-slot" key={slot}>
+                        <div className="bg-slot-head">
+                          <span className="bg-slot-name">{name}</span>
+                          <button
+                            type="button"
+                            className="chip"
+                            onClick={() => handlePickDynamic(slot)}
+                            disabled={dynamicBusy}
+                          >
+                            {media ? '更换' : '选择动态照片'}
+                          </button>
                         </div>
-                      ) : (
-                        <button
-                          type="button"
-                          className="bg-slot-empty"
-                          onClick={() => handlePickDynamic(slot)}
-                          disabled={dynamicBusy}
-                        >
-                          未设置
-                        </button>
-                      )}
-                      {!media && slot === 'wide' && dynamicSet?.tall ? (
-                        <p className="settings-hint">暂用竖屏那段</p>
-                      ) : null}
-                    </section>
-                  );
-                })}
-              </div>
-            ) : dynamicSet?.tall ? (
-              <>
-                <div className="bg-preview">
-                  {dynamicSet.tall.coverUrl ? (
-                    <img src={dynamicSet.tall.coverUrl} alt="当前动态壁纸封面" />
-                  ) : (
-                    <video src={dynamicSet.tall.videoUrl} muted playsInline preload="metadata" />
-                  )}
-                  <span className="bg-preview-veil" aria-hidden="true" />
+                        {media ? (
+                          <div
+                            className={`bg-preview ${slot === 'wide' ? 'bg-preview-wide' : 'bg-preview-tall'}`}
+                          >
+                            {media.coverUrl ? (
+                              <img src={media.coverUrl} alt={`${name}动态壁纸封面`} />
+                            ) : (
+                              <video src={media.videoUrl} muted playsInline preload="metadata" />
+                            )}
+                            <span className="bg-preview-veil" aria-hidden="true" />
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            className="bg-slot-empty"
+                            onClick={() => handlePickDynamic(slot)}
+                            disabled={dynamicBusy}
+                          >
+                            未设置
+                          </button>
+                        )}
+                        {!media && slot === 'wide' && dynamicSet?.tall ? (
+                          <p className="settings-hint">暂用竖屏那段</p>
+                        ) : null}
+                      </section>
+                    );
+                  })}
                 </div>
+              ) : dynamicSet?.tall ? (
+                <>
+                  <div className="bg-preview">
+                    {dynamicSet.tall.coverUrl ? (
+                      <img src={dynamicSet.tall.coverUrl} alt="当前动态壁纸封面" />
+                    ) : (
+                      <video src={dynamicSet.tall.videoUrl} muted playsInline preload="metadata" />
+                    )}
+                    <span className="bg-preview-veil" aria-hidden="true" />
+                  </div>
+                  <div className="settings-actions">
+                    <button
+                      type="button"
+                      className="chip"
+                      onClick={() => handlePickDynamic('tall')}
+                      disabled={dynamicBusy}
+                    >
+                      更换动态照片
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="photo-pick bg-pick"
+                  onClick={() => handlePickDynamic('tall')}
+                  disabled={dynamicBusy}
+                >
+                  <MomentsIcon className="photo-pick-icon" />
+                  <span>{dynamicBusy ? '处理中…' : '选择动态照片'}</span>
+                </button>
+              )}
+              {dynamicOn ? (
                 <div className="settings-actions">
                   <button
                     type="button"
-                    className="chip"
-                    onClick={() => handlePickDynamic('tall')}
+                    className="btn-plain"
+                    onClick={handleRemoveDynamic}
                     disabled={dynamicBusy}
                   >
-                    更换动态照片
+                    移除动态壁纸
                   </button>
                 </div>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="photo-pick bg-pick"
-                onClick={() => handlePickDynamic('tall')}
-                disabled={dynamicBusy}
-              >
-                <MomentsIcon className="photo-pick-icon" />
-                <span>{dynamicBusy ? '处理中…' : '选择动态照片'}</span>
-              </button>
-            )}
-            {dynamicOn ? (
-              <div className="settings-actions">
-                <button
-                  type="button"
-                  className="btn-plain"
-                  onClick={handleRemoveDynamic}
-                  disabled={dynamicBusy}
-                >
-                  移除动态壁纸
-                </button>
-              </div>
-            ) : null}
-            {dynamicOn ? (
-              <>
-                <label className="settings-slider">
-                  <span>
-                    动态虚化 <b>{dynamicTuning.blur}px</b>
-                  </span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={MAX_DYNAMIC_BLUR}
-                    step={1}
-                    value={dynamicTuning.blur}
-                    onChange={(event) => changeDynamicBlur(Number(event.target.value))}
-                  />
-                </label>
-                <label className="settings-slider">
-                  <span>
-                    动态遮罩 <b>{dynamicTuning.veil}%</b>
-                  </span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={MAX_DYNAMIC_VEIL}
-                    step={2}
-                    value={dynamicTuning.veil}
-                    onChange={(event) => changeDynamicVeil(Number(event.target.value))}
-                  />
-                </label>
-                <p className="settings-hint">
-                  动态壁纸开启期间，静态背景暂时隐藏；虚化越高越费电，默认不虚化。
+              ) : null}
+              {dynamicOn ? (
+                <>
+                  <label className="settings-slider">
+                    <span>
+                      动态虚化 <b>{dynamicTuning.blur}px</b>
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={MAX_DYNAMIC_BLUR}
+                      step={1}
+                      value={dynamicTuning.blur}
+                      onChange={(event) => changeDynamicBlur(Number(event.target.value))}
+                    />
+                  </label>
+                  <label className="settings-slider">
+                    <span>
+                      动态遮罩 <b>{dynamicTuning.veil}%</b>
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={MAX_DYNAMIC_VEIL}
+                      step={2}
+                      value={dynamicTuning.veil}
+                      onChange={(event) => changeDynamicVeil(Number(event.target.value))}
+                    />
+                  </label>
+                  <p className="settings-hint">
+                    动态照片开启期间，会覆盖静态背景；虚化越高越费电，默认不虚化。
+                  </p>
+                </>
+              ) : null}
+              {dynamicError ? (
+                <p className="err" role="alert">
+                  {dynamicError}
                 </p>
-              </>
-            ) : null}
-            {dynamicError ? (
-              <p className="err" role="alert">
-                {dynamicError}
-              </p>
-            ) : null}
-          </div>
-        </section>
-      ) : null}
+              ) : null}
+            </>
+          )}
+        </div>
+      </section>
 
       <section className="zone">
         <div className="zone-head">
@@ -767,8 +810,8 @@ export function SettingsView({
             <span className="settings-value">{counts.schedules} 条</span>
           </div>
           <div className="settings-row">
-            <span>备忘</span>
-            <span className="settings-value">{counts.memos} 条</span>
+            <span>纪念日</span>
+            <span className="settings-value">{counts.anniversaries} 条</span>
           </div>
           <div className="settings-row">
             <span>随感</span>
@@ -970,7 +1013,7 @@ export function SettingsView({
           </div>
           <div className="settings-row">
             <span>存储</span>
-            <span className="settings-value">IndexedDB · schema v4</span>
+            <span className="settings-value">IndexedDB · schema v5</span>
           </div>
           <div className="settings-row">
             <span>同步</span>

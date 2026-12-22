@@ -42,8 +42,6 @@ export interface WidgetSnapshot {
   theme: WidgetTheme;
   /** 主题偏好：system 时原生不固化颜色，交给系统深浅色资源即时切换 */
   themePreference: WidgetThemePreference;
-  /** 隐藏内容时不下发标题和条目，只保留数量 */
-  hidden: boolean;
   pendingCount: number;
   completedToday: number;
   items: WidgetSnapshotItem[];
@@ -77,25 +75,20 @@ export function buildWidgetSnapshot(
   schedules: readonly Schedule[],
   today: string,
   options: {
-    hidden: boolean;
     theme?: WidgetTheme;
     themePreference?: WidgetThemePreference;
     limit?: number;
     now?: number;
-  } = {
-    hidden: false,
-  },
+  } = {},
 ): WidgetSnapshot {
   const pending = schedules.filter((schedule) => isPendingOn(schedule, today)).sort(byCurrentPriority(today));
   const limit = Math.max(1, Math.trunc(options.limit ?? WIDGET_ITEM_LIMIT));
   const date = fromISO(today);
-  const items: WidgetSnapshotItem[] = options.hidden
-    ? []
-    : pending.slice(0, limit).map((schedule) => ({
-        title: (schedule.title.trim() || '未命名日程').slice(0, 60),
-        meta: metaOf(schedule, today),
-        color: PRIORITY_COLORS[urgencyOf(schedule, today).current] ?? '#1f7038',
-      }));
+  const items: WidgetSnapshotItem[] = pending.slice(0, limit).map((schedule) => ({
+    title: (schedule.title.trim() || '未命名日程').slice(0, 60),
+    meta: metaOf(schedule, today),
+    color: PRIORITY_COLORS[urgencyOf(schedule, today).current] ?? '#1f7038',
+  }));
 
   return {
     version: 1,
@@ -104,7 +97,6 @@ export function buildWidgetSnapshot(
     weekday: WEEKDAY_CN[date.getDay()],
     theme: options.theme === 'dark' ? 'dark' : 'light',
     themePreference: options.themePreference ?? 'system',
-    hidden: options.hidden,
     pendingCount: pending.length,
     completedToday: completedTodayOf(schedules, today),
     items,
