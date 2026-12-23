@@ -55,6 +55,8 @@ export interface Moment extends Tracked {
   photos?: string[];
   /** 当时的感受，可为空 */
   note: string;
+  /** 自定义封面（裁剪后的方形 JPEG data URL）；未设置时用第一张照片 */
+  cover?: string | null;
 }
 
 export interface Memo extends Tracked {

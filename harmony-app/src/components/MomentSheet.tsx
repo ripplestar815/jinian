@@ -6,6 +6,7 @@ import { newId } from '../lib/id';
 import { MAX_MOMENT_PHOTOS, momentPhotos } from '../lib/moments';
 import { fileToPhoto } from '../lib/photo';
 import { photoSaveName } from '../lib/photo-save';
+import { CoverCropper } from './CoverCropper';
 import { MomentsIcon } from './Icons';
 import { PhotoViewer } from './PhotoViewer';
 import type { Moment } from '../types';
@@ -22,6 +23,9 @@ export function MomentSheet({ initial, onClose, onSaved, onDelete }: Props) {
   const [mode, setMode] = useState<'view' | 'edit'>(() => (initial ? 'view' : 'edit'));
   const [photos, setPhotos] = useState<string[]>(() => (initial ? momentPhotos(initial) : []));
   const [note, setNote] = useState(initial?.note ?? '');
+  const [cover, setCover] = useState<string | null>(() => initial?.cover ?? null);
+  /** 正在裁剪的封面源图（固定用第一张照片） */
+  const [coverCropSrc, setCoverCropSrc] = useState<string | null>(null);
   const [processing, setProcessing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -84,7 +88,24 @@ export function MomentSheet({ initial, onClose, onSaved, onDelete }: Props) {
 
   function removePhoto(index: number) {
     setPhotos((prev) => prev.filter((_, i) => i !== index));
+    if (index === 0) {
+      setCover(null);
+    }
     setError(null);
+  }
+
+  function startCoverCrop() {
+    const photo = photos[0];
+    if (!photo) {
+      setError('先添加照片，再裁剪封面');
+      return;
+    }
+    setCoverCropSrc(photo);
+  }
+
+  function handleCoverCropped(dataUrl: string) {
+    setCover(dataUrl);
+    setCoverCropSrc(null);
   }
 
   async function handleSave() {
@@ -99,6 +120,7 @@ export function MomentSheet({ initial, onClose, onSaved, onDelete }: Props) {
       photo: photos[0],
       photos,
       note: note.trim(),
+      cover: cover && cover.length > 0 ? cover : null,
       createdAt: initial?.createdAt ?? now,
       deletedAt: initial?.deletedAt ?? null,
       updatedAt: now,
@@ -338,6 +360,44 @@ export function MomentSheet({ initial, onClose, onSaved, onDelete }: Props) {
           <section className="sheet-section">
             <h2 className="sec-head">
               <span className="sec-num">02</span>
+              <span className="sec-name">封面</span>
+              <span className="sec-note">{cover ? '已自定义裁剪' : '默认用第 1 张'}</span>
+            </h2>
+
+            {photos.length > 0 ? (
+              <div className="moment-cover-row">
+                <button
+                  type="button"
+                  className="cover-option moment-cover-current"
+                  aria-label="裁剪封面"
+                  onClick={startCoverCrop}
+                >
+                  <img src={cover && cover.length > 0 ? cover : photos[0]} alt="" />
+                </button>
+                <div className="moment-cover-side">
+                  <div className="chips">
+                    <button type="button" className="chip" onClick={startCoverCrop}>
+                      裁剪封面
+                    </button>
+                    {cover ? (
+                      <button type="button" className="chip" onClick={() => setCover(null)}>
+                        恢复默认
+                      </button>
+                    ) : null}
+                  </div>
+                  <p className="hint">
+                    默认用第 1 张照片做封面，裁成方形后随感墙会用这一张。
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <p className="hint">先从上面添加照片，再裁剪封面。</p>
+            )}
+          </section>
+
+          <section className="sheet-section">
+            <h2 className="sec-head">
+              <span className="sec-num">03</span>
               <span className="sec-name">感受</span>
             </h2>
             <div className="field">
@@ -388,6 +448,14 @@ export function MomentSheet({ initial, onClose, onSaved, onDelete }: Props) {
           src={photos[zoom]}
           name={photoSaveName(initial?.createdAt ?? Date.now(), zoom, photos[zoom])}
           onClose={() => setZoom(null)}
+        />
+      ) : null}
+
+      {coverCropSrc ? (
+        <CoverCropper
+          src={coverCropSrc}
+          onPick={handleCoverCropped}
+          onCancel={() => setCoverCropSrc(null)}
         />
       ) : null}
     </>
