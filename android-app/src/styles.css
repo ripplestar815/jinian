@@ -1841,48 +1841,75 @@ details.reminder > summary::-webkit-details-marker {
   color: var(--ink);
 }
 
-.settings-slider input[type='range'] {
+/* 只有按住滑块（.thumb-slider-thumb）才能拖动：轨道不接收指针事件，避免误触跳值。
+   按钮本体 48×40 的透明热区包着 26×26 的黄色手绘块，方便手指按住。 */
+.thumb-slider {
+  position: relative;
   width: 100%;
   height: 24px;
-  margin: 0;
-  appearance: none;
-  -webkit-appearance: none;
+  touch-action: pan-y;
+}
+
+.thumb-slider-rail {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 9px;
+  transform: translateY(-50%);
+  border: 1.5px solid var(--ink);
+  border-radius: 3px;
+  background: var(--paper-card);
+  pointer-events: none;
+}
+
+.thumb-slider-inner {
+  position: absolute;
+  left: 13px;
+  right: 13px;
+  top: 0;
+  bottom: 0;
+  pointer-events: none;
+}
+
+.thumb-slider-thumb {
+  position: absolute;
+  top: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 40px;
+  padding: 0;
+  border: 0;
   background: transparent;
-  cursor: pointer;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.settings-slider input[type='range']::-webkit-slider-runnable-track {
-  height: 6px;
-  border: 1.5px solid var(--ink);
-  border-radius: 3px;
-  background: var(--paper-card);
+.thumb-slider-thumb:active {
+  cursor: grabbing;
 }
 
-.settings-slider input[type='range']::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  width: 22px;
-  height: 22px;
-  margin-top: -9px;
+.thumb-slider-knob {
+  display: block;
+  width: 26px;
+  height: 26px;
   border: var(--stroke) solid var(--ink);
   border-radius: 5px 3px 6px 4px;
   background: var(--marker-yellow);
   box-shadow: var(--shadow-pop);
+  pointer-events: none;
 }
 
-.settings-slider input[type='range']::-moz-range-track {
-  height: 6px;
-  border: 1.5px solid var(--ink);
-  border-radius: 3px;
-  background: var(--paper-card);
-}
-
-.settings-slider input[type='range']::-moz-range-thumb {
-  width: 22px;
-  height: 22px;
-  border: var(--stroke) solid var(--ink);
-  border-radius: 5px 3px 6px 4px;
-  background: var(--marker-yellow);
-  box-shadow: var(--shadow-pop);
+.thumb-slider.is-disabled .thumb-slider-thumb {
+  cursor: default;
+  opacity: 0.5;
 }
 
 /* ---------- 记录 ---------- */
