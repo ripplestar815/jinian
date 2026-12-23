@@ -1896,6 +1896,17 @@ details.reminder > summary::-webkit-details-marker {
   cursor: grabbing;
 }
 
+/* 按下滑块时只把按钮边线稍微加粗，不用蓝色焦点框 */
+.thumb-slider-thumb:focus,
+.thumb-slider-thumb:focus-visible {
+  outline: none;
+}
+
+.thumb-slider-thumb.is-pressed .thumb-slider-knob,
+.thumb-slider-thumb:focus-visible .thumb-slider-knob {
+  border-width: calc(var(--stroke) + 1px);
+}
+
 .thumb-slider-knob {
   display: block;
   width: 26px;

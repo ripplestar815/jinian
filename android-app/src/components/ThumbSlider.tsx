@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent } from 'react';
 import { sliderProgress, sliderValueFromDrag, sliderValueFromKey } from '../lib/slider';
 
@@ -47,6 +47,7 @@ export function ThumbSlider({
   const innerRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<DragState | null>(null);
   const lastEmittedRef = useRef(value);
+  const [pressed, setPressed] = useState(false);
   const progress = sliderProgress(value, min, max);
 
   // 父组件重置数值（或从存储恢复）时同步，避免下一次拖动误判为重复值
@@ -62,7 +63,6 @@ export function ThumbSlider({
     const width = inner.getBoundingClientRect().width;
     if (!(width > 0)) return;
     event.preventDefault();
-    event.currentTarget.focus({ preventScroll: true });
     try {
       event.currentTarget.setPointerCapture?.(event.pointerId);
     } catch {
@@ -76,6 +76,7 @@ export function ThumbSlider({
       dragging: false,
     };
     lastEmittedRef.current = value;
+    setPressed(true);
   }
 
   function handlePointerMove(event: PointerEvent<HTMLDivElement>) {
@@ -105,13 +106,17 @@ export function ThumbSlider({
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     dragRef.current = null;
+    setPressed(false);
     if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
       event.currentTarget.releasePointerCapture?.(event.pointerId);
     }
   }
 
   function handleLostPointerCapture(event: PointerEvent<HTMLDivElement>) {
-    if (dragRef.current?.pointerId === event.pointerId) dragRef.current = null;
+    if (dragRef.current?.pointerId === event.pointerId) {
+      dragRef.current = null;
+      setPressed(false);
+    }
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
@@ -130,7 +135,7 @@ export function ThumbSlider({
       <span className="thumb-slider-rail" aria-hidden="true" />
       <div ref={innerRef} className="thumb-slider-inner">
         <div
-          className="thumb-slider-thumb"
+          className={`thumb-slider-thumb${pressed ? ' is-pressed' : ''}`}
           role="slider"
           tabIndex={disabled ? -1 : 0}
           aria-label={ariaLabel}
