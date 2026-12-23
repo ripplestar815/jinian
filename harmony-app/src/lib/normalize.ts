@@ -106,6 +106,7 @@ export function normalizeMoment(row: unknown): Moment {
     photo: photos.length > 0 ? photos[0] : '',
     photos,
     note: typeof r.note === 'string' ? r.note : '',
+    cover: typeof r.cover === 'string' && r.cover.length > 0 ? r.cover : null,
     deletedAt: optionalTime(r.deletedAt),
     createdAt: finiteOr(r.createdAt, now),
     updatedAt: finiteOr(r.updatedAt, now),

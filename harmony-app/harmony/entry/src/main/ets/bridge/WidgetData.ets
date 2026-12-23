@@ -597,6 +597,43 @@ export function loadAnniversarySnapshot(context: common.Context): AnniversaryWid
   return parseAnniversarySnapshot(readText(context, ANNIVERSARY_SNAPSHOT_FILE));
 }
 
+/**
+ * 新加纪念日卡片用：优先选尚未被其他卡片绑定的条目（保持快照顺序，置顶优先）；
+ * 如果所有条目都被绑过，就选被绑定次数最少的那条。
+ */
+export function pickDefaultAnniversaryItemId(
+  context: common.Context,
+  snapshot: AnniversaryWidgetSnapshot | null
+): string {
+  if (snapshot === null || snapshot.items.length === 0) {
+    return '';
+  }
+  const boundIds: string[] = [];
+  for (const row of listWidgetForms(context)) {
+    if (row.kind === 'anniversary' && row.itemId.length > 0) {
+      boundIds.push(row.itemId);
+    }
+  }
+  let chosen: string = '';
+  let bestCount: number = -1;
+  for (const item of snapshot.items) {
+    let count: number = 0;
+    for (const boundId of boundIds) {
+      if (boundId === item.id) {
+        count += 1;
+      }
+    }
+    if (bestCount < 0 || count < bestCount) {
+      bestCount = count;
+      chosen = item.id;
+      if (count === 0) {
+        break;
+      }
+    }
+  }
+  return chosen;
+}
+
 function validCoverId(id: string): boolean {
   return /^[A-Za-z0-9_-]{1,80}$/.test(id);
 }

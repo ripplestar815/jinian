@@ -4009,19 +4009,92 @@ button.heatmap-cell:hover {
   line-height: 1;
 }
 
-/* 设置页里给某张纪念日卡片换绑用的下拉框 */
-.widget-bind-select {
-  flex: 0 1 auto;
-  width: 58%;
+/* 设置页里给桌面卡片换绑用的手绘风选择器（替代系统 select） */
+.bind-picker {
+  flex: 0 1 58%;
   max-width: 58%;
   min-width: 0;
-  padding: 5px 8px;
-  border: 1.5px solid var(--ink);
-  border-radius: 6px;
-  background: var(--paper-card);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.bind-trigger {
+  max-width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  height: 34px;
+  padding: 0 12px;
+  font-size: 13px;
+  font-family: var(--font-body);
   color: var(--ink);
-  font: inherit;
+}
+
+.bind-trigger-text {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bind-pop {
+  width: min(304px, calc(100vw - 32px));
+}
+
+.bind-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 228px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  padding: 4px;
+  border: 1.5px dashed var(--rule);
+  border-radius: var(--r-chip);
+}
+
+.bind-cell {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  min-height: 42px;
+  padding: 0 10px;
+  text-align: left;
+  font-family: var(--font-body);
   font-size: 14px;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.moment-cover-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  margin-top: 6px;
+}
+
+.moment-cover-current {
+  flex: none;
+  width: 92px;
+  aspect-ratio: 1 / 1;
+}
+
+.moment-cover-side {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.moment-cover-side .chips {
+  margin-top: 0;
+}
+
+.moment-cover-side .hint {
+  margin: 0;
 }
 
 /* 纪念日编辑表单：标题行内放置顶，日期和重复并排，压缩纵向占用 */

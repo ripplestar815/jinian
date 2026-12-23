@@ -21,6 +21,7 @@ import {
 } from '../lib/platform/native';
 import type { DynamicWallpaperSet, DynamicWallpaperSlot } from '../lib/platform/native';
 import { TimePicker } from './TimePicker';
+import { CardBindPicker } from './CardBindPicker';
 import {
   MAX_DYNAMIC_BLUR,
   MAX_DYNAMIC_VEIL,
@@ -795,19 +796,16 @@ export function SettingsView({
                   return (
                     <div className="settings-row" key={card.formId}>
                       <span>卡片 {index + 1}</span>
-                      <select
-                        className="widget-bind-select"
+                      <CardBindPicker
                         value={bound ? card.itemId : ''}
-                        aria-label={`卡片 ${index + 1} 显示的纪念日`}
-                        onChange={(event) => onBindAnniversaryCard(card.formId, event.target.value)}
-                      >
-                        {!bound ? <option value="">选择纪念日</option> : null}
-                        {anniversaryItems.map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {item.title}
-                          </option>
-                        ))}
-                      </select>
+                        options={anniversaryItems.map((item) => ({
+                          id: item.id,
+                          label: item.title,
+                        }))}
+                        placeholder="选择纪念日"
+                        ariaLabel={`卡片 ${index + 1} 显示的纪念日`}
+                        onChange={(itemId) => onBindAnniversaryCard(card.formId, itemId)}
+                      />
                     </div>
                   );
                 })

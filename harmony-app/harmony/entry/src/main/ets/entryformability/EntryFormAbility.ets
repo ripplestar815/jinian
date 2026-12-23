@@ -7,6 +7,7 @@ import {
   findWidgetForm,
   loadAnniversarySnapshot,
   loadWidgetSnapshot,
+  pickDefaultAnniversaryItemId,
   removeWidgetForm,
   todayISO,
   updateAnniversaryForm,
@@ -40,12 +41,9 @@ export default class EntryFormAbility extends FormExtensionAbility {
     }
 
     if (kind === 'anniversary') {
-      // 新加的纪念日卡片默认绑定排在最前的那条（置顶优先）
-      let itemId: string = '';
+      // 新加的纪念日卡片优先绑定还没被其他卡片绑定的那条，避免每张都默认同一条
       const snapshot = loadAnniversarySnapshot(this.context);
-      if (snapshot !== null && snapshot.items.length > 0) {
-        itemId = snapshot.items[0].id;
-      }
+      const itemId: string = pickDefaultAnniversaryItemId(this.context, snapshot);
       const record: WidgetFormRecord = {
         formId: formId,
         dimension: dimension,
