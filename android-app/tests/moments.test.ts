@@ -46,6 +46,10 @@ check('momentPhotos 旧数据', momentPhotos(legacy), ['a']);
 check('momentPhotos 多图', momentPhotos(multi), ['a', 'b']);
 check('封面取第一张', coverPhoto(multi), 'a');
 check('没有照片时封面为空', coverPhoto(moment({})), '');
+check('自定义封面优先于第一张照片', coverPhoto(moment({ photos: ['a', 'b'], cover: 'cropped' })), 'cropped');
+check('自定义封面空串按未设置处理', coverPhoto(moment({ photos: ['a'], cover: '' })), 'a');
+check('normalize 保留自定义封面', moment({ photos: ['a'], cover: 'cropped' }).cover, 'cropped');
+check('normalize 清理非法封面', moment({ photos: ['a'], cover: 123 }).cover, null);
 
 // ---- 幂等：normalize 两次结果一致 ----
 check('normalize 幂等', moment(moment({ photos: ['a', 'b'] })), moment({ photos: ['a', 'b'] }));

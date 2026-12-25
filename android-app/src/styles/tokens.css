@@ -27,6 +27,22 @@
   --marker-blue: #c3dcff;
   --marker-peach: #ffd2b0;
   --marker-lilac: #dccdff;
+
+  /* 概览月历：1–10 条任务对应的暖黄深浅（浅黄 → 焦糖） */
+  --cal-lv-1: #fff3c4;
+  --cal-lv-2: #ffe89e;
+  --cal-lv-3: #ffdc78;
+  --cal-lv-4: #f8cb55;
+  --cal-lv-5: #eeb838;
+  --cal-lv-6: #dfa11c;
+  --cal-lv-7: #c98c0c;
+  --cal-lv-8: #9c6402;
+  --cal-lv-9: #855102;
+  --cal-lv-10: #663d00;
+
+  /* 最近 5 周完成方格：墨蓝 */
+  --ink-blue: #284a68;
+
   /* 压在马克笔底色上的文字：浅深两套都用深墨 */
   --on-marker: #2b2927;
   /* 垫在文字下面的荧光笔带：浅色是实色，深色改成半透明，深色字才压得住 */
@@ -115,6 +131,21 @@
   --marker-blue: #c3dcff;
   --marker-peach: #ffd2b0;
   --marker-lilac: #dccdff;
+
+  /* 概览月历：深色主题下从暗琥珀到亮暖黄 */
+  --cal-lv-1: #3a3324;
+  --cal-lv-2: #4f4425;
+  --cal-lv-3: #665725;
+  --cal-lv-4: #786322;
+  --cal-lv-5: #a08528;
+  --cal-lv-6: #bd9a2c;
+  --cal-lv-7: #d9b33a;
+  --cal-lv-8: #edc84e;
+  --cal-lv-9: #ffd964;
+  --cal-lv-10: #ffe88c;
+
+  --ink-blue: #8bb6e8;
+
   --on-marker: #23211f;
   --band-yellow: rgba(255, 224, 122, 0.32);
   --band-pink: rgba(255, 196, 214, 0.32);

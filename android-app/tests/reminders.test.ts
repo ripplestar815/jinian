@@ -261,7 +261,14 @@ check('读库失败仍允许手动关闭通知', reminderPlanForSync(null, false
     '2027-02-10',
     '2027-02-11',
   ]);
-  check('同步函数也带上远期提醒', reminderPlanForSync([long], true, today)?.length, 5);
+  // 同步函数不接收 now，会走真实时钟；临时把 Date.now 钉在基准时间，避免日期过去后用例失效
+  const realNow = Date.now;
+  Date.now = () => now;
+  try {
+    check('同步函数也带上远期提醒', reminderPlanForSync([long], true, today)?.length, 5);
+  } finally {
+    Date.now = realNow;
+  }
 
   // 名额被近期提醒占满时，远期任务一条都不挤进来
   const crowded: Schedule[] = Array.from({ length: MAX_REMINDERS + 1 }, (_, index) =>
