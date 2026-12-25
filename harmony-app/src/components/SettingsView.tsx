@@ -22,6 +22,7 @@ import {
 import type { DynamicWallpaperSet, DynamicWallpaperSlot } from '../lib/platform/native';
 import { TimePicker } from './TimePicker';
 import { CardBindPicker } from './CardBindPicker';
+import { ThumbSlider } from './ThumbSlider';
 import {
   MAX_DYNAMIC_BLUR,
   MAX_DYNAMIC_VEIL,
@@ -308,24 +309,30 @@ export function SettingsView({
     }
   }
 
+  function updateDynamicTuning(patch: Partial<typeof dynamicTuning>) {
+    setDynamicTuning((current) => ({
+      blur: Math.min(
+        MAX_DYNAMIC_BLUR,
+        Math.max(0, Math.round(patch.blur ?? current.blur)),
+      ),
+      veil: Math.min(
+        MAX_DYNAMIC_VEIL,
+        Math.max(0, Math.round(patch.veil ?? current.veil)),
+      ),
+    }));
+  }
+
+  useEffect(() => {
+    writeDynamicTuning(dynamicTuning);
+    applyDynamicTuning(dynamicTuning);
+  }, [dynamicTuning]);
+
   function changeDynamicBlur(value: number) {
-    const next = {
-      ...dynamicTuning,
-      blur: Math.min(MAX_DYNAMIC_BLUR, Math.max(0, Math.round(value))),
-    };
-    setDynamicTuning(next);
-    writeDynamicTuning(next);
-    applyDynamicTuning(next);
+    updateDynamicTuning({ blur: value });
   }
 
   function changeDynamicVeil(value: number) {
-    const next = {
-      ...dynamicTuning,
-      veil: Math.min(MAX_DYNAMIC_VEIL, Math.max(0, Math.round(value))),
-    };
-    setDynamicTuning(next);
-    writeDynamicTuning(next);
-    applyDynamicTuning(next);
+    updateDynamicTuning({ veil: value });
   }
 
   return (
@@ -468,32 +475,34 @@ export function SettingsView({
 
                   {image || wide ? (
                     <>
-                      <label className="settings-slider">
+                      <div className="settings-slider">
                         <span>
                           虚化 <b>{blur}px</b>
                         </span>
-                        <input
-                          type="range"
+                        <ThumbSlider
+                          ariaLabel="虚化"
+                          valueText={`${blur}px`}
                           min={0}
                           max={MAX_BG_BLUR}
                           step={1}
                           value={blur}
-                          onChange={(event) => setBlur(Number(event.target.value))}
+                          onChange={setBlur}
                         />
-                      </label>
-                      <label className="settings-slider">
+                      </div>
+                      <div className="settings-slider">
                         <span>
                           遮罩 <b>{veil}%</b>
                         </span>
-                        <input
-                          type="range"
+                        <ThumbSlider
+                          ariaLabel="遮罩"
+                          valueText={`${veil}%`}
                           min={0}
                           max={MAX_BG_VEIL}
                           step={2}
                           value={veil}
-                          onChange={(event) => setVeil(Number(event.target.value))}
+                          onChange={setVeil}
                         />
-                      </label>
+                      </div>
                       <div className="settings-actions">
                         <button type="button" className="btn-plain" onClick={resetBackground}>
                           恢复默认
@@ -519,32 +528,34 @@ export function SettingsView({
                       恢复默认
                     </button>
                   </div>
-                  <label className="settings-slider">
+                  <div className="settings-slider">
                     <span>
                       虚化 <b>{blur}px</b>
                     </span>
-                    <input
-                      type="range"
+                    <ThumbSlider
+                      ariaLabel="虚化"
+                      valueText={`${blur}px`}
                       min={0}
                       max={MAX_BG_BLUR}
                       step={1}
                       value={blur}
-                      onChange={(event) => setBlur(Number(event.target.value))}
+                      onChange={setBlur}
                     />
-                  </label>
-                  <label className="settings-slider">
+                  </div>
+                  <div className="settings-slider">
                     <span>
                       遮罩 <b>{veil}%</b>
                     </span>
-                    <input
-                      type="range"
+                    <ThumbSlider
+                      ariaLabel="遮罩"
+                      valueText={`${veil}%`}
                       min={0}
                       max={MAX_BG_VEIL}
                       step={2}
                       value={veil}
-                      onChange={(event) => setVeil(Number(event.target.value))}
+                      onChange={setVeil}
                     />
-                  </label>
+                  </div>
                   <p className="settings-hint">图片只存本机，不进备份。</p>
                 </>
               ) : (
@@ -671,32 +682,34 @@ export function SettingsView({
               ) : null}
               {dynamicOn ? (
                 <>
-                  <label className="settings-slider">
+                  <div className="settings-slider">
                     <span>
                       动态虚化 <b>{dynamicTuning.blur}px</b>
                     </span>
-                    <input
-                      type="range"
+                    <ThumbSlider
+                      ariaLabel="动态虚化"
+                      valueText={`${dynamicTuning.blur}px`}
                       min={0}
                       max={MAX_DYNAMIC_BLUR}
                       step={1}
                       value={dynamicTuning.blur}
-                      onChange={(event) => changeDynamicBlur(Number(event.target.value))}
+                      onChange={changeDynamicBlur}
                     />
-                  </label>
-                  <label className="settings-slider">
+                  </div>
+                  <div className="settings-slider">
                     <span>
                       动态遮罩 <b>{dynamicTuning.veil}%</b>
                     </span>
-                    <input
-                      type="range"
+                    <ThumbSlider
+                      ariaLabel="动态遮罩"
+                      valueText={`${dynamicTuning.veil}%`}
                       min={0}
                       max={MAX_DYNAMIC_VEIL}
                       step={2}
                       value={dynamicTuning.veil}
-                      onChange={(event) => changeDynamicVeil(Number(event.target.value))}
+                      onChange={changeDynamicVeil}
                     />
-                  </label>
+                  </div>
                   <p className="settings-hint">
                     动态照片开启期间，会覆盖静态背景；虚化越高越费电，默认不虚化。
                   </p>
