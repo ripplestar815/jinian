@@ -37,6 +37,20 @@ export function TodayIcon({ className }: IconProps) {
   );
 }
 
+/** 专注：手绘小秒表，对应番茄钟 / 台历计时 */
+export function FocusIcon({ className }: IconProps) {
+  return (
+    <HandSvg className={className}>
+      <path d="M12 5.1c3.8-.1 7 2.9 7 6.7.1 3.9-3 7.2-6.9 7.3-3.9.1-7-3-7.1-6.9-.1-3.8 3-7 7-7.1Z" />
+      <path d="M9.6 3.2 14.3 3.1" />
+      <path d="M12 3.4 12.1 5.2" />
+      <path d="M18.6 6.3 19.9 5.1" />
+      <path d="M12.1 8.5 12.2 12 15.2 13.8" />
+      <path d="M12 15.5 12.1 15.6" strokeWidth="2.4" />
+    </HandSvg>
+  );
+}
+
 export function AllIcon({ className }: IconProps) {
   return (
     <HandSvg className={className}>
@@ -46,6 +60,15 @@ export function AllIcon({ className }: IconProps) {
       <path d="M9.5 12.5 19.2 12.4" />
       <path d="M4.5 17.2 6.8 17.1 6.9 19.4 4.6 19.5Z" />
       <path d="M9.5 17.9 19.2 17.8" />
+    </HandSvg>
+  );
+}
+
+export function PauseIcon({ className }: IconProps) {
+  return (
+    <HandSvg className={className}>
+      <path d="M9.1 5.3 9.3 18.7" strokeWidth="2.8" />
+      <path d="M14.9 5.2 15.1 18.8" strokeWidth="2.8" />
     </HandSvg>
   );
 }

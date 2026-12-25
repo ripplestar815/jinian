@@ -7,7 +7,7 @@ export interface Quote {
 }
 
 /**
- * 今日一句的本地语料，全部离线。
+ * 沉浸专注引语的本地语料，全部离线。
  * 现代作品只取一两句短引用并标出处；若审核对版权有异议，替换本文件即可。
  */
 export const QUOTES: Quote[] = [

@@ -13,11 +13,13 @@
         android:scaleType="centerCrop"
         android:src="@drawable/anniv_cover_01" />
 
-    <View
+    <!-- 桌面小部件容器只支持少数 View 类型：半透明蒙层用 ImageView，别用裸 View（部分桌面会加载失败） -->
+    <ImageView
         android:id="@+id/anniv_scrim"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#661A1714" />
+        android:background="#661A1714"
+        android:contentDescription="@null" />
 
     <LinearLayout
         android:layout_width="match_parent"

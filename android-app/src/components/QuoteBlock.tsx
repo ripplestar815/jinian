@@ -3,8 +3,13 @@ import { QUOTES, pickQuoteIndex } from '../lib/quotes';
 
 const ROTATE_MS = 30_000;
 
-/** 今日一句：无边框、手写体、直接铺在背景上；30 秒随机换一句，点一下也能换 */
-export function QuoteBlock() {
+interface Props {
+  /** 沉浸专注：铺在壁纸计时下方，整体更淡 */
+  variant?: 'immersive';
+}
+
+/** 沉浸专注的引语：无边框、手写体、直接铺在壁纸上；30 秒随机换一句，点一下也能换 */
+export function QuoteBlock({ variant }: Props) {
   const [index, setIndex] = useState(() => Math.floor(Math.random() * QUOTES.length));
 
   useEffect(() => {
@@ -18,7 +23,7 @@ export function QuoteBlock() {
   const quote = QUOTES[index];
 
   return (
-    <figure className="quote-block">
+    <figure className={`quote-block${variant === 'immersive' ? ' quote-block-immersive' : ''}`}>
       <p
         key={index}
         className="quote-text"

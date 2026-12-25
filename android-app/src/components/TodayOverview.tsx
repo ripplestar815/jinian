@@ -13,7 +13,6 @@ import { levelVar } from '../lib/priority';
 import type { HeatmapGrid } from '../lib/stats';
 import type { Schedule } from '../types';
 import { CompletionHeatmap } from './CompletionHeatmap';
-import { QuoteBlock } from './QuoteBlock';
 
 type JumpTarget = 'pending' | 'completed' | 'expired';
 
@@ -28,13 +27,13 @@ interface Props {
   streak: number;
   onJump: (target: JumpTarget) => void;
   onOpenSchedule: (schedule: Schedule) => void;
-  /** 嵌在竖屏/手机的列表页里时不做底部对齐，引语直接跟在卡片后面 */
+  /** 嵌在竖屏/手机的列表页里时不做底部对齐 */
   inline?: boolean;
 }
 
 const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
 
-/** 平板右侧没有选中日程时的默认内容：概览（月历 + 当天任务）+ 最近 5 周完成方格 + 今日一句 */
+/** 平板右侧没有选中日程时的默认内容：概览（月历 + 当天任务）+ 最近 5 周完成方格 */
 export function TodayOverview({
   today,
   pending,
@@ -238,8 +237,6 @@ export function TodayOverview({
 
         <CompletionHeatmap grid={grid} total={total} streak={streak} />
       </div>
-
-      <QuoteBlock />
     </div>
   );
 }
