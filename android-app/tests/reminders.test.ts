@@ -477,7 +477,7 @@ check('读库失败仍允许手动关闭通知', reminderPlanForSync(null, false
   });
   check('纪念日也按时间先后占名额', limited.map((item) => item.scheduleId), ['a1']);
 
-  const syncPlan = reminderPlanForSync([], true, TODAY, [anniversary()]);
+  const syncPlan = reminderPlanForSync([], true, TODAY, [anniversary({ date: '2099-12-25' })]);
   check(
     '同步计划带上纪念日',
     syncPlan ? syncPlan.map((item) => [item.anniversary, item.scheduleId]) : null,

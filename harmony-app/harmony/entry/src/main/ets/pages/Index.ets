@@ -316,6 +316,9 @@ struct Index {
         // forceDarkAccess 关掉，避免 ArkWeb 自己反色破坏手绘配色（深色由页面自己的令牌处理）
         .darkMode(WebDarkMode.Auto)
         .forceDarkAccess(false)
+        // 概览里的五周方格音效靠 Web Audio 现场合成；false 让首次按住滑动也能解锁音频，
+        // 页面内没有任何自动播放的有声媒体（动态壁纸视频都静音）
+        .mediaPlayGestureAccess(false)
         .backgroundColor(PAPER)
         .javaScriptProxy({
           object: this.bridge,

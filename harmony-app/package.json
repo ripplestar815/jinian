@@ -1,7 +1,7 @@
 {
   "name": "quick-do-harmony",
   "private": true,
-  "version": "1.7.2",
+  "version": "1.7.6",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -9,7 +9,7 @@
     "build:native": "tsc --noEmit && vite build --mode native",
     "harmony:sync": "npm run build:native && node scripts/copy-native.mjs",
     "preview": "vite preview",
-    "test": "node --experimental-strip-types tests/parse.test.ts && node --experimental-strip-types tests/priority.test.ts && node --experimental-strip-types tests/completion.test.ts && node --experimental-strip-types tests/merge.test.ts && node --experimental-strip-types tests/backup.test.ts && node --experimental-strip-types tests/records.test.ts && node --experimental-strip-types tests/chunks.test.ts && node --experimental-strip-types tests/urgency.test.ts && node --experimental-strip-types tests/reminders.test.ts && node --experimental-strip-types tests/moments.test.ts && node --experimental-strip-types tests/photo-save.test.ts && node --experimental-strip-types tests/back.test.ts && node --experimental-strip-types tests/bg-crop.test.ts && node --experimental-strip-types tests/layout.test.ts && node --experimental-strip-types tests/stats.test.ts && node --experimental-strip-types tests/overscroll.test.ts && node --experimental-strip-types tests/refactor-regression.test.ts && node --experimental-strip-types tests/schedule-detail.test.ts && node --experimental-strip-types tests/anniversary.test.ts && node --experimental-strip-types tests/anniversary-widget.test.ts && node --experimental-strip-types tests/privacy-consent.test.ts && node --experimental-strip-types tests/widget.test.ts && node --experimental-strip-types tests/widget-sync.test.ts && node --experimental-strip-types tests/slider.test.ts"
+    "test": "node --experimental-strip-types tests/parse.test.ts && node --experimental-strip-types tests/priority.test.ts && node --experimental-strip-types tests/completion.test.ts && node --experimental-strip-types tests/merge.test.ts && node --experimental-strip-types tests/backup.test.ts && node --experimental-strip-types tests/records.test.ts && node --experimental-strip-types tests/chunks.test.ts && node --experimental-strip-types tests/urgency.test.ts && node --experimental-strip-types tests/reminders.test.ts && node --experimental-strip-types tests/moments.test.ts && node --experimental-strip-types tests/photo-save.test.ts && node --experimental-strip-types tests/back.test.ts && node --experimental-strip-types tests/bg-crop.test.ts && node --experimental-strip-types tests/layout.test.ts && node --experimental-strip-types tests/stats.test.ts && node --experimental-strip-types tests/overscroll.test.ts && node --experimental-strip-types tests/refactor-regression.test.ts && node --experimental-strip-types tests/schedule-detail.test.ts && node --experimental-strip-types tests/anniversary.test.ts && node --experimental-strip-types tests/anniversary-widget.test.ts && node --experimental-strip-types tests/privacy-consent.test.ts && node --experimental-strip-types tests/widget.test.ts && node --experimental-strip-types tests/widget-sync.test.ts && node --experimental-strip-types tests/slider.test.ts && node --experimental-strip-types tests/instrument.test.ts && node --experimental-strip-types tests/calendar.test.ts"
   },
   "dependencies": {
     "react": "^18.3.1",

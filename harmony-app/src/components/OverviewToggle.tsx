@@ -9,9 +9,9 @@ export function OverviewToggle({ open, onToggle }: Props) {
     <button
       type="button"
       className={`overview-toggle${open ? ' active' : ''}`}
-      aria-label={open ? '收起今日概览' : '查看今日概览'}
+      aria-label={open ? '收起概览' : '查看概览'}
       aria-pressed={open}
-      title={open ? '收起今日概览' : '查看今日概览'}
+      title={open ? '收起概览' : '查看概览'}
       onClick={onToggle}
     >
       <svg viewBox="0 0 20 20" aria-hidden="true">

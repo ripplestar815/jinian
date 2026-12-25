@@ -310,22 +310,22 @@ export function SettingsView({
   }
 
   function updateDynamicTuning(patch: Partial<typeof dynamicTuning>) {
-    setDynamicTuning((current) => {
-      const next = {
-        blur: Math.min(
-          MAX_DYNAMIC_BLUR,
-          Math.max(0, Math.round(patch.blur ?? current.blur)),
-        ),
-        veil: Math.min(
-          MAX_DYNAMIC_VEIL,
-          Math.max(0, Math.round(patch.veil ?? current.veil)),
-        ),
-      };
-      writeDynamicTuning(next);
-      applyDynamicTuning(next);
-      return next;
-    });
+    setDynamicTuning((current) => ({
+      blur: Math.min(
+        MAX_DYNAMIC_BLUR,
+        Math.max(0, Math.round(patch.blur ?? current.blur)),
+      ),
+      veil: Math.min(
+        MAX_DYNAMIC_VEIL,
+        Math.max(0, Math.round(patch.veil ?? current.veil)),
+      ),
+    }));
   }
+
+  useEffect(() => {
+    writeDynamicTuning(dynamicTuning);
+    applyDynamicTuning(dynamicTuning);
+  }, [dynamicTuning]);
 
   function changeDynamicBlur(value: number) {
     updateDynamicTuning({ blur: value });

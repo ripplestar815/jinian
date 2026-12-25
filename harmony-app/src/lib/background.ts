@@ -113,7 +113,6 @@ export function useBackground() {
     writeWide(null);
     setSettings((current) => {
       const next = { ...current, image, wide: null };
-      applyBackground(next);
       return next;
     });
   }, []);
@@ -123,7 +122,6 @@ export function useBackground() {
     writeImage(tall);
     setSettings((current) => {
       const next = { ...current, image: tall };
-      applyBackground(next);
       return next;
     });
   }, []);
@@ -133,7 +131,6 @@ export function useBackground() {
     writeWide(wide);
     setSettings((current) => {
       const next = { ...current, wide };
-      applyBackground(next);
       return next;
     });
   }, []);
@@ -143,7 +140,6 @@ export function useBackground() {
     writeWide(null);
     setSettings((current) => {
       const next = { ...current, image: null, wide: null };
-      applyBackground(next);
       return next;
     });
   }, []);
@@ -153,7 +149,6 @@ export function useBackground() {
       const value = clamp(Math.round(blur), 0, MAX_BG_BLUR);
       writeTuning(value, current.veil);
       const next = { ...current, blur: value };
-      applyBackground(next);
       return next;
     });
   }, []);
@@ -163,7 +158,6 @@ export function useBackground() {
       const value = clamp(Math.round(veil), 0, MAX_BG_VEIL);
       writeTuning(current.blur, value);
       const next = { ...current, veil: value };
-      applyBackground(next);
       return next;
     });
   }, []);
