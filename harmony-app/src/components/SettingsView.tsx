@@ -995,7 +995,7 @@ export function SettingsView({
             <span className="settings-value">单机 · 不联网</span>
           </div>
           <div className="settings-row">
-            <span>今日一句字体</span>
+            <span>沉浸语录字体</span>
             <span className="settings-value">霞鹜文楷 Lite · OFL</span>
           </div>
           <button

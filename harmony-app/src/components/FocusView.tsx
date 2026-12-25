@@ -1,0 +1,497 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { registerBackCloser } from '../lib/back';
+import { WEEKDAY_CN, formatFull, formatMD, weekdayIdx } from '../lib/date';
+import {
+  FOCUS_MINUTES_MAX,
+  FOCUS_MINUTES_MIN,
+  FOCUS_PRESETS,
+  REST_MINUTES_MAX,
+  REST_MINUTES_MIN,
+  clockText,
+  focusHistoryTotals,
+  focusLevelOf,
+  focusMinutesMap,
+  formatTimer,
+  matchingPresetId,
+  progressRatio,
+  readFocusDurations,
+  readFocusHistory,
+  recordFocusSession,
+  stepFocusMinutes,
+  stepRestMinutes,
+  writeFocusDurations,
+} from '../lib/focus';
+import type { FocusDurations, FocusHistory, FocusMode } from '../lib/focus';
+import { setNativeKeepScreenOn } from '../lib/platform/native';
+import { heatmapCellsInOrder, heatmapGridOf, streakOf } from '../lib/stats';
+import { playFocusChime, unlockAudio } from '../lib/tone';
+import { PauseIcon } from './Icons';
+import { QuoteBlock } from './QuoteBlock';
+import { ThemeToggle } from './ThemeToggle';
+
+interface Props {
+  /** 当前是否正停留在专注标签页（决定是否保持屏幕常亮） */
+  active: boolean;
+  today: string;
+}
+
+const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
+/** 沉浸暂停键的手绘方框路径：从顶部中点顺时针绕一圈 */
+const IMMERSIVE_FRAME_PATH =
+  'M 28 7.6 L 47.9 8.1 L 48.4 28 L 47.8 47.9 L 28.1 48.3 L 8.1 47.8 L 7.6 28 L 8.2 8.1 Z';
+
+/** 专注页：手绘台历式计时，开始后进入只剩壁纸与淡计时/暂停键的沉浸模式 */
+export function FocusView({ active, today }: Props) {
+  const [durations, setDurations] = useState<FocusDurations>(() => readFocusDurations());
+  const { focusMinutes, restMinutes } = durations;
+  const presetId = matchingPresetId(focusMinutes, restMinutes);
+  const [mode, setMode] = useState<FocusMode>('focus');
+  const [running, setRunning] = useState(false);
+  const [remaining, setRemaining] = useState(() => durations.focusMinutes * 60);
+  const [now, setNow] = useState(() => new Date());
+  const [history, setHistory] = useState<FocusHistory>(() => readFocusHistory());
+  const [pickedDate, setPickedDate] = useState<string | null>(null);
+  const [notice, setNotice] = useState('');
+  const [immersive, setImmersive] = useState(false);
+  const endAtRef = useRef<number | null>(null);
+
+  const totalSeconds = (mode === 'focus' ? focusMinutes : restMinutes) * 60;
+  const ratio = progressRatio(remaining, totalSeconds);
+  const started = remaining < totalSeconds;
+  const todayStats = history[today] ?? { sessions: 0, minutes: 0 };
+  const minuteMap = useMemo(() => focusMinutesMap(history), [history]);
+  const grid = useMemo(() => heatmapGridOf(today, minuteMap), [today, minuteMap]);
+  const cells = useMemo(() => heatmapCellsInOrder(grid), [grid]);
+  const gridTotals = useMemo(
+    () => focusHistoryTotals(history, grid.start, grid.end),
+    [history, grid.start, grid.end],
+  );
+  const streak = useMemo(() => streakOf(minuteMap, today), [minuteMap, today]);
+  const detailDate = pickedDate ?? today;
+  const detailStats = history[detailDate] ?? { sessions: 0, minutes: 0 };
+  const detailAvg =
+    detailStats.sessions > 0 ? Math.round(detailStats.minutes / detailStats.sessions) : null;
+  const weekday = WEEKDAY_CN[weekdayIdx(today)];
+  const month = Number(today.slice(5, 7));
+  const day = Number(today.slice(8));
+  const endAt = endAtRef.current;
+  const endLabel = running && endAt !== null ? clockText(new Date(endAt)) : null;
+  const statusText = running
+    ? endLabel
+      ? `预计 ${endLabel} 结束`
+      : '计时中'
+    : started
+      ? '已暂停'
+      : notice;
+  const primaryLabel = running
+    ? '暂停'
+    : started
+      ? '继续'
+      : mode === 'focus'
+        ? '开始专注'
+        : '开始休息';
+  const immersiveOn = immersive && active;
+
+  /** 计时结束时用最新一轮的时长 / 模式 / today；放在 ref 里给 interval 读取 */
+  const completeRef = useRef<() => void>(() => {});
+  completeRef.current = () => {
+    setRunning(false);
+    setImmersive(false);
+    playFocusChime();
+    if (mode === 'focus') {
+      recordFocusSession(today, focusMinutes);
+      setMode('rest');
+      setRemaining(restMinutes * 60);
+      setNotice('专注完成');
+      setHistory(readFocusHistory());
+    } else {
+      setMode('focus');
+      setRemaining(focusMinutes * 60);
+      setNotice('休息结束');
+    }
+  };
+
+  useEffect(() => {
+    setHistory(readFocusHistory());
+    setPickedDate(null);
+  }, [today]);
+
+  // 只在专注页可见或计时进行中才走定时器；暂停且不可见时不用每秒刷新
+  useEffect(() => {
+    if (!active && !running) return;
+    const tick = () => {
+      setNow(new Date());
+      const endAtNow = endAtRef.current;
+      if (endAtNow === null) return;
+      const left = Math.max(0, Math.ceil((endAtNow - Date.now()) / 1000));
+      setRemaining(left);
+      if (left <= 0) {
+        endAtRef.current = null;
+        completeRef.current();
+      }
+    };
+    tick();
+    const id = window.setInterval(tick, running ? 250 : 1000);
+    return () => window.clearInterval(id);
+  }, [active, running]);
+
+  useEffect(() => {
+    const keep = active && running;
+    setNativeKeepScreenOn(keep);
+    return () => {
+      if (keep) setNativeKeepScreenOn(false);
+    };
+  }, [active, running]);
+
+  // 沉浸时把导航、日历框都藏起来，只留壁纸和很淡的计时 / 暂停键
+  useEffect(() => {
+    if (!immersiveOn) return;
+    document.documentElement.dataset.focusImmersive = 'on';
+    return () => {
+      delete document.documentElement.dataset.focusImmersive;
+    };
+  }, [immersiveOn]);
+
+  // 离开专注页（如通知跳转）时就退出沉浸，回来不再自动藏界面
+  useEffect(() => {
+    if (!active) setImmersive(false);
+  }, [active]);
+
+  // 返回键 / 侧滑：沉浸中先退出沉浸，计时继续，不直接跳回日程
+  useEffect(() => {
+    if (!immersiveOn) return;
+    return registerBackCloser(() => setImmersive(false));
+  }, [immersiveOn]);
+
+  function choosePreset(item: FocusDurations) {
+    applyDurations({ focusMinutes: item.focusMinutes, restMinutes: item.restMinutes });
+  }
+
+  function applyDurations(next: FocusDurations) {
+    if (running) return;
+    endAtRef.current = null;
+    setMode('focus');
+    setDurations(next);
+    setRemaining(next.focusMinutes * 60);
+    setNotice('');
+    writeFocusDurations(next);
+  }
+
+  function adjustFocus(delta: number) {
+    applyDurations({ ...durations, focusMinutes: stepFocusMinutes(focusMinutes, delta) });
+  }
+
+  function adjustRest(delta: number) {
+    applyDurations({ ...durations, restMinutes: stepRestMinutes(restMinutes, delta) });
+  }
+
+  function pauseTimer() {
+    const left =
+      endAtRef.current === null
+        ? remaining
+        : Math.max(0, Math.ceil((endAtRef.current - Date.now()) / 1000));
+    endAtRef.current = null;
+    setRemaining(left);
+    setRunning(false);
+    setImmersive(false);
+    setNotice('');
+  }
+
+  function toggleRunning() {
+    if (running) {
+      pauseTimer();
+      return;
+    }
+    const seconds = remaining > 0 ? remaining : totalSeconds;
+    unlockAudio();
+    endAtRef.current = Date.now() + seconds * 1000;
+    setNow(new Date());
+    setRunning(true);
+    setImmersive(true);
+    setNotice('');
+  }
+
+  function resetTimer() {
+    endAtRef.current = null;
+    setRunning(false);
+    setRemaining(totalSeconds);
+    setImmersive(false);
+    setNotice('');
+  }
+
+  function skipRest() {
+    if (mode !== 'rest') return;
+    endAtRef.current = null;
+    setRunning(false);
+    setMode('focus');
+    setRemaining(focusMinutes * 60);
+    setNotice('');
+  }
+
+  if (immersiveOn) {
+    return (
+      <div className="focus-immersive" role="group" aria-label="沉浸专注">
+        <div className="focus-immersive-center">
+          <div className="focus-immersive-faint">
+            <div className="focus-immersive-clock" aria-label={`当前时间 ${clockText(now)}`}>
+              {clockText(now)}
+            </div>
+            <div className="focus-immersive-timer" aria-label={`剩余 ${formatTimer(remaining)}`}>
+              {formatTimer(remaining)}
+            </div>
+          </div>
+          <QuoteBlock variant="immersive" />
+        </div>
+        <button
+          type="button"
+          className="focus-immersive-pause"
+          onClick={pauseTimer}
+          aria-label={`暂停并退出沉浸专注，剩余 ${formatTimer(remaining)}`}
+        >
+          <svg
+            className="focus-immersive-frame"
+            viewBox="0 0 56 56"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path className="focus-frame-base" d={IMMERSIVE_FRAME_PATH} pathLength={1} />
+            <path
+              className="focus-frame-progress"
+              d={IMMERSIVE_FRAME_PATH}
+              pathLength={1}
+              strokeDasharray="1"
+              strokeDashoffset={1 - ratio}
+            />
+          </svg>
+          <PauseIcon className="focus-immersive-pause-icon" />
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <header className="head focus-head">
+        <div className="head-top">
+          <span className="kicker">专注 · Focus</span>
+          <div className="head-tools">
+            <ThemeToggle />
+          </div>
+        </div>
+        <div className="head-rule" />
+      </header>
+
+      <div className="focus-stage">
+        <section className="focus-calendar" aria-label="专注番茄钟">
+        <div className="focus-rings" aria-hidden="true">
+          <i />
+          <i />
+          <i />
+          <i />
+        </div>
+
+        <div className="focus-top">
+          <div className="focus-date">
+            {month} 月 {day} 日 <em>{weekday}</em>
+          </div>
+          <div className="focus-clock" aria-label={`当前时间 ${clockText(now)}`}>
+            {clockText(now)}
+          </div>
+        </div>
+
+        <div className="focus-mode-row">
+          <span className={`focus-mode-badge${mode === 'rest' ? ' is-rest' : ''}`}>
+            {mode === 'focus' ? '专注' : '休息'}
+          </span>
+          <span className="focus-status">{statusText}</span>
+        </div>
+
+        <div className="focus-timer" aria-label={`剩余 ${formatTimer(remaining)}`}>
+          {formatTimer(remaining)}
+        </div>
+
+        <div
+          className={`focus-progress${mode === 'rest' ? ' is-rest' : ''}`}
+          role="progressbar"
+          aria-label="本轮进度"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(ratio * 100)}
+        >
+          <span style={{ width: `${ratio * 100}%` }} />
+        </div>
+
+        <div className="focus-presets">
+          <span className="focus-label">时长</span>
+          <div className="chips" role="group" aria-label="专注与休息时长">
+            {FOCUS_PRESETS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className="chip chip-compact"
+                aria-pressed={item.id === presetId}
+                aria-label={`专注 ${item.focusMinutes} 分钟，休息 ${item.restMinutes} 分钟`}
+                disabled={running}
+                onClick={() => choosePreset(item)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="focus-adjust" role="group" aria-label="自定义时长">
+          <div className="focus-step">
+            <span className="focus-step-label">专注</span>
+            <button
+              type="button"
+              className="focus-step-btn"
+              aria-label="减少专注时长"
+              disabled={running || focusMinutes <= FOCUS_MINUTES_MIN}
+              onClick={() => adjustFocus(-1)}
+            >
+              −
+            </button>
+            <span className="focus-step-value">
+              {focusMinutes}
+              <small>分</small>
+            </span>
+            <button
+              type="button"
+              className="focus-step-btn"
+              aria-label="增加专注时长"
+              disabled={running || focusMinutes >= FOCUS_MINUTES_MAX}
+              onClick={() => adjustFocus(1)}
+            >
+              +
+            </button>
+          </div>
+          <div className="focus-step">
+            <span className="focus-step-label">休息</span>
+            <button
+              type="button"
+              className="focus-step-btn"
+              aria-label="减少休息时长"
+              disabled={running || restMinutes <= REST_MINUTES_MIN}
+              onClick={() => adjustRest(-1)}
+            >
+              −
+            </button>
+            <span className="focus-step-value">
+              {restMinutes}
+              <small>分</small>
+            </span>
+            <button
+              type="button"
+              className="focus-step-btn"
+              aria-label="增加休息时长"
+              disabled={running || restMinutes >= REST_MINUTES_MAX}
+              onClick={() => adjustRest(1)}
+            >
+              +
+            </button>
+          </div>
+        </div>
+
+        <div className="focus-actions">
+          <button type="button" className="btn-primary focus-start" onClick={toggleRunning}>
+            {primaryLabel}
+          </button>
+          <button type="button" className="btn-ghost focus-aux" onClick={resetTimer}>
+            重置
+          </button>
+          {mode === 'rest' ? (
+            <button type="button" className="btn-ghost focus-aux" onClick={skipRest}>
+              跳过休息
+            </button>
+          ) : null}
+        </div>
+
+        <div className="focus-stats">
+          今日完成 <b>{todayStats.sessions}</b> 个番茄 · 共 <b>{todayStats.minutes}</b> 分钟
+        </div>
+        </section>
+
+        <section className="focus-stat-card" aria-label="最近 5 周专注统计">
+          <div className="focus-stat-head">
+            <span className="focus-stat-title">最近 5 周</span>
+            <span className="focus-stat-total">
+              共 <b>{gridTotals.minutes}</b> 分钟
+            </span>
+          </div>
+
+          <div className="focus-grid-weekdays" aria-hidden="true">
+            {WEEKDAYS.map((label) => (
+              <span key={label}>{label}</span>
+            ))}
+          </div>
+
+          <div className="focus-grid">
+            {cells.map((cell) => {
+              const dayStats = history[cell.date];
+              const minutes = dayStats?.minutes ?? 0;
+              const sessions = dayStats?.sessions ?? 0;
+              const level = focusLevelOf(minutes);
+              const selected = pickedDate === cell.date;
+              const className = `focus-cell lv-${level}${cell.future ? ' is-future' : ''}${
+                cell.date === today ? ' is-today' : ''
+              }${selected ? ' is-picked' : ''}`;
+              return (
+                <button
+                  key={cell.date}
+                  type="button"
+                  className={className}
+                  aria-label={`${formatFull(cell.date)}，专注 ${minutes} 分钟，${sessions} 个番茄`}
+                  title={`${formatFull(cell.date)} · 专注 ${minutes} 分钟 · ${sessions} 个番茄`}
+                  aria-pressed={selected}
+                  onClick={() => setPickedDate((current) => (current === cell.date ? null : cell.date))}
+                />
+              );
+            })}
+          </div>
+
+          <div className="focus-grid-legend" aria-hidden="true">
+            <span>少</span>
+            {[0, 1, 2, 3, 4].map((level) => (
+              <i key={level} className={`focus-cell lv-${level}`} />
+            ))}
+            <span>多</span>
+          </div>
+
+          <div className="focus-day-detail">
+            <div className="focus-day-head">
+              <span className="focus-day-title">
+                {formatMD(detailDate)} <em>{WEEKDAY_CN[weekdayIdx(detailDate)]}</em>
+              </span>
+              {detailDate === today ? <span className="focus-day-today">今天</span> : null}
+            </div>
+            <div className="focus-day-stats">
+              <div className="focus-day-stat">
+                <b>{detailStats.minutes}</b>
+                <span>专注分钟</span>
+              </div>
+              <div className="focus-day-stat">
+                <b>{detailStats.sessions}</b>
+                <span>番茄个数</span>
+              </div>
+              <div className="focus-day-stat">
+                <b>{detailAvg === null ? '—' : detailAvg}</b>
+                <span>平均每轮(分钟)</span>
+              </div>
+            </div>
+            {detailStats.minutes <= 0 ? (
+              <p className="focus-day-empty">这一天还没有专注记录。</p>
+            ) : null}
+          </div>
+
+          <div className="focus-stat-foot">
+            <span>
+              {formatMD(grid.start)} – {formatMD(grid.end)}
+            </span>
+            <span>连续 {streak} 天</span>
+          </div>
+        </section>
+      </div>
+    </>
+  );
+}

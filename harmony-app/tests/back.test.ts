@@ -16,7 +16,7 @@ function check(name: string, actual: unknown, expected: unknown) {
   }
 }
 
-const today: BackState = { sheetOpen: false, view: 'today', sectionId: null };
+const today: BackState = { sheetOpen: false, view: 'schedule', scheduleTab: 'today', sectionId: null };
 const plan = (state: BackState, armedAt: number, now: number) => {
   const result = planBack(state, armedAt, now);
   return { action: result.action, decision: result.decision };
@@ -36,8 +36,13 @@ check(
 
 // 其他页面一步回今天
 check(
-  '「全部」一步回今天',
-  plan({ sheetOpen: false, view: 'all', sectionId: null }, 0, 1000),
+  '「日程·待办」一步回今天',
+  plan({ sheetOpen: false, view: 'schedule', scheduleTab: 'open', sectionId: null }, 0, 1000),
+  { action: 'go-today', decision: 'handled' },
+);
+check(
+  '「专注」一步回今天',
+  plan({ sheetOpen: false, view: 'focus', sectionId: null }, 0, 1000),
   { action: 'go-today', decision: 'handled' },
 );
 check(
@@ -88,10 +93,19 @@ check(
 );
 
 // 关键回归：底部导航切多少次都只按一次返回就回今天
-let state: BackState = { sheetOpen: false, view: 'today', sectionId: null };
-const tabs: BackState['view'][] = ['all', 'moments', 'anniversary', 'records', 'settings', 'all', 'anniversary'];
-for (const view of tabs) state = { ...state, view };
-check('切 7 次后返回一次就回今天', plan(state, 0, 9000), {
+let state: BackState = { sheetOpen: false, view: 'schedule', scheduleTab: 'today', sectionId: null };
+const tabs: BackState[] = [
+  { sheetOpen: false, view: 'schedule', scheduleTab: 'open', sectionId: null },
+  { sheetOpen: false, view: 'focus', sectionId: null },
+  { sheetOpen: false, view: 'moments', sectionId: null },
+  { sheetOpen: false, view: 'anniversary', sectionId: null },
+  { sheetOpen: false, view: 'records', sectionId: null },
+  { sheetOpen: false, view: 'settings', sectionId: null },
+  { sheetOpen: false, view: 'focus', sectionId: null },
+  { sheetOpen: false, view: 'anniversary', sectionId: null },
+];
+for (const item of tabs) state = item;
+check('切多次后返回一次就回今天', plan(state, 0, 9000), {
   action: 'go-today',
   decision: 'handled',
 });
