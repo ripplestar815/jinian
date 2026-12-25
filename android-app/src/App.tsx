@@ -156,7 +156,7 @@ export default function App() {
   const expanded = layout === 'expanded';
   /** 平板横屏右侧栏选中的日程；手机与平板竖屏仍走弹层 */
   const [selectedScheduleId, setSelectedScheduleId] = useState<string | null>(null);
-  /** 竖屏/手机上临时展开今日概览 */
+  /** 竖屏/手机上临时展开概览 */
   const [overviewOpen, setOverviewOpen] = useState(false);
   const viewRef = useRef<View>(view);
   /** 点通知进来时这条日程该落在哪个视图：今天有就今天，否则去「全部」 */
@@ -190,7 +190,7 @@ export default function App() {
         .map((entry) => entry.record as Schedule),
     [trashEntries],
   );
-  /** 点今日概览的三个数字后，滚到对应分区并闪一下 */
+  /** 点概览的三个数字后，滚到对应分区并闪一下 */
   const [jump, setJump] = useState<{
     target: 'pending' | 'completed' | 'expired';
     nonce: number;
@@ -627,7 +627,7 @@ export default function App() {
     [schedules, selectedScheduleId],
   );
 
-  // 日程被删除 / 不在当前数据里时，右侧栏回到今日概览
+  // 日程被删除 / 不在当前数据里时，右侧栏回到概览
   useEffect(() => {
     if (selectedScheduleId && !selectedSchedule) setSelectedScheduleId(null);
   }, [selectedScheduleId, selectedSchedule]);
@@ -709,7 +709,7 @@ export default function App() {
     [expanded, openSheet],
   );
 
-  /** 今日概览三个数字：切到对应视图 / 标签页，并滚到对应分区 */
+  /** 概览三个数字：切到对应视图 / 标签页，并滚到对应分区 */
   const jumpTo = useCallback(
     (target: 'pending' | 'completed' | 'expired') => {
       setSelectedScheduleId(null);
@@ -732,10 +732,12 @@ export default function App() {
       pending={scheduleLists.todayItems.length}
       completedToday={scheduleLists.completedToday}
       expired={scheduleLists.expired.length}
+      schedules={schedules}
       grid={overview.grid}
       total={overview.total}
       streak={overview.streak}
       onJump={jumpTo}
+      onOpenSchedule={openSchedule}
       inline={inline}
     />
   );
@@ -1369,7 +1371,7 @@ export default function App() {
         <aside
           className="side-pane"
           key={selectedSchedule?.id ?? 'overview'}
-          aria-label={selectedSchedule ? '日程详情' : '今日概览'}
+          aria-label={selectedSchedule ? '日程详情' : '概览'}
         >
           {selectedSchedule ? (
             <SchedulePane

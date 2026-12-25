@@ -6,6 +6,8 @@ import { newId } from '../lib/id';
 import { MAX_MOMENT_PHOTOS, momentPhotos } from '../lib/moments';
 import { fileToPhoto } from '../lib/photo';
 import { photoSaveName } from '../lib/photo-save';
+import { CoverCropper } from './CoverCropper';
+import type { CoverCropResult } from './CoverCropper';
 import { MomentsIcon } from './Icons';
 import { PhotoViewer } from './PhotoViewer';
 import type { Moment } from '../types';
@@ -22,6 +24,9 @@ export function MomentSheet({ initial, onClose, onSaved, onDelete }: Props) {
   const [mode, setMode] = useState<'view' | 'edit'>(() => (initial ? 'view' : 'edit'));
   const [photos, setPhotos] = useState<string[]>(() => (initial ? momentPhotos(initial) : []));
   const [note, setNote] = useState(initial?.note ?? '');
+  const [cover, setCover] = useState<string | null>(() => initial?.cover ?? null);
+  /** 正在裁剪的封面源图（固定用第一张照片） */
+  const [coverCropSrc, setCoverCropSrc] = useState<string | null>(null);
   const [processing, setProcessing] = useState(false);
   const [progressText, setProgressText] = useState('');
   const [saving, setSaving] = useState(false);
@@ -34,14 +39,20 @@ export function MomentSheet({ initial, onClose, onSaved, onDelete }: Props) {
   const editButtonRef = useRef<HTMLButtonElement | null>(null);
   const noteRef = useRef<HTMLTextAreaElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const coverChipRef = useRef<HTMLButtonElement | null>(null);
+  const wasCroppingRef = useRef(false);
   const isCreate = !initial;
   const editing = mode === 'edit';
 
+  // 裁剪浮层自带焦点循环（data-focus-trap="own"）；这里不要跟着它反复开关自动聚焦，
+  // 否则裁剪确认/取消后会把焦点重新塞进「感受」输入框、在安卓上弹出软键盘
   useDialogFocus(sheetRef, editing ? (isCreate ? photoButtonRef : noteRef) : editButtonRef);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
+      // 裁剪浮层开着时 Esc 由 CoverCropper 自己处理，别连整个随感面板一起关掉
+      if (coverCropSrc) return;
       // 先关大图，再关面板
       if (zoom !== null) {
         setZoom(null);
@@ -56,7 +67,14 @@ export function MomentSheet({ initial, onClose, onSaved, onDelete }: Props) {
       document.removeEventListener('keydown', onKey);
       document.body.style.overflow = prev;
     };
-  }, [onClose, zoom]);
+  }, [onClose, zoom, coverCropSrc]);
+
+  // 裁剪层关闭后把焦点还回「裁剪封面」按钮，键盘/读屏不至于掉到页面底部
+  useEffect(() => {
+    const wasCropping = wasCroppingRef.current;
+    wasCroppingRef.current = coverCropSrc !== null;
+    if (wasCropping && coverCropSrc === null) coverChipRef.current?.focus();
+  }, [coverCropSrc]);
 
   async function handleFiles(event: ChangeEvent<HTMLInputElement>) {
     const files = Array.from(event.target.files ?? []);
@@ -89,7 +107,24 @@ export function MomentSheet({ initial, onClose, onSaved, onDelete }: Props) {
 
   function removePhoto(index: number) {
     setPhotos((prev) => prev.filter((_, i) => i !== index));
+    if (index === 0) {
+      setCover(null);
+    }
     setError(null);
+  }
+
+  function startCoverCrop() {
+    const photo = photos[0];
+    if (!photo) {
+      setError('先添加照片，再裁剪封面');
+      return;
+    }
+    setCoverCropSrc(photo);
+  }
+
+  function handleCoverCropped(result: CoverCropResult) {
+    setCover(result.dataUrl);
+    setCoverCropSrc(null);
   }
 
   async function handleSave() {
@@ -104,6 +139,7 @@ export function MomentSheet({ initial, onClose, onSaved, onDelete }: Props) {
       photo: photos[0],
       photos,
       note: note.trim(),
+      cover: cover && cover.length > 0 ? cover : null,
       createdAt: initial?.createdAt ?? now,
       deletedAt: initial?.deletedAt ?? null,
       updatedAt: now,
@@ -343,6 +379,49 @@ export function MomentSheet({ initial, onClose, onSaved, onDelete }: Props) {
           <section className="sheet-section">
             <h2 className="sec-head">
               <span className="sec-num">02</span>
+              <span className="sec-name">封面</span>
+              <span className="sec-note">{cover ? '已自定义裁剪' : '默认用第 1 张'}</span>
+            </h2>
+
+            {photos.length > 0 ? (
+              <div className="moment-cover-row">
+                <button
+                  type="button"
+                  className="cover-option moment-cover-current"
+                  aria-label="裁剪封面"
+                  onClick={startCoverCrop}
+                >
+                  <img src={cover && cover.length > 0 ? cover : photos[0]} alt="" />
+                </button>
+                <div className="moment-cover-side">
+                  <div className="chips">
+                    <button
+                      ref={coverChipRef}
+                      type="button"
+                      className="chip"
+                      onClick={startCoverCrop}
+                    >
+                      裁剪封面
+                    </button>
+                    {cover ? (
+                      <button type="button" className="chip" onClick={() => setCover(null)}>
+                        恢复默认
+                      </button>
+                    ) : null}
+                  </div>
+                  <p className="hint">
+                    默认用第 1 张照片做封面，裁成方形后随感墙会用这一张。
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <p className="hint">先从上面添加照片，再裁剪封面。</p>
+            )}
+          </section>
+
+          <section className="sheet-section">
+            <h2 className="sec-head">
+              <span className="sec-num">03</span>
               <span className="sec-name">感受</span>
             </h2>
             <div className="field">
@@ -393,6 +472,14 @@ export function MomentSheet({ initial, onClose, onSaved, onDelete }: Props) {
           src={photos[zoom]}
           name={photoSaveName(initial?.createdAt ?? Date.now(), zoom, photos[zoom])}
           onClose={() => setZoom(null)}
+        />
+      ) : null}
+
+      {coverCropSrc ? (
+        <CoverCropper
+          src={coverCropSrc}
+          onPick={handleCoverCropped}
+          onCancel={() => setCoverCropSrc(null)}
         />
       ) : null}
     </>

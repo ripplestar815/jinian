@@ -26,6 +26,8 @@ interface DragState {
 
 /** 按下后水平移动超过这个距离（CSS px）才算拖动 */
 const DRAG_SLOP = 4;
+/** 拖动时通知父组件的最小间隔：背景虚化重绘较贵，滑块本身仍逐帧跟手 */
+const EMIT_INTERVAL_MS = 50;
 
 /**
  * 只有按住滑块按钮才能拖动的 range。
@@ -47,13 +49,52 @@ export function ThumbSlider({
   const innerRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<DragState | null>(null);
   const lastEmittedRef = useRef(value);
+  const pendingRef = useRef<number | null>(null);
+  const lastEmitAtRef = useRef(0);
+  const emitTimerRef = useRef<number | null>(null);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
   const [pressed, setPressed] = useState(false);
-  const progress = sliderProgress(value, min, max);
+  /** 拖动中先由组件自己记值，保证按钮始终跟着手指；父组件按节流节奏更新背景 */
+  const [dragValue, setDragValue] = useState<number | null>(null);
+  const shownValue = dragValue ?? value;
+  const progress = sliderProgress(shownValue, min, max);
+
+  function flushEmit() {
+    if (emitTimerRef.current !== null) {
+      window.clearTimeout(emitTimerRef.current);
+      emitTimerRef.current = null;
+    }
+    const pending = pendingRef.current;
+    pendingRef.current = null;
+    if (pending === null || pending === lastEmittedRef.current) return;
+    lastEmittedRef.current = pending;
+    lastEmitAtRef.current = performance.now();
+    onChangeRef.current(pending);
+  }
+
+  function scheduleEmit(next: number) {
+    pendingRef.current = next;
+    const elapsed = performance.now() - lastEmitAtRef.current;
+    const wait = EMIT_INTERVAL_MS - elapsed;
+    if (wait <= 0) {
+      flushEmit();
+    } else if (emitTimerRef.current === null) {
+      emitTimerRef.current = window.setTimeout(flushEmit, wait);
+    }
+  }
 
   // 父组件重置数值（或从存储恢复）时同步，避免下一次拖动误判为重复值
   useEffect(() => {
     lastEmittedRef.current = value;
+    setDragValue((current) => (current === value ? null : current));
   }, [value]);
+
+  useEffect(() => {
+    return () => {
+      if (emitTimerRef.current !== null) window.clearTimeout(emitTimerRef.current);
+    };
+  }, []);
 
   function handlePointerDown(event: PointerEvent<HTMLDivElement>) {
     if (disabled || dragRef.current) return;
@@ -76,6 +117,9 @@ export function ThumbSlider({
       dragging: false,
     };
     lastEmittedRef.current = value;
+    pendingRef.current = null;
+    lastEmitAtRef.current = 0;
+    setDragValue(value);
     setPressed(true);
   }
 
@@ -96,16 +140,18 @@ export function ThumbSlider({
       max,
       step,
     );
-    if (next !== lastEmittedRef.current) {
-      lastEmittedRef.current = next;
-      onChange(next);
+    if (next !== (pendingRef.current ?? lastEmittedRef.current)) {
+      setDragValue(next);
+      scheduleEmit(next);
     }
   }
 
-  function handlePointerEnd(event: PointerEvent<HTMLDivElement>) {
+  function endDrag(event: PointerEvent<HTMLDivElement>) {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
+    flushEmit();
     dragRef.current = null;
+    setDragValue(null);
     setPressed(false);
     if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
       event.currentTarget.releasePointerCapture?.(event.pointerId);
@@ -114,18 +160,21 @@ export function ThumbSlider({
 
   function handleLostPointerCapture(event: PointerEvent<HTMLDivElement>) {
     if (dragRef.current?.pointerId === event.pointerId) {
+      flushEmit();
       dragRef.current = null;
+      setDragValue(null);
       setPressed(false);
     }
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (disabled) return;
-    const next = sliderValueFromKey(value, event.key, min, max, step);
+    const next = sliderValueFromKey(shownValue, event.key, min, max, step);
     if (next === null) return;
     event.preventDefault();
     if (next !== lastEmittedRef.current) {
       lastEmittedRef.current = next;
+      setDragValue(next);
       onChange(next);
     }
   }
@@ -142,14 +191,14 @@ export function ThumbSlider({
           aria-orientation="horizontal"
           aria-valuemin={min}
           aria-valuemax={max}
-          aria-valuenow={value}
+          aria-valuenow={shownValue}
           aria-valuetext={valueText}
           aria-disabled={disabled || undefined}
           style={{ left: `${progress * 100}%` }}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerEnd}
-          onPointerCancel={handlePointerEnd}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
           onLostPointerCapture={handleLostPointerCapture}
           onKeyDown={handleKeyDown}
         >

@@ -35,7 +35,7 @@ interface Props {
   loading: boolean;
   /** 从通知点进来时要高亮的那条日程 */
   flashId?: string | null;
-  /** 竖屏/手机：在页内展开今日概览 */
+  /** 竖屏/手机：在页内展开概览 */
   overviewOpen?: boolean;
   showOverviewToggle?: boolean;
   onToggleOverview?: () => void;

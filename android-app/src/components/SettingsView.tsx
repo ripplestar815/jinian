@@ -8,6 +8,7 @@ import {
 import { BackgroundCropper } from './BackgroundCropper';
 import type { CropTarget } from './BackgroundCropper';
 import { ThumbSlider } from './ThumbSlider';
+import { CardBindPicker } from './CardBindPicker';
 import { PrivacyPolicyText } from './PrivacyPolicyText';
 import { useTheme } from '../lib/theme';
 import type { ThemePreference } from '../lib/theme';
@@ -317,22 +318,22 @@ export function SettingsView({
   }
 
   function updateDynamicTuning(patch: Partial<typeof dynamicTuning>) {
-    setDynamicTuning((current) => {
-      const next = {
-        blur: Math.min(
-          MAX_DYNAMIC_BLUR,
-          Math.max(0, Math.round(patch.blur ?? current.blur)),
-        ),
-        veil: Math.min(
-          MAX_DYNAMIC_VEIL,
-          Math.max(0, Math.round(patch.veil ?? current.veil)),
-        ),
-      };
-      writeDynamicTuning(next);
-      applyDynamicTuning(next);
-      return next;
-    });
+    setDynamicTuning((current) => ({
+      blur: Math.min(
+        MAX_DYNAMIC_BLUR,
+        Math.max(0, Math.round(patch.blur ?? current.blur)),
+      ),
+      veil: Math.min(
+        MAX_DYNAMIC_VEIL,
+        Math.max(0, Math.round(patch.veil ?? current.veil)),
+      ),
+    }));
   }
+
+  useEffect(() => {
+    writeDynamicTuning(dynamicTuning);
+    applyDynamicTuning(dynamicTuning);
+  }, [dynamicTuning]);
 
   function changeDynamicBlur(value: number) {
     updateDynamicTuning({ blur: value });
@@ -386,15 +387,14 @@ export function SettingsView({
             >
               A-
             </button>
-            <input
-              type="range"
-              className="font-range"
+            <ThumbSlider
+              ariaLabel="字体大小比例"
+              valueText={`${Math.round(fontScale * 100)}%`}
               min={FONT_SCALE_MIN}
               max={FONT_SCALE_MAX}
               step={FONT_SCALE_STEP}
               value={fontScale}
-              aria-label="字体大小比例"
-              onChange={(e) => setFontScale(Number(e.target.value))}
+              onChange={setFontScale}
             />
             <button
               type="button"
@@ -438,19 +438,16 @@ export function SettingsView({
                   return (
                     <div className="settings-row" key={card.formId}>
                       <span>卡片 {index + 1}</span>
-                      <select
-                        className="widget-bind-select"
+                      <CardBindPicker
                         value={bound ? card.itemId : ''}
-                        aria-label={`卡片 ${index + 1} 显示的纪念日`}
-                        onChange={(event) => onBindAnniversaryCard(card.formId, event.target.value)}
-                      >
-                        {!bound ? <option value="">选择纪念日</option> : null}
-                        {anniversaryItems.map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {item.title}
-                          </option>
-                        ))}
-                      </select>
+                        options={anniversaryItems.map((item) => ({
+                          id: item.id,
+                          label: item.title,
+                        }))}
+                        placeholder="选择纪念日"
+                        ariaLabel={`卡片 ${index + 1} 显示的纪念日`}
+                        onChange={(itemId) => onBindAnniversaryCard(card.formId, itemId)}
+                      />
                     </div>
                   );
                 })
