@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { PointerEvent as ReactPointerEvent } from 'react';
+import { useWhackGame } from '../hooks/useWhackGame';
 import { registerBackCloser } from '../lib/back';
 import { WEEKDAY_CN, formatFull, formatMD, weekdayIdx } from '../lib/date';
 import {
@@ -16,23 +18,47 @@ import {
   progressRatio,
   readFocusDurations,
   readFocusHistory,
-  recordFocusSession,
+  completeFocusSession,
   stepFocusMinutes,
   stepRestMinutes,
   writeFocusDurations,
 } from '../lib/focus';
 import type { FocusDurations, FocusHistory, FocusMode } from '../lib/focus';
+import {
+  CAT_CHEER_MS,
+  CAT_PARTY_MS,
+  catCheerEnd,
+  catFocusLeave,
+  catFocusPause,
+  catFocusProgress,
+  catFocusStart,
+  catFocusStop,
+  catPartyEnd,
+  catPartyStart,
+  catRestEnd,
+  catRestPause,
+  catRestStart,
+  isCatCelebrating,
+} from '../lib/cat-companion';
 import { setNativeKeepScreenOn } from '../lib/platform/native';
 import { heatmapCellsInOrder, heatmapGridOf, streakOf } from '../lib/stats';
 import { playFocusChime, unlockAudio } from '../lib/tone';
+import { WHACK_SOUND_KEY, readWhackSettings } from '../lib/whack';
+import type { WhackSettings } from '../lib/whack';
 import { PauseIcon } from './Icons';
 import { QuoteBlock } from './QuoteBlock';
 import { ThemeToggle } from './ThemeToggle';
+import { TomatoMark } from './TomatoMark';
+import { WhackPanel } from './WhackPanel';
 
 interface Props {
   /** 当前是否正停留在专注标签页（决定是否保持屏幕常亮） */
   active: boolean;
   today: string;
+  /** 小猫菜单「开始专注」递增的启动信号：变化时直接开始 / 继续这一轮计时 */
+  startSignal?: number;
+  /** 小猫长按菜单「番茄打地鼠」递增的信号：变化时直接进入小游戏 */
+  whackStartSignal?: number;
 }
 
 const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
@@ -40,8 +66,16 @@ const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
 const IMMERSIVE_FRAME_PATH =
   'M 28 7.6 L 47.9 8.1 L 48.4 28 L 47.8 47.9 L 28.1 48.3 L 8.1 47.8 L 7.6 28 L 8.2 8.1 Z';
 
+function readWhackSoundOn(): boolean {
+  try {
+    return localStorage.getItem(WHACK_SOUND_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
 /** 专注页：手绘台历式计时，开始后进入只剩壁纸与淡计时/暂停键的沉浸模式 */
-export function FocusView({ active, today }: Props) {
+export function FocusView({ active, today, startSignal = 0, whackStartSignal = 0 }: Props) {
   const [durations, setDurations] = useState<FocusDurations>(() => readFocusDurations());
   const { focusMinutes, restMinutes } = durations;
   const presetId = matchingPresetId(focusMinutes, restMinutes);
@@ -53,7 +87,15 @@ export function FocusView({ active, today }: Props) {
   const [pickedDate, setPickedDate] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const [immersive, setImmersive] = useState(false);
+  const [whackSoundOn, setWhackSoundOn] = useState(readWhackSoundOn);
+  const [whackSettings, setWhackSettings] = useState<WhackSettings>(readWhackSettings);
   const endAtRef = useRef<number | null>(null);
+  const skipGridClickRef = useRef(false);
+  const catTimerRef = useRef<number | undefined>(undefined);
+  const lastStartSignalRef = useRef(startSignal);
+  const lastWhackStartSignalRef = useRef(whackStartSignal);
+  const pendingWhackStartRef = useRef(false);
+  const prevActiveRef = useRef(active);
 
   const totalSeconds = (mode === 'focus' ? focusMinutes : restMinutes) * 60;
   const ratio = progressRatio(remaining, totalSeconds);
@@ -91,6 +133,50 @@ export function FocusView({ active, today }: Props) {
         ? '开始专注'
         : '开始休息';
   const immersiveOn = immersive && active;
+  const whackEnabled = active && !immersiveOn && !running;
+  const whack = useWhackGame({
+    cells,
+    history,
+    enabled: whackEnabled,
+    soundOn: whackSoundOn,
+    settings: whackSettings,
+  });
+  const whackPanelPhase =
+    whack.phase === 'countdown' || whack.phase === 'playing' || whack.phase === 'result'
+      ? whack.phase
+      : null;
+  const whackGameActive = whackPanelPhase !== null;
+
+  function clearCatTimer() {
+    if (catTimerRef.current !== undefined) {
+      window.clearTimeout(catTimerRef.current);
+      catTimerRef.current = undefined;
+    }
+  }
+
+  /** 重置 / 跳过休息：收起专注标志；若 cheer/party 庆祝定时器还在路上，让它自然播完 */
+  function stopCatSession() {
+    const celebrating = catTimerRef.current !== undefined && isCatCelebrating();
+    if (!celebrating) clearCatTimer();
+    catFocusStop(celebrating);
+  }
+
+  /** 专注完成后先亮 cheer；里程碑到点在 cheer 后切 party，再回落 */
+  function scheduleCatCelebration(milestone: boolean) {
+    clearCatTimer();
+    catTimerRef.current = window.setTimeout(() => {
+      catTimerRef.current = undefined;
+      if (!milestone) {
+        catCheerEnd();
+        return;
+      }
+      catPartyStart();
+      catTimerRef.current = window.setTimeout(() => {
+        catTimerRef.current = undefined;
+        catPartyEnd();
+      }, CAT_PARTY_MS);
+    }, CAT_CHEER_MS);
+  }
 
   /** 计时结束时用最新一轮的时长 / 模式 / today；放在 ref 里给 interval 读取 */
   const completeRef = useRef<() => void>(() => {});
@@ -99,12 +185,14 @@ export function FocusView({ active, today }: Props) {
     setImmersive(false);
     playFocusChime();
     if (mode === 'focus') {
-      recordFocusSession(today, focusMinutes);
+      const outcome = completeFocusSession(today, focusMinutes);
       setMode('rest');
       setRemaining(restMinutes * 60);
       setNotice('专注完成');
       setHistory(readFocusHistory());
+      scheduleCatCelebration(outcome.cat.milestone);
     } else {
+      catRestEnd();
       setMode('focus');
       setRemaining(focusMinutes * 60);
       setNotice('休息结束');
@@ -115,6 +203,11 @@ export function FocusView({ active, today }: Props) {
     setHistory(readFocusHistory());
     setPickedDate(null);
   }, [today]);
+
+  // 在设置页改完小游戏难度，回到专注页时读取最新配置
+  useEffect(() => {
+    if (active) setWhackSettings(readWhackSettings());
+  }, [active]);
 
   // 只在专注页可见或计时进行中才走定时器；暂停且不可见时不用每秒刷新
   useEffect(() => {
@@ -128,12 +221,88 @@ export function FocusView({ active, today }: Props) {
       if (left <= 0) {
         endAtRef.current = null;
         completeRef.current();
+        return;
+      }
+      if (mode === 'focus') {
+        catFocusProgress(Math.max(0, (totalSeconds - left) * 1000));
       }
     };
     tick();
     const id = window.setInterval(tick, running ? 250 : 1000);
     return () => window.clearInterval(id);
-  }, [active, running]);
+  }, [active, running, mode, totalSeconds]);
+
+  // 小猫长按菜单「开始专注」：直接开一轮专注；暂停中的专注则接着剩余时间继续
+  useEffect(() => {
+    if (startSignal === lastStartSignalRef.current) return;
+    if (!active) return;
+    lastStartSignalRef.current = startSignal;
+    if (running) return;
+    clearCatTimer();
+    const resume =
+      mode === 'focus' && remaining > 0 && remaining < totalSeconds
+        ? remaining
+        : focusMinutes * 60;
+    const elapsed = mode === 'focus' ? Math.max(0, (totalSeconds - resume) * 1000) : 0;
+    unlockAudio();
+    setMode('focus');
+    setRemaining(resume);
+    endAtRef.current = Date.now() + resume * 1000;
+    setNow(new Date());
+    setRunning(true);
+    setImmersive(true);
+    setNotice('');
+    catFocusStart(elapsed);
+  }, [startSignal, active, running, mode, remaining, totalSeconds, focusMinutes]);
+
+  // 小猫长按菜单「番茄打地鼠」：跳到专注页后直接开一局（跳过随机诱饵）
+  useEffect(() => {
+    if (whackStartSignal === lastWhackStartSignalRef.current) return;
+    if (!active) return;
+    lastWhackStartSignalRef.current = whackStartSignal;
+    if (running) {
+      // 计时/沉浸中选打地鼠：先暂停计时并退出沉浸，下一拍立刻开局，避免点了没反应
+      pauseTimer();
+      pendingWhackStartRef.current = true;
+      return;
+    }
+    if (immersiveOn) {
+      setImmersive(false);
+      pendingWhackStartRef.current = true;
+      return;
+    }
+    const latestSettings = readWhackSettings();
+    setWhackSettings(latestSettings);
+    whack.startDirect(latestSettings);
+  }, [whackStartSignal, active, running, immersiveOn, whack.startDirect]);
+
+  // 暂停计时 / 退出沉浸的那一拍结束后，把刚才的直进游戏请求真正开起来
+  useEffect(() => {
+    if (!pendingWhackStartRef.current || !active || !whackEnabled) return;
+    pendingWhackStartRef.current = false;
+    const latestSettings = readWhackSettings();
+    setWhackSettings(latestSettings);
+    whack.startDirect(latestSettings);
+  }, [active, whackEnabled, whack.startDirect]);
+
+  // 离开专注页且计时未运行（暂停 / 刚跳到专注页又退出）时收起专注相关表情；
+  // 刚完成的 cheer / party 庆祝保留到计时器收尾，不因切页被掐断
+  useEffect(() => {
+    const wasActive = prevActiveRef.current;
+    prevActiveRef.current = active;
+    if (wasActive && !active && !running) {
+      if (!isCatCelebrating()) clearCatTimer();
+      catFocusLeave();
+    }
+  }, [active, running, mode]);
+
+  // 卸载时清掉里程碑庆祝定时器
+  useEffect(
+    () => () => {
+      clearCatTimer();
+    },
+    [],
+  );
 
   useEffect(() => {
     const keep = active && running;
@@ -163,12 +332,66 @@ export function FocusView({ active, today }: Props) {
     return registerBackCloser(() => setImmersive(false));
   }, [immersiveOn]);
 
+  // 返回键 / 侧滑：小游戏中先退出小游戏
+  useEffect(() => {
+    if (whack.phase === 'idle') return;
+    return registerBackCloser(() => whack.exit());
+  }, [whack.phase, whack.exit]);
+
+  // 页面任意点击都提前解锁音频，避免第一次番茄音效等待 resume 而延迟
+  useEffect(() => {
+    if (!whackSoundOn) return;
+    unlockAudio();
+    const unlock = () => unlockAudio();
+    window.addEventListener('click', unlock, { capture: true, passive: true });
+    return () => window.removeEventListener('click', unlock, true);
+  }, [whackSoundOn]);
+
+  function toggleWhackSound() {
+    const next = !whackSoundOn;
+    setWhackSoundOn(next);
+    if (next) unlockAudio();
+    try {
+      localStorage.setItem(WHACK_SOUND_KEY, next ? 'on' : 'off');
+    } catch {
+      /* 存不了就只在本次打开期间生效 */
+    }
+  }
+
+  /** 游戏格和番茄诱饵在按下瞬间就响应，不等抬手后的 click，减少音画延迟 */
+  function handleGridPointerDown(
+    event: ReactPointerEvent<HTMLButtonElement>,
+    index: number,
+    isGameCell: boolean,
+    isLure: boolean,
+  ) {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    if (isGameCell) {
+      skipGridClickRef.current = true;
+      whack.strike(index);
+      return;
+    }
+    if (isLure && whack.phase === 'idle') {
+      skipGridClickRef.current = true;
+      whack.startFromLure();
+      return;
+    }
+    skipGridClickRef.current = false;
+  }
+
+  function consumeGridClick(): boolean {
+    if (!skipGridClickRef.current) return false;
+    skipGridClickRef.current = false;
+    return true;
+  }
+
   function choosePreset(item: FocusDurations) {
     applyDurations({ focusMinutes: item.focusMinutes, restMinutes: item.restMinutes });
   }
 
   function applyDurations(next: FocusDurations) {
     if (running) return;
+    stopCatSession();
     endAtRef.current = null;
     setMode('focus');
     setDurations(next);
@@ -195,6 +418,8 @@ export function FocusView({ active, today }: Props) {
     setRunning(false);
     setImmersive(false);
     setNotice('');
+    if (mode === 'focus') catFocusPause();
+    else catRestPause();
   }
 
   function toggleRunning() {
@@ -202,6 +427,7 @@ export function FocusView({ active, today }: Props) {
       pauseTimer();
       return;
     }
+    if (whack.phase !== 'idle') whack.exit();
     const seconds = remaining > 0 ? remaining : totalSeconds;
     unlockAudio();
     endAtRef.current = Date.now() + seconds * 1000;
@@ -209,9 +435,17 @@ export function FocusView({ active, today }: Props) {
     setRunning(true);
     setImmersive(true);
     setNotice('');
+    if (mode === 'focus') {
+      clearCatTimer();
+      catFocusStart(Math.max(0, (totalSeconds - seconds) * 1000));
+    } else {
+      // 开始休息保留 cheer；若刚完成的里程碑庆祝还在路上，让派对庆祝播完再回落
+      catRestStart();
+    }
   }
 
   function resetTimer() {
+    stopCatSession();
     endAtRef.current = null;
     setRunning(false);
     setRemaining(totalSeconds);
@@ -221,6 +455,7 @@ export function FocusView({ active, today }: Props) {
 
   function skipRest() {
     if (mode !== 'rest') return;
+    stopCatSession();
     endAtRef.current = null;
     setRunning(false);
     setMode('focus');
@@ -412,12 +647,24 @@ export function FocusView({ active, today }: Props) {
         </div>
         </section>
 
-        <section className="focus-stat-card" aria-label="最近 5 周专注统计">
+        <section
+          className="focus-stat-card"
+          aria-label={whackGameActive ? '番茄打地鼠小游戏' : '最近 5 周专注统计'}
+        >
           <div className="focus-stat-head">
-            <span className="focus-stat-title">最近 5 周</span>
-            <span className="focus-stat-total">
-              共 <b>{gridTotals.minutes}</b> 分钟
-            </span>
+            {whackGameActive ? (
+              <>
+                <span className="focus-stat-title">番茄打地鼠</span>
+                <span className="focus-stat-total">越打越快</span>
+              </>
+            ) : (
+              <>
+                <span className="focus-stat-title">最近 5 周</span>
+                <span className="focus-stat-total">
+                  共 <b>{gridTotals.minutes}</b> 分钟
+                </span>
+              </>
+            )}
           </div>
 
           <div className="focus-grid-weekdays" aria-hidden="true">
@@ -426,70 +673,143 @@ export function FocusView({ active, today }: Props) {
             ))}
           </div>
 
-          <div className="focus-grid">
-            {cells.map((cell) => {
+          <div
+            className={`focus-grid${whackGameActive ? ' is-whack' : ''}${
+              whack.phase === 'burst' ? ' is-bursting' : ''
+            }`}
+          >
+            {cells.map((cell, index) => {
+              if (whackGameActive) {
+                const isTomato = whack.phase === 'playing' && whack.activeHoles.includes(index);
+                const isHit = whack.phase === 'playing' && whack.hitHoles.includes(index);
+                const isWrong = whack.phase === 'playing' && whack.wrongHoles.includes(index);
+                return (
+                  <button
+                    key={cell.date}
+                    type="button"
+                    className={`focus-cell whack-cell${isTomato ? ' is-tomato' : ''}${
+                      isHit ? ' is-hit' : ''
+                    }${isWrong ? ' is-wrong' : ''}`}
+                    aria-label={isTomato ? '番茄，点击得分' : '空格子，点错扣一次机会'}
+                    onPointerDown={(event) => handleGridPointerDown(event, index, true, false)}
+                    onClick={() => {
+                      if (consumeGridClick()) return;
+                      whack.strike(index);
+                    }}
+                  >
+                    {isTomato ? <TomatoMark /> : null}
+                    {isHit ? <TomatoMark bursting /> : null}
+                  </button>
+                );
+              }
+
               const dayStats = history[cell.date];
               const minutes = dayStats?.minutes ?? 0;
               const sessions = dayStats?.sessions ?? 0;
               const level = focusLevelOf(minutes);
               const selected = pickedDate === cell.date;
+              const lure = whack.lureDate === cell.date;
+              const bursting = whack.phase === 'burst' && lure;
               const className = `focus-cell lv-${level}${cell.future ? ' is-future' : ''}${
                 cell.date === today ? ' is-today' : ''
-              }${selected ? ' is-picked' : ''}`;
+              }${selected ? ' is-picked' : ''}${lure ? ' is-lure' : ''}${
+                bursting ? ' is-bursting' : ''
+              }`;
               return (
                 <button
                   key={cell.date}
                   type="button"
                   className={className}
-                  aria-label={`${formatFull(cell.date)}，专注 ${minutes} 分钟，${sessions} 个番茄`}
-                  title={`${formatFull(cell.date)} · 专注 ${minutes} 分钟 · ${sessions} 个番茄`}
-                  aria-pressed={selected}
-                  onClick={() => setPickedDate((current) => (current === cell.date ? null : cell.date))}
-                />
+                  aria-label={
+                    lure
+                      ? '番茄，点击进入打番茄小游戏'
+                      : `${formatFull(cell.date)}，专注 ${minutes} 分钟，${sessions} 个番茄`
+                  }
+                  title={
+                    lure
+                      ? '点击番茄，开始小游戏'
+                      : `${formatFull(cell.date)} · 专注 ${minutes} 分钟 · ${sessions} 个番茄`
+                  }
+                  aria-pressed={lure ? undefined : selected}
+                  onPointerDown={(event) => handleGridPointerDown(event, index, false, lure)}
+                  onClick={() => {
+                    if (consumeGridClick()) return;
+                    if (lure) {
+                      if (whack.phase === 'idle') whack.startFromLure();
+                      return;
+                    }
+                    if (whack.phase !== 'idle') return;
+                    setPickedDate((current) => (current === cell.date ? null : cell.date));
+                  }}
+                >
+                  {lure ? <TomatoMark bursting={bursting} /> : null}
+                </button>
               );
             })}
           </div>
 
-          <div className="focus-grid-legend" aria-hidden="true">
-            <span>少</span>
-            {[0, 1, 2, 3, 4].map((level) => (
-              <i key={level} className={`focus-cell lv-${level}`} />
-            ))}
-            <span>多</span>
-          </div>
+          {!whackGameActive ? (
+            <div className="focus-grid-legend" aria-hidden="true">
+              <span>少</span>
+              {[0, 1, 2, 3, 4].map((level) => (
+                <i key={level} className={`focus-cell lv-${level}`} />
+              ))}
+              <span>多</span>
+            </div>
+          ) : null}
 
-          <div className="focus-day-detail">
-            <div className="focus-day-head">
-              <span className="focus-day-title">
-                {formatMD(detailDate)} <em>{WEEKDAY_CN[weekdayIdx(detailDate)]}</em>
+          {whackPanelPhase ? (
+            <WhackPanel
+              phase={whackPanelPhase}
+              countdownLeft={whack.countdownLeft}
+              elapsedSeconds={whack.elapsedSeconds}
+              lives={whack.lives}
+              maxLives={whack.maxLives}
+              speed={whack.speed}
+              score={whack.score}
+              best={whack.best}
+              newBest={whack.newBest}
+              soundOn={whackSoundOn}
+              onToggleSound={toggleWhackSound}
+              onReplay={whack.replay}
+              onExit={whack.exit}
+            />
+          ) : (
+            <div className="focus-day-detail">
+              <div className="focus-day-head">
+                <span className="focus-day-title">
+                  {formatMD(detailDate)} <em>{WEEKDAY_CN[weekdayIdx(detailDate)]}</em>
+                </span>
+                {detailDate === today ? <span className="focus-day-today">今天</span> : null}
+              </div>
+              <div className="focus-day-stats">
+                <div className="focus-day-stat">
+                  <b>{detailStats.minutes}</b>
+                  <span>专注分钟</span>
+                </div>
+                <div className="focus-day-stat">
+                  <b>{detailStats.sessions}</b>
+                  <span>番茄个数</span>
+                </div>
+                <div className="focus-day-stat">
+                  <b>{detailAvg === null ? '—' : detailAvg}</b>
+                  <span>平均每轮(分钟)</span>
+                </div>
+              </div>
+              {detailStats.minutes <= 0 ? (
+                <p className="focus-day-empty">这一天还没有专注记录。</p>
+              ) : null}
+            </div>
+          )}
+
+          {!whackGameActive ? (
+            <div className="focus-stat-foot">
+              <span>
+                {formatMD(grid.start)} – {formatMD(grid.end)}
               </span>
-              {detailDate === today ? <span className="focus-day-today">今天</span> : null}
+              <span>连续 {streak} 天</span>
             </div>
-            <div className="focus-day-stats">
-              <div className="focus-day-stat">
-                <b>{detailStats.minutes}</b>
-                <span>专注分钟</span>
-              </div>
-              <div className="focus-day-stat">
-                <b>{detailStats.sessions}</b>
-                <span>番茄个数</span>
-              </div>
-              <div className="focus-day-stat">
-                <b>{detailAvg === null ? '—' : detailAvg}</b>
-                <span>平均每轮(分钟)</span>
-              </div>
-            </div>
-            {detailStats.minutes <= 0 ? (
-              <p className="focus-day-empty">这一天还没有专注记录。</p>
-            ) : null}
-          </div>
-
-          <div className="focus-stat-foot">
-            <span>
-              {formatMD(grid.start)} – {formatMD(grid.end)}
-            </span>
-            <span>连续 {streak} 天</span>
-          </div>
+          ) : null}
         </section>
       </div>
     </>

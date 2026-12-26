@@ -3,23 +3,17 @@
     android:id="@+id/anniv_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#2B2927">
+    android:background="@drawable/widget_anniv_bg">
 
+    <!-- 圆角裁切、压暗蒙层与手绘彩框都画在封面位图里，RemoteViews 只用标准 ImageView -->
     <ImageView
         android:id="@+id/anniv_cover"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:background="@drawable/widget_anniv_bg"
         android:contentDescription="@null"
-        android:scaleType="centerCrop"
-        android:src="@drawable/anniv_cover_01" />
-
-    <!-- 桌面小部件容器只支持少数 View 类型：半透明蒙层用 ImageView，别用裸 View（部分桌面会加载失败） -->
-    <ImageView
-        android:id="@+id/anniv_scrim"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:background="#661A1714"
-        android:contentDescription="@null" />
+        android:scaleType="fitXY"
+        android:src="@drawable/widget_anniv_preview" />
 
     <LinearLayout
         android:layout_width="match_parent"

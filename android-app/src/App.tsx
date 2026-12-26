@@ -6,6 +6,7 @@ import { TodayOverview } from './components/TodayOverview';
 import { SchedulePane } from './components/SchedulePane';
 import { ScheduleView } from './components/ScheduleView';
 import { FocusView } from './components/FocusView';
+import { CatCompanion } from './components/CatCompanion';
 import { AnniversaryView } from './components/AnniversaryView';
 import { RecordsView } from './components/RecordsView';
 import { RecordSectionView } from './components/RecordSectionView';
@@ -45,6 +46,7 @@ import {
 } from './lib/platform/native';
 import type { LaunchIntentPayload, NativeWidgetForm } from './lib/platform/native';
 import { reminderPlanForSync, reminderPlanSignature } from './lib/reminders';
+import type { MelodyPlayRequest } from './lib/melody';
 import {
   markNotifyPermissionAsked,
   readNotifyPrefs,
@@ -154,12 +156,18 @@ export default function App() {
   } = useAppData();
 
   const [view, setView] = useState<View>('schedule');
+  /** 小猫菜单「开始专注」递增：让已经挂载的 FocusView 直接开始一轮专注 */
+  const [focusStartNonce, setFocusStartNonce] = useState(0);
+  /** 小猫菜单「番茄打地鼠」递增：跳到专注页后直接进入小游戏 */
+  const [whackStartNonce, setWhackStartNonce] = useState(0);
   const layout = useLayoutMode();
   const expanded = layout === 'expanded';
   /** 平板横屏右侧栏选中的日程；手机与平板竖屏仍走弹层 */
   const [selectedScheduleId, setSelectedScheduleId] = useState<string | null>(null);
   /** 竖屏/手机上临时展开概览 */
   const [overviewOpen, setOverviewOpen] = useState(false);
+  /** 从设置里的乐谱列表跳到概览逐行演奏 */
+  const [melodyPlay, setMelodyPlay] = useState<MelodyPlayRequest | null>(null);
   const viewRef = useRef<View>(view);
   /** 点通知进来时这条日程该落在日程页的哪个子标签：今天有就今天，否则去待办 */
   const launchTabRef = useRef<(id: string) => ScheduleTab>(() => 'today');
@@ -491,6 +499,42 @@ export default function App() {
     [view, scheduleTab],
   );
 
+  // 离开日程/概览（例如回设置）就结束逐行演奏
+  useEffect(() => {
+    if (view !== 'schedule') setMelodyPlay(null);
+  }, [view]);
+
+  const playMelodyFromSettings = useCallback(
+    (songId: string) => {
+      setSheet(null);
+      setSectionId(null);
+      setSelectedScheduleId(null);
+      setOverviewOpen(true);
+      setScheduleTab('today');
+      setMelodyPlay({ id: songId, nonce: Date.now() });
+      changeView('schedule');
+      if (mainRef.current) mainRef.current.scrollTop = 0;
+    },
+    [changeView],
+  );
+
+  /** 小猫双击 / 长按菜单：跳到专注页（不自动开始计时） */
+  const openFocusFromCat = useCallback(() => {
+    changeView('focus');
+  }, [changeView]);
+
+  /** 小猫长按菜单「开始专注」：跳转并让 FocusView 直接开始一轮专注 */
+  const startFocusFromCat = useCallback(() => {
+    setFocusStartNonce((n) => n + 1);
+    changeView('focus');
+  }, [changeView]);
+
+  /** 小猫长按菜单「番茄打地鼠」：跳到专注页并直接开一局小游戏 */
+  const playWhackFromCat = useCallback(() => {
+    setWhackStartNonce((n) => n + 1);
+    changeView('focus');
+  }, [changeView]);
+
   /**
    * 通知点进来：切到「今天」高亮对应那条。
    * 冷启动从原生一次取（take），热启动由原生侧调 window.__qdLaunch 推过来。
@@ -736,8 +780,10 @@ export default function App() {
   /** 点一行日程：平板横屏在右侧看详情，其余情况仍打开弹层 */
   const openSchedule = useCallback(
     (schedule: Schedule) => {
-      if (expanded) setSelectedScheduleId(schedule.id);
-      else openSheet({ kind: 'schedule', initial: schedule });
+      if (expanded) {
+        setMelodyPlay(null);
+        setSelectedScheduleId(schedule.id);
+      } else openSheet({ kind: 'schedule', initial: schedule });
     },
     [expanded, openSheet],
   );
@@ -764,6 +810,8 @@ export default function App() {
       grid={overview.grid}
       total={overview.total}
       streak={overview.streak}
+      melodyPlay={melodyPlay}
+      onExitMelodyPlay={() => setMelodyPlay(null)}
       onJump={jumpTo}
       onOpenSchedule={openSchedule}
       inline={inline}
@@ -1398,11 +1446,17 @@ export default function App() {
               onChangeNotifyTime={changeNotifyTime}
               onRequestNotification={requestNotificationPermission}
               onTestReminder={sendTestReminder}
+              onPlayMelody={playMelodyFromSettings}
             />
           ) : null}
         </div>
         <div className={view === 'focus' ? 'focus-slot' : 'focus-slot is-stashed'}>
-          <FocusView active={view === 'focus'} today={today} />
+          <FocusView
+            active={view === 'focus'}
+            today={today}
+            startSignal={focusStartNonce}
+            whackStartSignal={whackStartNonce}
+          />
         </div>
       </main>
 
@@ -1428,6 +1482,14 @@ export default function App() {
       ) : null}
 
       {!expanded ? <BottomNav view={view} onChange={changeView} onNew={openNew} /> : null}
+
+      <CatCompanion
+        layout={layout}
+        onOpenFocus={openFocusFromCat}
+        onStartFocus={startFocusFromCat}
+        onPlayWhack={playWhackFromCat}
+        onNotice={showToast}
+      />
 
       {sheet?.kind === 'schedule' ? (
         <ScheduleSheet
