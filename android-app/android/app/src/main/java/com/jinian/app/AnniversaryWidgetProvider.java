@@ -39,6 +39,10 @@ public class AnniversaryWidgetProvider extends AppWidgetProvider {
     private static final String PREFS = "qd_anniversary_widget_state";
     private static final String KEY_SNAPSHOT = "snapshot_json";
     private static final String KEY_BINDINGS = "bindings_json";
+    private static final String KEY_PENDING_PIN = "pin_pending_json";
+    /** 一键添加卡片时记住新卡片要绑定的纪念日；用户没确认添加就在 2 分钟后作废 */
+    private static final long PENDING_PIN_TTL_MS = 2 * 60 * 1000L;
+    static final String ACTION_PIN_RESULT = "com.jinian.app.ACTION_ANNIVERSARY_PIN_RESULT";
     private static final String COVER_PREFIX = "anniv-cover-";
     private static final int MAX_PAYLOAD_CHARS = 200000;
     private static final long MAX_COVERS_CHARS = 32L * 1024 * 1024;
@@ -76,8 +80,18 @@ public class AnniversaryWidgetProvider extends AppWidgetProvider {
     public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
         if (appWidgetIds == null) return;
         for (int id : appWidgetIds) {
+            consumePendingPinForWidget(context, id);
             updateWidget(context, appWidgetManager, id);
         }
+    }
+
+    @Override
+    public void onReceive(Context context, Intent intent) {
+        if (intent != null && ACTION_PIN_RESULT.equals(intent.getAction())) {
+            handlePinResult(context, intent);
+            return;
+        }
+        super.onReceive(context, intent);
     }
 
     @Override
@@ -155,6 +169,137 @@ public class AnniversaryWidgetProvider extends AppWidgetProvider {
         prefs(app).edit().putString(KEY_BINDINGS, bindings.toString()).apply();
         updateWidget(app, manager, id);
         return true;
+    }
+
+    /**
+     * 网页调用入口：弹出系统「添加到桌面」确认，并记住新卡片要绑定的纪念日。
+     * 返回 false 表示当前桌面不支持一键添加卡片。
+     */
+    static synchronized boolean requestPin(Context context, String itemId) throws Exception {
+        if (itemId == null) throw new IllegalArgumentException("纪念日参数无效");
+        String wanted = itemId.trim();
+        if (wanted.isEmpty() || wanted.length() > 200) {
+            throw new IllegalArgumentException("纪念日参数无效");
+        }
+        Context app = context.getApplicationContext();
+        AppWidgetManager manager = AppWidgetManager.getInstance(app);
+        if (!manager.isRequestPinAppWidgetSupported()) return false;
+        JSONObject pending = new JSONObject();
+        pending.put("itemId", wanted);
+        pending.put("at", System.currentTimeMillis());
+        JSONArray existing = new JSONArray();
+        int[] ids = manager.getAppWidgetIds(new ComponentName(app, AnniversaryWidgetProvider.class));
+        for (int id : ids) existing.put(id);
+        pending.put("excludeIds", existing);
+        prefs(app).edit().putString(KEY_PENDING_PIN, pending.toString()).apply();
+        try {
+            Intent success = new Intent(app, AnniversaryWidgetProvider.class);
+            success.setAction(ACTION_PIN_RESULT);
+            PendingIntent callback = PendingIntent.getBroadcast(
+                    app, 0, success, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            boolean requested = manager.requestPinAppWidget(
+                    new ComponentName(app, AnniversaryWidgetProvider.class), null, callback);
+            if (!requested) clearPendingPin(app);
+            return requested;
+        } catch (RuntimeException e) {
+            // 请求确认框失败别把「待绑定」留到 TTL 里误绑后面的新卡片
+            clearPendingPin(app);
+            throw e;
+        }
+    }
+
+    /** 系统添加确认后回传新卡片 id：把它绑定到刚才在纪念日详情里点「添加到桌面」的那条 */
+    private static synchronized void handlePinResult(Context context, Intent intent) {
+        Context app = context.getApplicationContext();
+        JSONObject pending = readPendingPin(app);
+        if (pending == null) return;
+        int widgetId = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,
+                AppWidgetManager.INVALID_APPWIDGET_ID);
+        if (widgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
+            widgetId = findNewWidgetId(app, pending);
+        }
+        if (widgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
+            // 个别桌面不回传 id 或卡片注册略晚：留给 onUpdate 消费，别急着清掉
+            return;
+        }
+        // 只接受发起添加前不存在的新卡片，避免外部伪造广播把老卡片改绑
+        if (isExcludedWidget(pending, widgetId) || !widgetExists(app, widgetId)) return;
+        String itemId = pending.optString("itemId", "");
+        clearPendingPin(app);
+        bindPendingItem(app, widgetId, itemId);
+    }
+
+    /** 新卡片首次 onUpdate 时绑定待添加的纪念日；发起前已存在的卡片在排除列表里，不会误绑 */
+    private static synchronized void consumePendingPinForWidget(Context context, int widgetId) {
+        Context app = context.getApplicationContext();
+        JSONObject pending = readPendingPin(app);
+        if (pending == null) return;
+        if (isExcludedWidget(pending, widgetId)) return;
+        String itemId = pending.optString("itemId", "");
+        clearPendingPin(app);
+        bindPendingItem(app, widgetId, itemId);
+    }
+
+    private static boolean isExcludedWidget(JSONObject pending, int widgetId) {
+        JSONArray exclude = pending.optJSONArray("excludeIds");
+        if (exclude == null) return false;
+        for (int i = 0; i < exclude.length(); i++) {
+            if (exclude.optInt(i, -1) == widgetId) return true;
+        }
+        return false;
+    }
+
+    private static boolean widgetExists(Context app, int widgetId) {
+        AppWidgetManager manager = AppWidgetManager.getInstance(app);
+        int[] ids = manager.getAppWidgetIds(new ComponentName(app, AnniversaryWidgetProvider.class));
+        for (int id : ids) {
+            if (id == widgetId) return true;
+        }
+        return false;
+    }
+
+    private static int findNewWidgetId(Context app, JSONObject pending) {
+        AppWidgetManager manager = AppWidgetManager.getInstance(app);
+        int[] ids = manager.getAppWidgetIds(new ComponentName(app, AnniversaryWidgetProvider.class));
+        for (int id : ids) {
+            if (!isExcludedWidget(pending, id)) return id;
+        }
+        return AppWidgetManager.INVALID_APPWIDGET_ID;
+    }
+
+    private static void bindPendingItem(Context app, int widgetId, String itemId) {
+        if (itemId == null || itemId.isEmpty()) return;
+        JSONObject snapshot = loadSnapshot(app);
+        JSONArray items = snapshot == null ? null : snapshot.optJSONArray("items");
+        if (items == null || findItem(items, itemId) == null) return;
+        try {
+            bind(app, String.valueOf(widgetId), itemId);
+        } catch (Exception ignored) {
+            // 绑定失败不影响卡片按默认规则显示纪念日
+        }
+    }
+
+    private static void clearPendingPin(Context context) {
+        prefs(context.getApplicationContext()).edit().remove(KEY_PENDING_PIN).apply();
+    }
+
+    private static JSONObject readPendingPin(Context context) {
+        Context app = context.getApplicationContext();
+        String raw = prefs(app).getString(KEY_PENDING_PIN, "");
+        if (raw == null || raw.isEmpty()) return null;
+        try {
+            JSONObject value = new JSONObject(raw);
+            String itemId = value.optString("itemId", "");
+            long at = value.optLong("at", 0L);
+            if (itemId.isEmpty() || at <= 0 || System.currentTimeMillis() - at > PENDING_PIN_TTL_MS) {
+                clearPendingPin(app);
+                return null;
+            }
+            return value;
+        } catch (Exception e) {
+            clearPendingPin(app);
+            return null;
+        }
     }
 
     private static void updateWidget(Context context, AppWidgetManager manager, int widgetId) {

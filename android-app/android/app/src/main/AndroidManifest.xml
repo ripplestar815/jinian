@@ -97,4 +97,6 @@
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
+    <!-- 小米 / HyperOS 桌面：允许应用请求把纪念日卡片一键添加到桌面（普通权限、安装即授予，其他系统忽略） -->
+    <uses-permission android:name="com.miui.home.launcher.permission.INSTALL_WIDGET" />
 </manifest>

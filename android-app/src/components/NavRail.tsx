@@ -8,13 +8,30 @@ interface Props {
   onNew: () => void;
 }
 
-/** 平板横屏用的左侧竖向导航 */
+/** 平板横屏用的左侧竖向导航：上方三项、中间新建、下方三项，上下对称 */
 export function NavRail({ view, onChange, onNew }: Props) {
+  const split = Math.floor(NAV_TABS.length / 2);
+  const renderTabs = (tabs: typeof NAV_TABS) =>
+    tabs.map((tab) => {
+      const Icon = tab.icon;
+      const active = view === tab.key;
+      return (
+        <button
+          key={tab.key}
+          type="button"
+          className={`nav-rail-tab${active ? ' active' : ''}`}
+          aria-current={active ? 'page' : undefined}
+          onClick={() => onChange(tab.key)}
+        >
+          <Icon className="nav-rail-icon" />
+          <span className="nav-rail-label">{tab.label}</span>
+        </button>
+      );
+    });
+
   return (
     <nav className="nav-rail" aria-label="主导航">
-      <div className="nav-rail-brand" aria-hidden="true">
-        记念
-      </div>
+      <div className="nav-rail-group">{renderTabs(NAV_TABS.slice(0, split))}</div>
       <button
         type="button"
         className="nav-rail-new"
@@ -24,24 +41,7 @@ export function NavRail({ view, onChange, onNew }: Props) {
         <PlusIcon className="nav-rail-new-icon" />
         <span>新建</span>
       </button>
-      <div className="nav-rail-tabs">
-        {NAV_TABS.map((tab) => {
-          const Icon = tab.icon;
-          const active = view === tab.key;
-          return (
-            <button
-              key={tab.key}
-              type="button"
-              className={`nav-rail-tab${active ? ' active' : ''}`}
-              aria-current={active ? 'page' : undefined}
-              onClick={() => onChange(tab.key)}
-            >
-              <Icon className="nav-rail-icon" />
-              <span className="nav-rail-label">{tab.label}</span>
-            </button>
-          );
-        })}
-      </div>
+      <div className="nav-rail-group">{renderTabs(NAV_TABS.slice(split))}</div>
     </nav>
   );
 }

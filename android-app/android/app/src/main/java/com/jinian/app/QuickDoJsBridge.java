@@ -11,6 +11,7 @@ import android.os.Environment;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.util.Base64;
+import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 
@@ -147,6 +148,46 @@ final class QuickDoJsBridge {
                 resolve(callbackId, ok, ok ? "" : "没有找到这张卡片，请删掉后重新添加");
             } catch (Exception e) {
                 resolve(callbackId, false, "更新卡片失败");
+            }
+        });
+    }
+
+    /**
+     * 网页调用：QuickDoNative.openAnniversaryWidgetManager(itemId, callbackId)
+     * 弹出系统「添加到桌面」确认框，确认添加的新纪念日卡片会直接绑定到 itemId。
+     */
+    @JavascriptInterface
+    public void openAnniversaryWidgetManager(String itemId, String callbackId) {
+        // 走 widgetExecutor 串行：保证 App 刚同步的纪念日快照先落盘，再拉系统确认框
+        runWidget(() -> activity.runOnUiThread(() -> {
+            try {
+                boolean requested = AnniversaryWidgetProvider.requestPin(activity, itemId);
+                if (requested) {
+                    resolve(callbackId, true, "");
+                } else {
+                    resolve(callbackId, false, "当前桌面不支持一键添加卡片，请手动添加到桌面");
+                }
+            } catch (Exception e) {
+                String message = e.getMessage();
+                resolve(callbackId, false,
+                        message == null || message.isEmpty() ? "添加到桌面失败" : message);
+            }
+        }));
+    }
+
+    /** 网页调用：QuickDoNative.setKeepScreenOn(keep) —— 专注计时期间保持屏幕常亮 */
+    @JavascriptInterface
+    public void setKeepScreenOn(final boolean keep) {
+        activity.runOnUiThread(() -> {
+            try {
+                if (activity.getWindow() == null) return;
+                if (keep) {
+                    activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                } else {
+                    activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                }
+            } catch (Exception ignored) {
+                // 保持常亮失败不影响计时
             }
         });
     }

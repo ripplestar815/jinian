@@ -58,6 +58,7 @@ async function callNative(
     | 'setAnniversaryWidget'
     | 'getWidgetForms'
     | 'bindWidgetForm'
+    | 'openAnniversaryWidgetManager'
     | 'openNotificationSettings',
   invoke: (bridge: QuickDoNativeBridge, id: string) => void,
   options: { timeoutMs?: number; timeoutMessage: string },
@@ -405,6 +406,35 @@ export async function bindNativeAnniversaryForm(formId: string, itemId: string):
     { timeoutMs: 5000, timeoutMessage: '更新卡片超时' },
   );
   if (!ok) throw new Error(message || '更新卡片失败');
+}
+
+/** 当前原生壳是否支持从纪念日详情一键添加到桌面 */
+export function supportsNativeAnniversaryWidgetPin(): boolean {
+  if (!isNativePlatform()) return false;
+  const bridge = nativeBridge();
+  return !!bridge && typeof bridge.openAnniversaryWidgetManager === 'function';
+}
+
+/** 原生端：专注计时开始时保持屏幕常亮，暂停 / 离开时恢复 */
+export function setNativeKeepScreenOn(keep: boolean): void {
+  if (!isNativePlatform()) return;
+  const bridge = nativeBridge();
+  if (!bridge || typeof bridge.setKeepScreenOn !== 'function') return;
+  try {
+    bridge.setKeepScreenOn(keep);
+  } catch {
+    /* 保持常亮失败不影响计时 */
+  }
+}
+
+/** 原生端：弹出系统「添加到桌面」确认框，并准备把新卡片绑定到指定纪念日 */
+export async function openNativeAnniversaryWidgetManager(itemId: string): Promise<void> {
+  const { ok, message } = await callNative(
+    'openAnniversaryWidgetManager',
+    (bridge, id) => bridge.openAnniversaryWidgetManager?.(itemId, id),
+    { timeoutMs: 5000, timeoutMessage: '添加到桌面超时' },
+  );
+  if (!ok) throw new Error(message || '添加到桌面失败');
 }
 
 export interface LaunchIntentPayload {

@@ -199,3 +199,15 @@ export function playHeatmapNote(frequency: number, pan = 0): void {
 export function playGlissNote(frequency: number, pan = 0): void {
   playTone(frequency, pan, 0.36, 0.15);
 }
+
+/** 专注结束的三连轻铃（C5–E5–G5） */
+export function playFocusChime(): void {
+  const notes: Array<{ frequency: number; delay: number; duration: number; pan: number }> = [
+    { frequency: 523.25, delay: 0, duration: 0.8, pan: -0.12 },
+    { frequency: 659.25, delay: 150, duration: 0.95, pan: 0 },
+    { frequency: 783.99, delay: 300, duration: 1.25, pan: 0.12 },
+  ];
+  for (const note of notes) {
+    window.setTimeout(() => playTone(note.frequency, note.pan, note.duration, 0.16), note.delay);
+  }
+}

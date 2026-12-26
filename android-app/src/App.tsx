@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BottomNav } from './components/BottomNav';
-import type { View } from './components/BottomNav';
+import type { ScheduleTab, View } from './components/BottomNav';
 import { NavRail } from './components/NavRail';
 import { TodayOverview } from './components/TodayOverview';
 import { SchedulePane } from './components/SchedulePane';
-import { TodayView } from './components/TodayView';
-import { AllView } from './components/AllView';
+import { ScheduleView } from './components/ScheduleView';
+import { FocusView } from './components/FocusView';
 import { AnniversaryView } from './components/AnniversaryView';
 import { RecordsView } from './components/RecordsView';
 import { RecordSectionView } from './components/RecordSectionView';
@@ -31,10 +31,12 @@ import { isNativePlatform } from './lib/platform/env';
 import {
   bindNativeAnniversaryForm,
   getNativeWidgetForms,
+  openNativeAnniversaryWidgetManager,
   requestNativeNotificationPermission,
   saveTextFile,
   sendNativeTestReminder,
   supportsNativeAnniversaryWidget,
+  supportsNativeAnniversaryWidgetPin,
   supportsNativeWidget,
   syncNativeAnniversaryWidget,
   syncNativeReminders,
@@ -151,7 +153,7 @@ export default function App() {
     removeAnniversary,
   } = useAppData();
 
-  const [view, setView] = useState<View>('today');
+  const [view, setView] = useState<View>('schedule');
   const layout = useLayoutMode();
   const expanded = layout === 'expanded';
   /** 平板横屏右侧栏选中的日程；手机与平板竖屏仍走弹层 */
@@ -159,12 +161,12 @@ export default function App() {
   /** 竖屏/手机上临时展开概览 */
   const [overviewOpen, setOverviewOpen] = useState(false);
   const viewRef = useRef<View>(view);
-  /** 点通知进来时这条日程该落在哪个视图：今天有就今天，否则去「全部」 */
-  const launchViewRef = useRef<(id: string) => View>(() => 'today');
-  launchViewRef.current = (id: string): View => {
+  /** 点通知进来时这条日程该落在日程页的哪个子标签：今天有就今天，否则去待办 */
+  const launchTabRef = useRef<(id: string) => ScheduleTab>(() => 'today');
+  launchTabRef.current = (id: string): ScheduleTab => {
     const target = schedules.find((s) => s.id === id);
     if (!target) return 'today';
-    return isActiveOn(target.startDate, target.durationDays, today) ? 'today' : 'all';
+    return isPendingOn(target, today) ? 'today' : 'open';
   };
   /** 点纪念日卡片进来时按 id 找对应那条；放 ref 里避免闭包拿旧列表 */
   const anniversariesRef = useRef<Anniversary[]>([]);
@@ -178,7 +180,9 @@ export default function App() {
   readyRef.current = ready;
 
   const [sectionId, setSectionId] = useState<string | null>(null);
-  const [allTab, setAllTab] = useState<'open' | 'completed'>('open');
+  const [scheduleTab, setScheduleTab] = useState<ScheduleTab>('today');
+  const scheduleTabRef = useRef<ScheduleTab>(scheduleTab);
+  const scheduleScrolls = useRef<Record<ScheduleTab, number>>({ today: 0, open: 0 });
   const [sheet, setSheet] = useState<SheetState | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const trashCount = trashEntries.length;
@@ -232,8 +236,8 @@ export default function App() {
   /** 越界缓冲：到顶 / 到底继续滑能拖出一小段，松手回弹（走事件委托，见 hook 注释） */
   useOverscroll();
   const scrolls = useRef<Record<View, number>>({
-    today: 0,
-    all: 0,
+    schedule: 0,
+    focus: 0,
     moments: 0,
     anniversary: 0,
     records: 0,
@@ -424,6 +428,10 @@ export default function App() {
     viewRef.current = view;
   }, [view]);
 
+  useEffect(() => {
+    scheduleTabRef.current = scheduleTab;
+  }, [scheduleTab]);
+
   const sectionRef = useRef<string | null>(sectionId);
   useEffect(() => {
     sectionRef.current = sectionId;
@@ -456,15 +464,31 @@ export default function App() {
         if (next === 'records' && sectionId) closeSection();
         return;
       }
-      // 分区详情里的滚动位置不覆盖分区列表的
-      if (mainRef.current && !(view === 'records' && sectionId)) {
-        scrolls.current[view] = mainRef.current.scrollTop;
+      if (mainRef.current) {
+        if (view === 'schedule') {
+          scheduleScrolls.current[scheduleTab] = mainRef.current.scrollTop;
+        } else if (!(view === 'records' && sectionId)) {
+          // 分区详情里的滚动位置不覆盖分区列表的
+          scrolls.current[view] = mainRef.current.scrollTop;
+        }
       }
       setSectionId(null);
       setSelectedScheduleId(null);
       setView(next);
     },
-    [view, sectionId, closeSection],
+    [view, scheduleTab, sectionId, closeSection],
+  );
+
+  const changeScheduleTab = useCallback(
+    (next: ScheduleTab) => {
+      if (next === scheduleTab) return;
+      if (view === 'schedule' && mainRef.current) {
+        scheduleScrolls.current[scheduleTab] = mainRef.current.scrollTop;
+      }
+      setSelectedScheduleId(null);
+      setScheduleTab(next);
+    },
+    [view, scheduleTab],
   );
 
   /**
@@ -494,23 +518,28 @@ export default function App() {
         setSectionId(null);
         setSelectedScheduleId(null);
         setOverviewOpen(false);
-        if (viewRef.current !== 'today') setView('today');
+        scheduleScrolls.current.today = 0;
+        if (viewRef.current !== 'schedule') setView('schedule');
+        setScheduleTab('today');
         if (mainRef.current) mainRef.current.scrollTop = 0;
         return;
       }
       if (!payload.scheduleId) return;
       const id = payload.scheduleId;
       if (!readyRef.current) {
-        // 数据还没读完：先存下 id，等首读完成后再判断落到「今天」还是「全部」并高亮
+        // 数据还没读完：先存下 id，等首读完成后再判断落到哪个子标签并高亮
         pendingScheduleIdRef.current = id;
         return;
       }
       setSheet(null);
       setSectionId(null);
-      const targetView: View = launchViewRef.current(id);
-      if (viewRef.current !== targetView) {
-        setView(targetView);
+      setOverviewOpen(false);
+      const targetTab: ScheduleTab = launchTabRef.current(id);
+      scheduleScrolls.current[targetTab] = 0;
+      if (viewRef.current !== 'schedule') {
+        setView('schedule');
       }
+      setScheduleTab(targetTab);
       if (mainRef.current) mainRef.current.scrollTop = 0;
       setFlashId(id);
     };
@@ -546,15 +575,18 @@ export default function App() {
   }, [ready, anniversaries]);
 
   // 冷启动点日程提醒：原生 payload 可能先于 IndexedDB 首读到达，
-  // 等数据就绪后再按 id 判断目标视图并高亮，避免非「今天」的日程落错页或高亮被提前清掉
+  // 等数据就绪后再按 id 判断目标子标签并高亮，避免非「今天」的日程落错页或高亮被提前清掉
   useEffect(() => {
     const id = pendingScheduleIdRef.current;
     if (id === null || !ready) return;
     pendingScheduleIdRef.current = null;
     setSheet(null);
     setSectionId(null);
-    const targetView: View = launchViewRef.current(id);
-    if (viewRef.current !== targetView) setView(targetView);
+    setOverviewOpen(false);
+    const targetTab: ScheduleTab = launchTabRef.current(id);
+    scheduleScrolls.current[targetTab] = 0;
+    if (viewRef.current !== 'schedule') setView('schedule');
+    setScheduleTab(targetTab);
     if (mainRef.current) mainRef.current.scrollTop = 0;
     setFlashId(id);
   }, [ready, schedules, today]);
@@ -573,8 +605,9 @@ export default function App() {
 
   useLayoutEffect(() => {
     const el = mainRef.current;
-    if (el) el.scrollTop = scrolls.current[view];
-  }, [view]);
+    if (!el) return;
+    el.scrollTop = view === 'schedule' ? scheduleScrolls.current[scheduleTab] : scrolls.current[view];
+  }, [view, scheduleTab]);
 
   // 进入分区从顶部读，退回列表回到原来位置
   useLayoutEffect(() => {
@@ -709,18 +742,13 @@ export default function App() {
     [expanded, openSheet],
   );
 
-  /** 概览三个数字：切到对应视图 / 标签页，并滚到对应分区 */
+  /** 概览三个数字：切到日程页对应子标签，并滚到对应分区 */
   const jumpTo = useCallback(
     (target: 'pending' | 'completed' | 'expired') => {
       setSelectedScheduleId(null);
       setOverviewOpen(false);
-      if (target === 'pending') {
-        setAllTab('open');
-        changeView('today');
-      } else {
-        setAllTab(target === 'completed' ? 'completed' : 'open');
-        changeView('all');
-      }
+      setScheduleTab(target === 'pending' ? 'today' : 'open');
+      changeView('schedule');
       setJump({ target, nonce: Date.now() });
     },
     [changeView],
@@ -748,7 +776,7 @@ export default function App() {
       jump.target === 'pending'
         ? '[data-jump="today-pending"]'
         : jump.target === 'completed'
-          ? '[data-jump="all-completed"]'
+          ? '[data-jump="schedule-completed"]'
           : '[data-band="expired"]';
     const timer = window.setTimeout(() => {
       const el = document.querySelector<HTMLElement>(selector);
@@ -762,7 +790,7 @@ export default function App() {
       setJump(null);
     }, 140);
     return () => window.clearTimeout(timer);
-  }, [jump, view, allTab, ready]);
+  }, [jump, view, scheduleTab, ready]);
 
   /** 关面板；恢复写入期间先拦住，避免后台继续写入而用户不知情 */
   const closeSheet = useCallback(() => {
@@ -770,14 +798,20 @@ export default function App() {
     setSheet(null);
   }, []);
 
-  /** 回到「今天」：其他页面 / 分区详情都走这里，一次到位 */
+  /** 回到「日程 · 今天」：其他页面 / 分区详情 / 待办子标签都走这里，一次到位 */
   const goToday = useCallback(() => {
-    if (mainRef.current && !(viewRef.current === 'records' && sectionRef.current)) {
-      scrolls.current[viewRef.current] = mainRef.current.scrollTop;
+    if (mainRef.current) {
+      if (viewRef.current === 'schedule') {
+        scheduleScrolls.current[scheduleTabRef.current] = mainRef.current.scrollTop;
+      } else if (!(viewRef.current === 'records' && sectionRef.current)) {
+        scrolls.current[viewRef.current] = mainRef.current.scrollTop;
+      }
     }
     setSheet(null);
     setSectionId(null);
-    setView('today');
+    setOverviewOpen(false);
+    setView('schedule');
+    setScheduleTab('today');
   }, []);
 
   /**
@@ -794,6 +828,7 @@ export default function App() {
           sheetOpen: sheetRef.current !== null,
           view: viewRef.current,
           sectionId: sectionRef.current,
+          scheduleTab: scheduleTabRef.current,
         },
         backArmedAt.current,
         Date.now(),
@@ -821,10 +856,9 @@ export default function App() {
 
   const handleScheduleSaved = async (schedule: Schedule, isNew: boolean) => {
     await saveSchedule(schedule);
-    if (mainRef.current) scrolls.current[view] = mainRef.current.scrollTop;
     closeSheet();
     const visibleHere =
-      view === 'today'
+      view === 'schedule' && scheduleTab === 'today'
         ? isActiveOn(schedule.startDate, schedule.durationDays, today)
         : endDateOf(schedule.startDate, schedule.durationDays) >= today;
     if (isNew && !visibleHere) {
@@ -862,6 +896,24 @@ export default function App() {
         : prev,
     );
     showToast(next.pinned ? '已置顶' : '已取消置顶');
+  };
+
+  /** 纪念日详情一键添加桌面卡片：先确保新卡片绑定的那条已经同步给原生 */
+  const handleAnniversaryAddToWidget = async (anniversary: Anniversary) => {
+    if (anniversaryWidget) {
+      await syncNativeAnniversaryWidget(
+        anniversaryWidget.snapshot,
+        anniversaryWidget.covers,
+      ).catch(() => {});
+    }
+    await openNativeAnniversaryWidgetManager(anniversary.id);
+    // Android 上 requestPinAppWidget 弹出的是添加确认框；小米/红米等系统还需手动开启「桌面快捷方式」权限
+    showToast(
+      '已请求添加到桌面；若无弹窗，请在系统权限管理开启「桌面快捷方式」',
+      undefined,
+      undefined,
+      6000,
+    );
   };
 
   const handleMomentSaved = async (moment: Moment) => {
@@ -1227,7 +1279,8 @@ export default function App() {
     <div
       className="app"
       data-layout={layout}
-      data-pane={expanded && (view === 'today' || view === 'all') ? 'split' : 'single'}
+      data-pane={expanded && view === 'schedule' ? 'split' : 'single'}
+      data-view={view}
     >
       {expanded ? <NavRail view={view} onChange={changeView} onNew={openNew} /> : null}
       <main className="main" ref={mainRef}>
@@ -1240,33 +1293,16 @@ export default function App() {
               </button>
             </div>
           ) : null}
-          {view === 'today' ? (
-            <TodayView
+          {view === 'schedule' ? (
+            <ScheduleView
               today={today}
-              schedules={scheduleLists.todayItems}
-              completedToday={scheduleLists.completedToday}
-              loading={!ready}
-              onOpen={openSchedule}
-              onToggleDone={(s) => {
-                if (s.completionMode === 'daily') void toggleDay(s, today);
-                else void toggleDone(s, true);
-              }}
-              onNew={openNew}
-              flashId={flashId}
-              overviewOpen={!expanded && overviewOpen}
-              showOverviewToggle={!expanded}
-              onToggleOverview={() => setOverviewOpen((open) => !open)}
-              overviewContent={renderOverview(true)}
-            />
-          ) : null}
-          {view === 'all' ? (
-            <AllView
-              today={today}
+              todayItems={scheduleLists.todayItems}
               upcoming={scheduleLists.upcoming}
               expired={scheduleLists.expired}
               completed={scheduleLists.completed}
-              tab={allTab}
-              onTab={setAllTab}
+              completedToday={scheduleLists.completedToday}
+              tab={scheduleTab}
+              onTab={changeScheduleTab}
               loading={!ready}
               onOpen={openSchedule}
               onToggleOpen={(s) => {
@@ -1365,9 +1401,12 @@ export default function App() {
             />
           ) : null}
         </div>
+        <div className={view === 'focus' ? 'focus-slot' : 'focus-slot is-stashed'}>
+          <FocusView active={view === 'focus'} today={today} />
+        </div>
       </main>
 
-      {expanded && !loadError && (view === 'today' || view === 'all') ? (
+      {expanded && !loadError && view === 'schedule' ? (
         <aside
           className="side-pane"
           key={selectedSchedule?.id ?? 'overview'}
@@ -1413,6 +1452,8 @@ export default function App() {
           onSaved={handleAnniversarySaved}
           onDelete={handleAnniversaryDelete}
           onTogglePin={handleAnniversaryTogglePin}
+          onAddToWidget={handleAnniversaryAddToWidget}
+          canAddToWidget={supportsNativeAnniversaryWidgetPin()}
           onRequestPermission={requestNotificationPermission}
         />
       ) : null}

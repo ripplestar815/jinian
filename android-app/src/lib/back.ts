@@ -1,12 +1,12 @@
-import type { View } from '../components/BottomNav';
+import type { ScheduleTab, View } from '../components/BottomNav';
 
 /**
  * 返回键 / 侧滑手势的决策。
  *
  * 规则：
  * - 有弹层（新增 / 编辑 / 回收站 / 还原…）→ 先关弹层
- * - 不在「今天」→ 一步回到「今天」，不管之前切过多少次底部导航
- * - 在「今天」→ 第一次只提示，短时间内再返回一次才真的退出
+ * - 不在「日程 · 今天」→ 一步回到「日程 · 今天」，不管之前切过多少次底部导航
+ * - 在「日程 · 今天」→ 第一次只提示，短时间内再返回一次才真的退出
  *
  * 以前是拿 history 栈当返回栈，底部导航每切一次就压一条历史，
  * 切几下之后要连按很多次才能退出；现在返回是固定行为，与切页次数无关。
@@ -20,6 +20,8 @@ export interface BackState {
   view: View;
   /** 记录分区详情页的分区 id */
   sectionId: string | null;
+  /** 日程页当前子标签；只有「今天」才是首页，待办页返回时先回今天 */
+  scheduleTab?: ScheduleTab;
 }
 
 export interface BackPlan {
@@ -41,11 +43,15 @@ export function planBack(state: BackState, armedAt: number, now: number): BackPl
   if (state.sheetOpen) {
     return { action: 'close-sheet', decision: 'handled', armedAt: 0 };
   }
-  // 分区详情、其他四个页面：一步回「今天」
-  if (state.view !== 'today' || state.sectionId !== null) {
+  // 分区详情、其他页面、日程页的待办子标签：一步回「日程 · 今天」
+  const onScheduleToday =
+    state.view === 'schedule' &&
+    state.sectionId === null &&
+    (state.scheduleTab ?? 'today') === 'today';
+  if (!onScheduleToday) {
     return { action: 'go-today', decision: 'handled', armedAt: 0 };
   }
-  // 已经在「今天」：窗口内第二次返回才退出
+  // 已经在「日程 · 今天」：窗口内第二次返回才退出
   if (armedAt > 0 && now >= armedAt && now - armedAt <= EXIT_WINDOW_MS) {
     return { action: 'exit', decision: 'exit', armedAt: 0 };
   }

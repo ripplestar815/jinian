@@ -43,6 +43,9 @@ interface Props {
   onDelete: (id: string) => Promise<void>;
   /** 详情页直接置顶 / 取消置顶；外层保存后把新的记录回填进来 */
   onTogglePin: (anniversary: Anniversary) => Promise<void>;
+  /** 一键请求把当前纪念日添加到桌面卡片 */
+  onAddToWidget?: (anniversary: Anniversary) => Promise<void>;
+  canAddToWidget?: boolean;
   /** 开启提醒时申请系统通知权限；不传则按已授权处理 */
   onRequestPermission?: () => Promise<boolean>;
 }
@@ -64,6 +67,8 @@ export function AnniversarySheet({
   onSaved,
   onDelete,
   onTogglePin,
+  onAddToWidget,
+  canAddToWidget = false,
   onRequestPermission,
 }: Props) {
   const notify = useNotifyPrefs();
@@ -91,6 +96,7 @@ export function AnniversarySheet({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [coverError, setCoverError] = useState<string | null>(null);
   const [permissionBusy, setPermissionBusy] = useState(false);
+  const [widgetBusy, setWidgetBusy] = useState(false);
   const [reminderPermissionError, setReminderPermissionError] = useState<string | null>(null);
   /** 正在裁剪的封面图：新选照片是 object URL，重新调整已有照片是保存的原图 data URL */
   const [coverCropSrc, setCoverCropSrc] = useState<string | null>(null);
@@ -343,6 +349,19 @@ export function AnniversarySheet({
     }
   }
 
+  async function handleAddToWidget() {
+    if (!initial || !onAddToWidget || widgetBusy) return;
+    setWidgetBusy(true);
+    setError(null);
+    try {
+      await onAddToWidget(initial);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '添加到桌面失败，请重试');
+    } finally {
+      setWidgetBusy(false);
+    }
+  }
+
   if (viewing && initial && status) {
     return (
       <>
@@ -421,14 +440,27 @@ export function AnniversarySheet({
             >
               编辑
             </button>
-            <button
-              type="button"
-              className="btn-ghost"
-              disabled={saving}
-              onClick={() => void handleTogglePin()}
-            >
-              {initial.pinned ? '取消置顶' : '置顶'}
-            </button>
+            <div className="detail-quick-actions">
+              {canAddToWidget && onAddToWidget ? (
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  disabled={widgetBusy || saving}
+                  title="添加到桌面后直接显示这条纪念日"
+                  onClick={() => void handleAddToWidget()}
+                >
+                  {widgetBusy ? '打开中…' : '添加到桌面'}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="btn-ghost"
+                disabled={saving || widgetBusy}
+                onClick={() => void handleTogglePin()}
+              >
+                {initial.pinned ? '取消置顶' : '置顶'}
+              </button>
+            </div>
             {error ? <p className="err">{error}</p> : null}
             <div className="sheet-actions">
               <button type="button" className="btn-danger" onClick={handleDelete} disabled={saving}>
