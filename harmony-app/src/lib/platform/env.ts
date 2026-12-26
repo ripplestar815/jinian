@@ -39,6 +39,10 @@ export interface QuickDoNativeBridge {
   getWidgetForms?: (callbackId: string) => void;
   /** 给某张纪念日卡片换绑纪念日 */
   bindWidgetForm?: (formId: string, itemId: string, callbackId: string) => void;
+  /** 拉起系统卡片管理页面，优先展示纪念日卡片，并把新卡片绑定到 itemId */
+  openAnniversaryWidgetManager?: (itemId: string, callbackId: string) => void;
+  /** 专注计时期间保持屏幕常亮；无回调 */
+  setKeepScreenOn?: (keep: boolean) => void;
   /** 结束应用进程（首启隐私提示里「不同意并退出」用）；无回调 */
   exitApp?: () => void;
 }

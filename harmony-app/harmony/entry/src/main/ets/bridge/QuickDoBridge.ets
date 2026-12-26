@@ -1,5 +1,6 @@
-import { common } from '@kit.AbilityKit';
+import { common, Want } from '@kit.AbilityKit';
 import { fileIo as fs, fileUri, picker } from '@kit.CoreFileKit';
+import { formProvider } from '@kit.FormKit';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { dataSharePredicates } from '@kit.ArkData';
 import { util } from '@kit.ArkTS';
@@ -12,11 +13,13 @@ import { LaunchIntent } from './LaunchIntent';
 import {
   AnniversaryWidgetSnapshot,
   bindWidgetForm as bindAnniversaryForm,
+  clearPendingAnniversaryPin,
   listWidgetForms,
   reconcileWidgetForms,
   refreshAnniversaryForms,
   refreshWidgetForms,
   saveAnniversarySnapshot,
+  savePendingAnniversaryPin,
   saveWidgetSnapshot,
   updateAnniversaryForm,
   WidgetRefreshStats,
@@ -110,6 +113,20 @@ export class QuickDoBridge {
       return;
     }
     this.applySystemBar(context, mode);
+  }
+
+  /** 网页调用：QuickDoNative.setKeepScreenOn(on) 专注计时保持屏幕常亮 */
+  setKeepScreenOn(on: boolean): void {
+    const context = this.context;
+    if (context === null) {
+      return;
+    }
+    window
+      .getLastWindow(context)
+      .then((win: window.Window) => win.setWindowKeepScreenOn(on))
+      .catch(() => {
+        // 保持常亮失败不影响计时
+      });
   }
 
   /**
@@ -381,6 +398,38 @@ export class QuickDoBridge {
     updateAnniversaryForm(context, formId)
       .then(() => this.resolve(callbackId, true, ''))
       .catch(() => this.resolve(callbackId, true, ''));
+  }
+
+  /**
+   * 网页调用：QuickDoNative.openAnniversaryWidgetManager(itemId, callbackId)
+   * 拉起系统卡片管理页面，优先展示纪念日卡片；系统会在用户确认添加时将卡片绑定到 itemId。
+   */
+  openAnniversaryWidgetManager(itemId: string, callbackId: string): void {
+    const context = this.context;
+    if (context === null) {
+      this.resolve(callbackId, false, '应用还没准备好，请重试');
+      return;
+    }
+    try {
+      savePendingAnniversaryPin(context, itemId);
+      const want: Want = {
+        bundleName: context.abilityInfo.bundleName,
+        abilityName: 'EntryFormAbility',
+        parameters: {
+          'ohos.extra.param.key.form_dimension': 2,
+          'ohos.extra.param.key.form_name': 'anniversary',
+          'ohos.extra.param.key.module_name': 'entry'
+        }
+      };
+      formProvider.openFormManager(want);
+      this.resolve(callbackId, true, '');
+    } catch (error) {
+      clearPendingAnniversaryPin(context);
+      const err = error as BusinessError;
+      const message: string = err.message === undefined ? '打开卡片管理失败' : err.message;
+      hilog.warn(WIDGET_LOG_DOMAIN, WIDGET_LOG_TAG, 'openFormManager failed: %{public}s', message);
+      this.resolve(callbackId, false, message);
+    }
   }
 
   private async applyPickMovingPhoto(

@@ -6,6 +6,8 @@ import { util } from '@kit.ArkTS';
 const SNAPSHOT_FILE: string = 'widget-snapshot.json';
 const FORMS_FILE: string = 'widget-forms.json';
 const ANNIVERSARY_SNAPSHOT_FILE: string = 'anniversary-snapshot.json';
+const PENDING_PIN_FILE: string = 'widget-pin-pending.json';
+const PENDING_PIN_TTL_MS: number = 2 * 60 * 1000;
 const ANNIVERSARY_COVER_PREFIX: string = 'anniv-cover-';
 const ANNIVERSARY_COVER_KEY: string = 'annivCover';
 
@@ -632,6 +634,63 @@ export function pickDefaultAnniversaryItemId(
     }
   }
   return chosen;
+}
+
+/**
+ * 一键添加纪念日卡片：先记下用户想让新卡片绑定的纪念日，
+ * 等系统卡片管理确认添加、onAddForm 被回调时再取走；短时间没添加就自动作废。
+ */
+interface PendingAnniversaryPin {
+  itemId: string;
+  at: number;
+}
+
+export function savePendingAnniversaryPin(context: common.Context, itemId: string): void {
+  const id: string = itemId.trim();
+  if (id.length === 0 || id.length > 200) {
+    clearPendingAnniversaryPin(context);
+    return;
+  }
+  const value: PendingAnniversaryPin = { itemId: id, at: Date.now() };
+  writeText(context, PENDING_PIN_FILE, JSON.stringify(value));
+}
+
+export function clearPendingAnniversaryPin(context: common.Context): void {
+  writeText(context, PENDING_PIN_FILE, '');
+}
+
+export function takePendingAnniversaryPin(
+  context: common.Context,
+  snapshot: AnniversaryWidgetSnapshot | null
+): string {
+  const raw: string = readText(context, PENDING_PIN_FILE).trim();
+  if (raw.length === 0) {
+    return '';
+  }
+  clearPendingAnniversaryPin(context);
+  try {
+    const value = JSON.parse(raw) as PendingAnniversaryPin;
+    if (typeof value.itemId !== 'string' || value.itemId.length === 0) {
+      return '';
+    }
+    if (typeof value.at !== 'number' || value.at <= 0) {
+      return '';
+    }
+    if (Date.now() - value.at > PENDING_PIN_TTL_MS) {
+      return '';
+    }
+    if (snapshot === null) {
+      return '';
+    }
+    for (const item of snapshot.items) {
+      if (item.id === value.itemId) {
+        return item.id;
+      }
+    }
+  } catch (error) {
+    return '';
+  }
+  return '';
 }
 
 function validCoverId(id: string): boolean {

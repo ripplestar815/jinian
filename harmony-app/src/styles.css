@@ -15,7 +15,7 @@
  * 颜色、字体、间距、动效全部取自 src/styles/tokens.css。
  */
 
-/* 今日一句专用手写体：霞鹜文楷 Lite（SIL OFL 1.1），按名句用字裁剪，体积约 110KB */
+/* 沉浸专注引语专用手写体：霞鹜文楷 Lite（SIL OFL 1.1），按名句用字裁剪，体积约 110KB */
 @font-face {
   font-family: 'QuoteHand';
   src: url('./assets/quote-hand.woff2') format('woff2');
@@ -690,12 +690,13 @@ html[data-dynamic-bg='on'] .app::after {
 /* ---------- 分栏切换 ---------- */
 
 .tabs {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+  display: flex;
   margin-top: 18px;
 }
 
 .tab {
+  flex: 1 1 0;
+  min-width: 0;
   background: none;
   border: 0;
   padding: 13px 0;
@@ -705,6 +706,7 @@ html[data-dynamic-bg='on'] .app::after {
   text-align: left;
   color: var(--pencil);
   position: relative;
+  text-shadow: 0 0 10px var(--paper), 0 0 3px var(--paper);
   transition: color var(--dur-fast) linear;
 }
 
@@ -830,16 +832,23 @@ html[data-dynamic-bg='on'] .app::after {
 
 /* ================= 三段之三：底部导航 ================= */
 
-/* 七等分：今天 / 全部 / 随感 / 新建（居中）/ 备忘 / 记录 / 设置 */
+/* 中间是新建按钮，两侧均分标签：日程 / 随感 | 新建 | 纪念 / 记录 / 设置 */
 .nav {
   flex: none;
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   gap: 0;
   border-top: var(--stroke) solid var(--ink);
   background: var(--paper-card);
   padding: 7px var(--pad) calc(7px + env(safe-area-inset-bottom));
+}
+
+.nav-group {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  align-items: center;
 }
 
 .nav-tab {
@@ -894,8 +903,7 @@ html[data-dynamic-bg='on'] .app::after {
   align-items: center;
   justify-content: center;
   gap: 1px;
-  width: 100%;
-  max-width: 52px;
+  width: 52px;
   height: 52px;
   padding: 0;
   border: var(--stroke) solid var(--ink);
@@ -2385,6 +2393,7 @@ details.reminder > summary::-webkit-details-marker {
   }
 
   .nav-new {
+    width: 46px;
     max-width: 46px;
     height: 50px;
   }
@@ -3047,6 +3056,27 @@ details.reminder > summary::-webkit-details-marker {
   color: var(--pencil);
 }
 
+.zone-blank {
+  padding: 20px 0 18px;
+}
+
+.zone-blank .btn-ghost {
+  margin-top: 12px;
+}
+
+.detail-quick-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.detail-quick-actions .btn-ghost {
+  flex: 1 1 0;
+  min-width: 0;
+  margin-top: 0;
+  padding: 0 12px;
+}
+
 .detail-view-bar .sheet-actions {
   margin-top: 12px;
 }
@@ -3423,23 +3453,23 @@ html[data-layout='expanded'] .sheet {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 14px 8px 18px;
+  padding: 14px 8px;
   overflow-y: auto;
   background: var(--paper-card);
   border-right: var(--stroke) solid var(--ink);
 }
 
-.nav-rail-brand {
-  padding: 2px 0 8px;
-  font-family: var(--font-hand);
-  font-size: 17px;
-  font-weight: 600;
-  letter-spacing: 0.1em;
-  text-align: center;
-  color: var(--ink);
+.nav-rail-group {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
 }
 
 .nav-rail-new {
+  flex: none;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -3461,13 +3491,6 @@ html[data-layout='expanded'] .sheet {
 .nav-rail-new-icon {
   width: 20px;
   height: 20px;
-}
-
-.nav-rail-tabs {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-top: 4px;
 }
 
 .nav-rail-tab {
@@ -3564,7 +3587,7 @@ html[data-layout='expanded'] .sheet {
   padding-top: 0;
 }
 
-/* 概览：卡片 + 底部一句，整块占满右侧高度 */
+/* 概览：卡片 + 最近五周方格，整块占满右侧高度 */
 .overview-wrap {
   display: flex;
   flex-direction: column;
@@ -4167,7 +4190,7 @@ button.heatmap-cell.is-ringing {
   filter: none;
 }
 
-/* 今日一句：无边框、满墨色 + 纸色光晕，直接铺在背景上 */
+/* 沉浸引语：无边框、满墨色 + 纸色光晕，直接铺在壁纸上 */
 .quote-block {
   width: 100%;
   max-width: 520px;
@@ -4216,6 +4239,28 @@ button.heatmap-cell.is-ringing {
   .quote-text {
     animation: none;
   }
+}
+
+/* 沉浸模式里的引语：跟在倒计时下方，整体压淡 */
+.quote-block-immersive {
+  margin-top: 0;
+  max-width: 520px;
+  padding: 0 12px;
+  opacity: 0.55;
+}
+
+.quote-block-immersive .quote-text {
+  font-size: clamp(16px, 2.1vw, 19px);
+  line-height: 1.85;
+}
+
+.quote-block-immersive .quote-text[data-lang='en'] {
+  font-size: clamp(15.5px, 2vw, 18px);
+}
+
+.quote-block-immersive .quote-source {
+  margin-top: 6px;
+  font-size: 12px;
 }
 
 /* 点概览数字跳转后，目标分区闪一下 */
@@ -4326,15 +4371,10 @@ button.heatmap-cell.is-ringing {
  * 触摸 tap 后 :hover 会粘住，看起来像一直开着。黄色只表示概览已展开。
  */
 
-/* 竖屏/手机里展开的概览：不占满高度，引语跟在卡片后 */
+/* 竖屏/手机里展开的概览：不占满高度 */
 .overview-inline {
   min-height: 0;
   margin-top: 22px;
-}
-
-.overview-inline .quote-block {
-  margin-top: 28px;
-  padding-bottom: 10px;
 }
 
 /* ---------- 纪念日：和随感同一套卡片排列，封面换成天数角标 ---------- */
@@ -4594,4 +4634,743 @@ button.heatmap-cell.is-ringing {
 /* 纪念日备注通常就一句话，不用占满整块输入框 */
 .anniv-note {
   min-height: 84px;
+}
+
+/* ================= 专注 · 手绘台历番茄钟 ================= */
+
+.focus-head {
+  padding-bottom: 2px;
+}
+
+.focus-head .kicker {
+  text-shadow: 0 0 10px var(--paper), 0 0 3px var(--paper);
+}
+
+.focus-head .head-rule {
+  margin-top: 14px;
+}
+
+.focus-slot:not(.is-stashed) {
+  animation: view-in var(--dur-slow) var(--ease-out) both;
+}
+
+.focus-slot.is-stashed {
+  display: none;
+}
+
+.focus-stage {
+  margin-top: 16px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+  justify-items: center;
+}
+
+.focus-calendar,
+.focus-stat-card {
+  position: relative;
+  width: 100%;
+  max-width: 520px;
+  margin-top: 8px;
+  isolation: isolate;
+}
+
+.focus-calendar {
+  padding: 32px 24px 22px;
+}
+
+.focus-stat-card {
+  padding: 22px 24px 20px;
+}
+
+.focus-calendar::before,
+.focus-stat-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: color-mix(in srgb, var(--paper-card) 93%, transparent);
+  border: var(--stroke) solid var(--ink);
+  border-radius: var(--r-frame);
+  box-shadow: var(--shadow-card);
+  filter: url(#rough);
+}
+
+.focus-calendar > *,
+.focus-stat-card > * {
+  position: relative;
+  z-index: 1;
+}
+
+.focus-calendar > .focus-rings {
+  position: absolute;
+  top: -10px;
+  left: 50%;
+  z-index: 2;
+  display: flex;
+  gap: 22px;
+  transform: translateX(-50%);
+}
+
+.focus-rings i {
+  display: block;
+  width: 13px;
+  height: 24px;
+  border: var(--stroke) solid var(--ink);
+  border-radius: 999px;
+  background: var(--paper);
+  box-shadow: 1px 1px 0 var(--rule);
+}
+
+.focus-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.focus-date {
+  font-family: var(--font-hand);
+  font-size: 18px;
+  color: var(--ink-soft);
+}
+
+.focus-date em {
+  margin-left: 5px;
+  font-style: normal;
+  font-size: 13px;
+  color: var(--pencil);
+}
+
+.focus-clock {
+  font-family: var(--font-hand);
+  font-size: clamp(30px, 8vw, 42px);
+  line-height: 1;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.focus-mode-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.focus-mode-badge {
+  flex: none;
+  padding: 1px 10px;
+  border: 1.3px solid var(--ink);
+  border-radius: 999px;
+  background: var(--marker-yellow);
+  color: var(--on-marker);
+  font-family: var(--font-hand);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.6;
+}
+
+.focus-mode-badge.is-rest {
+  background: var(--marker-mint);
+}
+
+.focus-status {
+  font-size: 12px;
+  color: var(--pencil);
+  text-align: right;
+}
+
+.focus-timer {
+  margin-top: 2px;
+  text-align: center;
+  font-family: var(--font-hand);
+  font-size: clamp(64px, 17vw, 104px);
+  line-height: 1.05;
+  letter-spacing: 0.02em;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.focus-progress {
+  height: 12px;
+  margin-top: 8px;
+  overflow: hidden;
+  border: 1.5px solid var(--ink);
+  border-radius: 999px;
+  background: var(--paper);
+}
+
+.focus-progress > span {
+  display: block;
+  height: 100%;
+  background: var(--marker-yellow);
+  transition: width 240ms linear;
+}
+
+.focus-progress.is-rest > span {
+  background: var(--marker-mint);
+}
+
+.focus-presets {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+
+.focus-label {
+  flex: none;
+  font-size: 12px;
+  color: var(--pencil);
+}
+
+.focus-presets .chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 0;
+}
+
+.focus-presets .chip {
+  min-height: 32px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
+.focus-adjust {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1.5px dashed var(--rule);
+}
+
+.focus-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.focus-step-label {
+  font-size: 12px;
+  color: var(--pencil);
+}
+
+.focus-step-btn {
+  width: 30px;
+  height: 30px;
+  padding: 0 0 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--r-ctl);
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-hand);
+  font-size: 17px;
+  line-height: 1;
+  box-shadow: 1px 2px 0 var(--rule);
+  filter: url(#rough-sm);
+}
+
+.focus-step-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.focus-step-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.focus-step-value {
+  min-width: 44px;
+  text-align: center;
+  font-family: var(--font-hand);
+  font-size: 16px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.focus-step-value small {
+  margin-left: 2px;
+  font-size: 11px;
+  color: var(--pencil);
+}
+
+.focus-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.focus-start {
+  flex: 1 1 160px;
+  width: auto;
+  height: 46px;
+  font-size: 15px;
+}
+
+.focus-aux {
+  flex: 0 0 auto;
+  margin-top: 0;
+  height: 46px;
+  padding: 0 16px;
+  font-size: 13px;
+}
+
+.focus-stats {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1.5px dashed var(--rule);
+  text-align: center;
+  font-size: 12px;
+  color: var(--pencil);
+}
+
+.focus-stats b {
+  font-family: var(--font-hand);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+/* ---------- 专注统计：最近 5 周黄色方格 ---------- */
+
+/* 平板横屏：台历与统计左右并排；竖屏/手机上下排列 */
+@media (orientation: landscape) and (min-width: 840px) {
+  .focus-stage {
+    grid-template-columns: minmax(360px, 520px) minmax(260px, 380px);
+    gap: 28px;
+    align-items: start;
+    justify-content: center;
+  }
+
+  .focus-calendar,
+  .focus-stat-card {
+    max-width: none;
+  }
+}
+
+.app[data-view='focus'][data-layout='expanded'][data-pane='single'] .main {
+  max-width: 1040px;
+}
+
+.focus-stat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.focus-stat-title {
+  font-family: var(--font-hand);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ink-soft);
+}
+
+.focus-stat-total {
+  font-size: 12px;
+  color: var(--pencil);
+}
+
+.focus-stat-total b {
+  font-family: var(--font-hand);
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.focus-grid-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%;
+  max-width: 420px;
+  margin: 14px auto 0;
+  font-size: 10.5px;
+  color: var(--pencil);
+  text-align: center;
+}
+
+.focus-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%;
+  max-width: 420px;
+  margin: 5px auto 0;
+}
+
+.focus-cell {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 1.6px solid var(--ink);
+  border-radius: var(--r-ctl);
+  background: var(--paper);
+  box-shadow: 1px 1.5px 0 var(--rule);
+  filter: url(#rough-sm);
+  transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) linear;
+}
+
+.focus-cell:nth-child(3n + 1) {
+  border-radius: 4px 6px 3px 5px;
+}
+
+.focus-cell:nth-child(3n + 2) {
+  border-radius: 7px 4px 5px 3px;
+}
+
+.focus-cell.lv-1 {
+  background: color-mix(in srgb, var(--focus-heat) 20%, var(--paper));
+}
+
+.focus-cell.lv-2 {
+  background: color-mix(in srgb, var(--focus-heat) 42%, var(--paper));
+}
+
+.focus-cell.lv-3 {
+  background: color-mix(in srgb, var(--focus-heat) 66%, var(--paper));
+}
+
+.focus-cell.lv-4 {
+  background: color-mix(in srgb, var(--focus-heat) 88%, var(--paper));
+}
+
+.focus-cell.is-future {
+  border-style: dashed;
+}
+
+.focus-cell.is-today {
+  border-width: 2.8px;
+  box-shadow: 1.5px 2px 0 var(--rule);
+}
+
+.focus-cell.is-picked {
+  outline: 2px solid var(--focus-color);
+  outline-offset: 1px;
+}
+
+button.focus-cell:hover {
+  transform: translateY(-1px) rotate(-1deg);
+}
+
+.focus-stat-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+  font-size: 11.5px;
+  color: var(--pencil);
+}
+
+.focus-day-detail {
+  margin-top: 12px;
+  padding: 11px 14px 12px;
+  border: 1.5px dashed var(--rule);
+  border-radius: var(--r-ctl);
+  background: color-mix(in srgb, var(--paper) 62%, transparent);
+}
+
+.focus-day-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.focus-day-title {
+  font-family: var(--font-hand);
+  font-size: 15px;
+  color: var(--ink);
+}
+
+.focus-day-title em {
+  margin-left: 5px;
+  font-style: normal;
+  font-size: 11px;
+  color: var(--pencil);
+}
+
+.focus-day-today {
+  flex: none;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--marker-yellow);
+  color: var(--on-marker);
+  font-family: var(--font-hand);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.7;
+}
+
+.focus-day-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 9px;
+}
+
+.focus-day-stat {
+  text-align: center;
+}
+
+.focus-day-stat + .focus-day-stat {
+  border-left: 1.5px dashed var(--rule);
+}
+
+.focus-day-stat b {
+  display: block;
+  font-family: var(--font-hand);
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.15;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.focus-day-stat span {
+  display: block;
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: var(--pencil);
+}
+
+.focus-day-empty {
+  margin: 8px 0 0;
+  text-align: center;
+  font-size: 11px;
+  color: var(--pencil);
+}
+
+.focus-grid-legend {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 8px;
+  font-size: 10.5px;
+  color: var(--pencil);
+}
+
+.focus-grid-legend .focus-cell {
+  width: 10px;
+  height: 10px;
+  aspect-ratio: auto;
+  border-width: 1px;
+  box-shadow: none;
+  filter: none;
+}
+
+/* ---------- 沉浸专注：藏起导航和日历框，只留壁纸 + 很淡的计时与暂停键 ---------- */
+
+html[data-focus-immersive='on'] .app,
+html[data-focus-immersive='on'] .app[data-layout='expanded'] {
+  flex-direction: column;
+  max-width: none;
+}
+
+html[data-focus-immersive='on'] .app .nav-rail,
+html[data-focus-immersive='on'] .app .nav,
+html[data-focus-immersive='on'] .app .side-pane,
+html[data-focus-immersive='on'] .app .view {
+  display: none;
+}
+
+html[data-focus-immersive='on'] .app .main,
+html[data-focus-immersive='on'] .app[data-view='focus'][data-layout='expanded'][data-pane='single'] .main {
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border-right: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+html[data-focus-immersive='on'] .focus-slot:not(.is-stashed) {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  animation: none;
+}
+
+.focus-immersive {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 24px calc(96px + env(safe-area-inset-bottom, 0px));
+  user-select: none;
+}
+
+.focus-immersive-center {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(18px, 4vh, 38px);
+}
+
+.focus-immersive-faint {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  opacity: 0.32;
+  color: var(--ink);
+  text-shadow: 0 0 22px color-mix(in srgb, var(--paper) 72%, transparent),
+    0 0 6px color-mix(in srgb, var(--paper) 55%, transparent);
+  pointer-events: none;
+}
+
+.focus-immersive-clock {
+  font-family: var(--font-hand);
+  font-size: clamp(18px, 4vw, 26px);
+  letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
+}
+
+.focus-immersive-timer {
+  font-family: var(--font-hand);
+  font-size: clamp(72px, 22vw, 148px);
+  line-height: 1;
+  letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+.focus-immersive-pause {
+  position: absolute;
+  left: 50%;
+  bottom: calc(32px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  width: 56px;
+  height: 56px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-ctl);
+  background: color-mix(in srgb, var(--paper-card) 16%, transparent);
+  color: color-mix(in srgb, var(--ink) 58%, transparent);
+  opacity: 0.62;
+  transition: opacity var(--dur-fast) linear;
+}
+
+.focus-immersive-pause:active,
+.focus-immersive-pause:focus-visible {
+  opacity: 0.95;
+}
+
+.focus-immersive-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  filter: url(#rough-sm);
+  pointer-events: none;
+}
+
+.focus-frame-base,
+.focus-frame-progress {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.focus-frame-base {
+  stroke: color-mix(in srgb, var(--ink) 34%, transparent);
+  stroke-width: 1.8;
+}
+
+.focus-frame-progress {
+  stroke: color-mix(in srgb, var(--ink) 82%, transparent);
+  stroke-width: 2.1;
+  transition: stroke-dashoffset 240ms linear;
+}
+
+.focus-immersive-pause-icon {
+  position: relative;
+  z-index: 1;
+  width: 24px;
+  height: 24px;
+}
+
+@media (max-height: 560px) {
+  .focus-immersive {
+    padding-top: 16px;
+    padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .focus-immersive-center {
+    gap: 10px;
+  }
+
+  .focus-immersive-timer {
+    font-size: clamp(52px, 15vh, 96px);
+  }
+
+  .quote-block-immersive .quote-text {
+    font-size: 15px;
+    line-height: 1.65;
+  }
+
+  .quote-block-immersive .quote-source {
+    margin-top: 3px;
+    font-size: 11px;
+  }
+}
+
+@media (max-width: 420px) {
+  .focus-calendar {
+    padding: 28px 16px 18px;
+  }
+
+  .focus-stat-card {
+    padding: 20px 16px 18px;
+  }
+
+  .focus-grid-weekdays,
+  .focus-grid {
+    gap: 5px;
+  }
+
+  .focus-timer {
+    font-size: clamp(58px, 19vw, 84px);
+  }
+
+  .focus-adjust {
+    gap: 8px;
+  }
+
+  .focus-step {
+    gap: 6px;
+  }
+
+  .focus-step-value {
+    min-width: 40px;
+  }
+
+  .focus-aux {
+    padding: 0 12px;
+  }
 }

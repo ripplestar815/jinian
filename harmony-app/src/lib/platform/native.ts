@@ -53,7 +53,8 @@ async function callNative(
     | 'setWidgetSnapshot'
     | 'setAnniversaryWidget'
     | 'getWidgetForms'
-    | 'bindWidgetForm',
+    | 'bindWidgetForm'
+    | 'openAnniversaryWidgetManager',
   invoke: (bridge: QuickDoNativeBridge, id: string) => void,
   options: { timeoutMs?: number; timeoutMessage: string },
 ): Promise<{ ok: boolean; message: string }> {
@@ -356,6 +357,35 @@ export async function bindNativeAnniversaryForm(formId: string, itemId: string):
     { timeoutMs: 5000, timeoutMessage: '更新卡片超时' },
   );
   if (!ok) throw new Error(message || '更新卡片失败');
+}
+
+/** 当前原生壳是否支持从纪念日详情一键拉起卡片管理 */
+export function supportsNativeAnniversaryWidgetPin(): boolean {
+  if (!isNativePlatform()) return false;
+  const bridge = nativeBridge();
+  return !!bridge && typeof bridge.openAnniversaryWidgetManager === 'function';
+}
+
+/** 原生端：专注计时开始时保持屏幕常亮，暂停 / 离开时恢复 */
+export function setNativeKeepScreenOn(keep: boolean): void {
+  if (!isNativePlatform()) return;
+  const bridge = nativeBridge();
+  if (!bridge || typeof bridge.setKeepScreenOn !== 'function') return;
+  try {
+    bridge.setKeepScreenOn(keep);
+  } catch {
+    /* 保持常亮失败不影响计时 */
+  }
+}
+
+/** 原生端：拉起系统卡片管理，优先展示纪念日卡片并准备绑定指定纪念日 */
+export async function openNativeAnniversaryWidgetManager(itemId: string): Promise<void> {
+  const { ok, message } = await callNative(
+    'openAnniversaryWidgetManager',
+    (bridge, id) => bridge.openAnniversaryWidgetManager?.(itemId, id),
+    { timeoutMs: 5000, timeoutMessage: '打开卡片管理超时' },
+  );
+  if (!ok) throw new Error(message || '打开卡片管理失败');
 }
 
 export interface LaunchIntentPayload {
