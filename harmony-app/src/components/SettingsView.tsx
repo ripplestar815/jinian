@@ -504,7 +504,7 @@ export function SettingsView({
                         />
                       </div>
                       <div className="settings-actions">
-                        <button type="button" className="btn-plain" onClick={resetBackground}>
+                        <button type="button" className="chip bg-reset" onClick={resetBackground}>
                           恢复默认
                         </button>
                       </div>
@@ -524,7 +524,7 @@ export function SettingsView({
                     <button type="button" className="chip" onClick={() => pickBackground('tall')}>
                       更换图片
                     </button>
-                    <button type="button" className="btn-plain" onClick={resetBackground}>
+                    <button type="button" className="chip bg-reset" onClick={resetBackground}>
                       恢复默认
                     </button>
                   </div>
@@ -672,7 +672,7 @@ export function SettingsView({
                 <div className="settings-actions">
                   <button
                     type="button"
-                    className="btn-plain"
+                    className="chip bg-reset"
                     onClick={handleRemoveDynamic}
                     disabled={dynamicBusy}
                   >

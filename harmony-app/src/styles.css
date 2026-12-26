@@ -1800,6 +1800,17 @@ details.reminder > summary::-webkit-details-marker {
   margin-top: 0;
 }
 
+/* 背景「恢复默认 / 移除动态壁纸」用桃色小按钮，和蓝色更换按钮区分开，比纯文字更醒目 */
+.bg-reset {
+  background: var(--marker-peach);
+  font-weight: 600;
+}
+
+.bg-reset:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .settings-slider {
   display: flex;
   flex-direction: column;
