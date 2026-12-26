@@ -13,6 +13,12 @@ export interface MelodyPlayRequest {
   nonce: number;
 }
 
+/** 从设置页或小猫菜单跳到概览解谱时传递的请求 */
+export interface MelodyHintRequest {
+  songId: string;
+  nonce: number;
+}
+
 /** 都是公版传统旋律，且完全落在 C4–F5、没有升降音 */
 export const MELODY_SONGS: readonly MelodySong[] = [
   {
@@ -356,4 +362,17 @@ export function parseUnlockedMelodies(raw: string | null): string[] {
 export function addUnlockedMelody(ids: readonly string[], id: string): string[] {
   if (!SONG_IDS.has(id) || ids.includes(id)) return [...ids];
   return [...ids, id];
+}
+
+/** 从还没解锁的曲目里按随机值挑一首；全部解锁时返回 null */
+export function pickLockedMelody(
+  unlocked: readonly string[],
+  randomValue: number,
+): MelodySong | null {
+  const locked = lockedMelodies(unlocked);
+  if (locked.length === 0) return null;
+  const safe = Number.isFinite(randomValue)
+    ? Math.min(1 - Number.EPSILON, Math.max(0, randomValue))
+    : 0;
+  return locked[Math.floor(safe * locked.length)] ?? locked[0];
 }

@@ -10,6 +10,7 @@ import type { CropTarget } from './BackgroundCropper';
 import { PrivacyPolicyText } from './PrivacyPolicyText';
 import { useTheme } from '../lib/theme';
 import type { ThemePreference } from '../lib/theme';
+import { useCatCompanion } from '../lib/cat-companion';
 import { DB_VERSION } from '../lib/db';
 import { MomentsIcon } from './Icons';
 import { ThemeToggle } from './ThemeToggle';
@@ -138,6 +139,7 @@ export function SettingsView({
   onPlayMelody,
 }: Props) {
   const { preference, setPreference } = useTheme();
+  const catCompanion = useCatCompanion();
   const { image, wide, blur, veil, chooseImage, chooseTall, chooseWide, removeImage, setBlur, setVeil } =
     useBackground();
   const bgFileRef = useRef<HTMLInputElement | null>(null);
@@ -522,6 +524,57 @@ export function SettingsView({
           </div>
           <p className="settings-hint">
             手动选过后不再跟随系统。
+          </p>
+          <div className="settings-row">
+            <span>小猫专注挂件</span>
+            <span className="settings-value">
+              {catCompanion.enabled ? '显示' : '已隐藏'} · 已专注 {catCompanion.focusCount} 次
+            </span>
+          </div>
+          <div className="settings-chips" role="group" aria-label="小猫专注挂件显示开关">
+            <button
+              type="button"
+              className="chip"
+              aria-pressed={catCompanion.enabled}
+              onClick={() => catCompanion.setEnabled(true)}
+            >
+              显示
+            </button>
+            <button
+              type="button"
+              className="chip"
+              aria-pressed={!catCompanion.enabled}
+              onClick={() => catCompanion.setEnabled(false)}
+            >
+              隐藏
+            </button>
+          </div>
+          <div className="settings-row">
+            <span>小猫互动音效</span>
+            <span className="settings-value">
+              {catCompanion.catSoundEnabled ? '开启' : '已关闭'}
+            </span>
+          </div>
+          <div className="settings-chips" role="group" aria-label="小猫互动音效开关">
+            <button
+              type="button"
+              className="chip"
+              aria-pressed={catCompanion.catSoundEnabled}
+              onClick={() => catCompanion.setSoundEnabled(true)}
+            >
+              开启
+            </button>
+            <button
+              type="button"
+              className="chip"
+              aria-pressed={!catCompanion.catSoundEnabled}
+              onClick={() => catCompanion.setSoundEnabled(false)}
+            >
+              关闭
+            </button>
+          </div>
+          <p className="settings-hint">
+            可拖动贴边；轻点摸摸、双击进专注、长按菜单。
           </p>
         </div>
         <div className="settings-subhead">
@@ -1234,14 +1287,14 @@ export function SettingsView({
                 </button>
               </div>
               <p className="settings-hint">
-                点音符可试听；一行敲完点「换行」记下一行，最多 {RECORDER_MAX_LINES} 行。自建乐谱只保存在本机，不随预置曲目发布。
+                点音符试听，「换行」记下一行（最多 {RECORDER_MAX_LINES} 行），只存本机。
               </p>
             </div>
           ) : null}
           {melodyOpen ? (
             customMelodies.length === 0 && unlockedSongs.length === 0 ? (
               <p className="settings-hint">
-                乐谱集还是空的。可以点「记一段」自己录一首，或在概览敲对偶尔出现的小乐谱来解锁。
+                还没有乐谱：可「记一段」自建，或在概览敲对小乐谱解锁。
               </p>
             ) : (
               <div className="melody-collection" role="list" aria-label="乐谱集">
@@ -1301,7 +1354,7 @@ export function SettingsView({
             )
           ) : (
             <p className="settings-hint">
-              这里收着已解锁的公版乐谱和你自建的乐谱；点开查看，点任意一首会跳到概览逐行演奏。想弹别的歌可以点「记一段」自己录入。
+              点开查看乐谱，点曲目即可跳到概览演奏。
             </p>
           )}
         </div>
@@ -1323,7 +1376,7 @@ export function SettingsView({
               </button>
             ))}
           </div>
-          <p className="settings-hint">{whackLevel.note}；分数越高番茄冒得越快。</p>
+          <p className="settings-hint">{whackLevel.note}，越打越快。</p>
           <div className="settings-row">
             <span>番茄诱饵概率</span>
             <span className="settings-value">{Math.round(whackSettings.lureChance * 100)}%</span>
@@ -1342,7 +1395,7 @@ export function SettingsView({
             ))}
           </div>
           <p className="settings-hint">
-            专注页的最近 5 周方格偶尔会冒出番茄，点它进入打番茄小游戏；每次打开专注页重新判定。
+            专注页方格偶尔会冒出番茄，点它直接开玩。
           </p>
         </div>
       </section>

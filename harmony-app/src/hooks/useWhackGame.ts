@@ -59,6 +59,8 @@ export interface WhackGame {
   newBest: boolean;
   speed: number;
   startFromLure: () => void;
+  /** 跳过诱饵点击直接进入倒计时（小猫长按菜单「放松一下」选中打地鼠时用）；可同步传入刚读取的设置 */
+  startDirect: (nextSettings?: WhackSettings) => void;
   strike: (hole: number) => void;
   replay: () => void;
   exit: () => void;
@@ -183,6 +185,25 @@ export function useWhackGame({ cells, history, enabled, soundOn, settings }: Opt
     }
     phaseRef.current = 'burst';
     setPhase('burst');
+  }, [resetRound, playNextMelodyNote]);
+
+  const startDirect = useCallback((nextSettings?: WhackSettings) => {
+    if (
+      phaseRef.current === 'burst' ||
+      phaseRef.current === 'countdown' ||
+      phaseRef.current === 'playing'
+    ) {
+      return;
+    }
+    if (nextSettings) settingsRef.current = nextSettings;
+    setLureDate(null);
+    resetRound();
+    if (soundOnRef.current) {
+      unlockAudio();
+      playNextMelodyNote(0);
+    }
+    phaseRef.current = 'countdown';
+    setPhase('countdown');
   }, [resetRound, playNextMelodyNote]);
 
   const addPulse = useCallback((hole: number, kind: CellPulse['kind']) => {
@@ -386,6 +407,7 @@ export function useWhackGame({ cells, history, enabled, soundOn, settings }: Opt
     newBest,
     speed: whackDifficulty(score, settings).speed,
     startFromLure,
+    startDirect,
     strike,
     replay,
     exit,

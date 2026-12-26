@@ -18,12 +18,27 @@ import {
   progressRatio,
   readFocusDurations,
   readFocusHistory,
-  recordFocusSession,
+  completeFocusSession,
   stepFocusMinutes,
   stepRestMinutes,
   writeFocusDurations,
 } from '../lib/focus';
 import type { FocusDurations, FocusHistory, FocusMode } from '../lib/focus';
+import {
+  CAT_PARTY_MS,
+  catFocusLeave,
+  catFocusPause,
+  catFocusProgress,
+  catFocusStart,
+  catFocusStop,
+  catPartyEnd,
+  catRestEnd,
+  catRestPause,
+  catRestStart,
+  catWhackEnd,
+  catWhackStart,
+  isCatCelebrating,
+} from '../lib/cat-companion';
 import { setNativeKeepScreenOn } from '../lib/platform/native';
 import { heatmapCellsInOrder, heatmapGridOf, streakOf } from '../lib/stats';
 import { playFocusChime, unlockAudio } from '../lib/tone';
@@ -39,6 +54,10 @@ interface Props {
   /** 当前是否正停留在专注标签页（决定是否保持屏幕常亮） */
   active: boolean;
   today: string;
+  /** 小猫菜单「开始专注」递增的启动信号：变化时直接开始 / 继续这一轮计时 */
+  startSignal?: number;
+  /** 小猫长按菜单「放松一下」选中打地鼠时递增的信号：变化时直接进入小游戏 */
+  whackStartSignal?: number;
 }
 
 const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
@@ -55,7 +74,7 @@ function readWhackSoundOn(): boolean {
 }
 
 /** 专注页：手绘台历式计时，开始后进入只剩壁纸与淡计时/暂停键的沉浸模式 */
-export function FocusView({ active, today }: Props) {
+export function FocusView({ active, today, startSignal = 0, whackStartSignal = 0 }: Props) {
   const [durations, setDurations] = useState<FocusDurations>(() => readFocusDurations());
   const { focusMinutes, restMinutes } = durations;
   const presetId = matchingPresetId(focusMinutes, restMinutes);
@@ -71,6 +90,11 @@ export function FocusView({ active, today }: Props) {
   const [whackSettings, setWhackSettings] = useState<WhackSettings>(readWhackSettings);
   const endAtRef = useRef<number | null>(null);
   const skipGridClickRef = useRef(false);
+  const catTimerRef = useRef<number | undefined>(undefined);
+  const lastStartSignalRef = useRef(startSignal);
+  const lastWhackStartSignalRef = useRef(whackStartSignal);
+  const pendingWhackStartRef = useRef(false);
+  const prevActiveRef = useRef(active);
 
   const totalSeconds = (mode === 'focus' ? focusMinutes : restMinutes) * 60;
   const ratio = progressRatio(remaining, totalSeconds);
@@ -108,10 +132,11 @@ export function FocusView({ active, today }: Props) {
         ? '开始专注'
         : '开始休息';
   const immersiveOn = immersive && active;
+  const whackEnabled = active && !immersiveOn && !running;
   const whack = useWhackGame({
     cells,
     history,
-    enabled: active && !immersiveOn && !running,
+    enabled: whackEnabled,
     soundOn: whackSoundOn,
     settings: whackSettings,
   });
@@ -121,6 +146,29 @@ export function FocusView({ active, today }: Props) {
       : null;
   const whackGameActive = whackPanelPhase !== null;
 
+  function clearCatTimer() {
+    if (catTimerRef.current !== undefined) {
+      window.clearTimeout(catTimerRef.current);
+      catTimerRef.current = undefined;
+    }
+  }
+
+  /** 重置 / 跳过休息：收起专注标志；若 cheer/party 庆祝定时器还在路上，让它自然播完 */
+  function stopCatSession() {
+    const celebrating = catTimerRef.current !== undefined && isCatCelebrating();
+    if (!celebrating) clearCatTimer();
+    catFocusStop(celebrating);
+  }
+
+  /** 专注完成后亮一下 party，到点回落 */
+  function scheduleCatCelebration() {
+    clearCatTimer();
+    catTimerRef.current = window.setTimeout(() => {
+      catTimerRef.current = undefined;
+      catPartyEnd();
+    }, CAT_PARTY_MS);
+  }
+
   /** 计时结束时用最新一轮的时长 / 模式 / today；放在 ref 里给 interval 读取 */
   const completeRef = useRef<() => void>(() => {});
   completeRef.current = () => {
@@ -128,12 +176,14 @@ export function FocusView({ active, today }: Props) {
     setImmersive(false);
     playFocusChime();
     if (mode === 'focus') {
-      recordFocusSession(today, focusMinutes);
+      completeFocusSession(today, focusMinutes);
       setMode('rest');
       setRemaining(restMinutes * 60);
       setNotice('专注完成');
       setHistory(readFocusHistory());
+      scheduleCatCelebration();
     } else {
+      catRestEnd();
       setMode('focus');
       setRemaining(focusMinutes * 60);
       setNotice('休息结束');
@@ -162,12 +212,96 @@ export function FocusView({ active, today }: Props) {
       if (left <= 0) {
         endAtRef.current = null;
         completeRef.current();
+        return;
+      }
+      if (mode === 'focus') {
+        catFocusProgress(Math.max(0, (totalSeconds - left) * 1000));
       }
     };
     tick();
     const id = window.setInterval(tick, running ? 250 : 1000);
     return () => window.clearInterval(id);
-  }, [active, running]);
+  }, [active, running, mode, totalSeconds]);
+
+  // 小猫长按菜单「开始专注」：直接开一轮专注；暂停中的专注则接着剩余时间继续
+  useEffect(() => {
+    if (startSignal === lastStartSignalRef.current) return;
+    if (!active) return;
+    lastStartSignalRef.current = startSignal;
+    if (running) return;
+    clearCatTimer();
+    const resume =
+      mode === 'focus' && remaining > 0 && remaining < totalSeconds
+        ? remaining
+        : focusMinutes * 60;
+    const elapsed = mode === 'focus' ? Math.max(0, (totalSeconds - resume) * 1000) : 0;
+    unlockAudio();
+    setMode('focus');
+    setRemaining(resume);
+    endAtRef.current = Date.now() + resume * 1000;
+    setNow(new Date());
+    setRunning(true);
+    setImmersive(true);
+    setNotice('');
+    catFocusStart(elapsed);
+  }, [startSignal, active, running, mode, remaining, totalSeconds, focusMinutes]);
+
+  // 小猫长按菜单「放松一下」选中打地鼠：跳到专注页后直接开一局（跳过随机诱饵）
+  useEffect(() => {
+    if (whackStartSignal === lastWhackStartSignalRef.current) return;
+    if (!active) return;
+    lastWhackStartSignalRef.current = whackStartSignal;
+    if (running) {
+      // 计时/沉浸中选打地鼠：先暂停计时并退出沉浸，下一拍立刻开局，避免点了没反应
+      pauseTimer();
+      pendingWhackStartRef.current = true;
+      return;
+    }
+    if (immersiveOn) {
+      setImmersive(false);
+      pendingWhackStartRef.current = true;
+      return;
+    }
+    const latestSettings = readWhackSettings();
+    setWhackSettings(latestSettings);
+    whack.startDirect(latestSettings);
+  }, [whackStartSignal, active, running, immersiveOn, whack.startDirect]);
+
+  // 暂停计时 / 退出沉浸的那一拍结束后，把刚才的直进游戏请求真正开起来
+  useEffect(() => {
+    if (!pendingWhackStartRef.current || !active || !whackEnabled) return;
+    pendingWhackStartRef.current = false;
+    const latestSettings = readWhackSettings();
+    setWhackSettings(latestSettings);
+    whack.startDirect(latestSettings);
+  }, [active, whackEnabled, whack.startDirect]);
+
+  // 打地鼠进行时小猫捧着掌机陪玩；退出游戏或离开专注页后回落
+  useEffect(() => {
+    if (active && whack.phase !== 'idle') catWhackStart();
+    else catWhackEnd();
+  }, [active, whack.phase]);
+
+  useEffect(() => () => catWhackEnd(), []);
+
+  // 离开专注页且计时未运行（暂停 / 刚跳到专注页又退出）时收起专注相关表情；
+  // 刚完成的 cheer / party 庆祝保留到计时器收尾，不因切页被掐断
+  useEffect(() => {
+    const wasActive = prevActiveRef.current;
+    prevActiveRef.current = active;
+    if (wasActive && !active && !running) {
+      if (!isCatCelebrating()) clearCatTimer();
+      catFocusLeave();
+    }
+  }, [active, running, mode]);
+
+  // 卸载时清掉里程碑庆祝定时器
+  useEffect(
+    () => () => {
+      clearCatTimer();
+    },
+    [],
+  );
 
   useEffect(() => {
     const keep = active && running;
@@ -212,28 +346,6 @@ export function FocusView({ active, today }: Props) {
     return () => window.removeEventListener('click', unlock, true);
   }, [whackSoundOn]);
 
-  function choosePreset(item: FocusDurations) {
-    applyDurations({ focusMinutes: item.focusMinutes, restMinutes: item.restMinutes });
-  }
-
-  function applyDurations(next: FocusDurations) {
-    if (running) return;
-    endAtRef.current = null;
-    setMode('focus');
-    setDurations(next);
-    setRemaining(next.focusMinutes * 60);
-    setNotice('');
-    writeFocusDurations(next);
-  }
-
-  function adjustFocus(delta: number) {
-    applyDurations({ ...durations, focusMinutes: stepFocusMinutes(focusMinutes, delta) });
-  }
-
-  function adjustRest(delta: number) {
-    applyDurations({ ...durations, restMinutes: stepRestMinutes(restMinutes, delta) });
-  }
-
   function toggleWhackSound() {
     const next = !whackSoundOn;
     setWhackSoundOn(next);
@@ -272,6 +384,29 @@ export function FocusView({ active, today }: Props) {
     return true;
   }
 
+  function choosePreset(item: FocusDurations) {
+    applyDurations({ focusMinutes: item.focusMinutes, restMinutes: item.restMinutes });
+  }
+
+  function applyDurations(next: FocusDurations) {
+    if (running) return;
+    stopCatSession();
+    endAtRef.current = null;
+    setMode('focus');
+    setDurations(next);
+    setRemaining(next.focusMinutes * 60);
+    setNotice('');
+    writeFocusDurations(next);
+  }
+
+  function adjustFocus(delta: number) {
+    applyDurations({ ...durations, focusMinutes: stepFocusMinutes(focusMinutes, delta) });
+  }
+
+  function adjustRest(delta: number) {
+    applyDurations({ ...durations, restMinutes: stepRestMinutes(restMinutes, delta) });
+  }
+
   function pauseTimer() {
     const left =
       endAtRef.current === null
@@ -282,6 +417,8 @@ export function FocusView({ active, today }: Props) {
     setRunning(false);
     setImmersive(false);
     setNotice('');
+    if (mode === 'focus') catFocusPause();
+    else catRestPause();
   }
 
   function toggleRunning() {
@@ -297,9 +434,17 @@ export function FocusView({ active, today }: Props) {
     setRunning(true);
     setImmersive(true);
     setNotice('');
+    if (mode === 'focus') {
+      clearCatTimer();
+      catFocusStart(Math.max(0, (totalSeconds - seconds) * 1000));
+    } else {
+      // 开始休息保留 cheer；若刚完成的里程碑庆祝还在路上，让派对庆祝播完再回落
+      catRestStart();
+    }
   }
 
   function resetTimer() {
+    stopCatSession();
     endAtRef.current = null;
     setRunning(false);
     setRemaining(totalSeconds);
@@ -309,6 +454,7 @@ export function FocusView({ active, today }: Props) {
 
   function skipRest() {
     if (mode !== 'rest') return;
+    stopCatSession();
     endAtRef.current = null;
     setRunning(false);
     setMode('focus');
