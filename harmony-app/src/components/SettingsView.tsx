@@ -34,6 +34,26 @@ import {
   supportsDynamicWallpaper,
   writeDynamicTuning,
 } from '../lib/dynamic-bg';
+import {
+  MELODY_SONGS,
+  MELODY_UNLOCKED_KEY,
+  createCustomMelodyId,
+  lineFrequencies,
+  lineHint,
+  melodyHint,
+  parseUnlockedMelodies,
+  readCustomMelodies,
+  writeCustomMelodies,
+} from '../lib/melody';
+import type { MelodySong } from '../lib/melody';
+import { playHeatmapNote, unlockAudio } from '../lib/tone';
+import {
+  WHACK_LEVELS,
+  WHACK_LURE_OPTIONS,
+  readWhackSettings,
+  writeWhackSettings,
+} from '../lib/whack';
+import type { WhackSettings } from '../lib/whack';
 
 interface ReminderSyncView {
   published: number;
@@ -79,6 +99,8 @@ interface Props {
   onChangeNotifyTime: (time: string) => void;
   onRequestNotification: () => Promise<boolean>;
   onTestReminder: () => Promise<void>;
+  /** 从乐谱列表点一首，跳到概览逐行演奏 */
+  onPlayMelody: (songId: string) => void;
 }
 
 const THEME_OPTIONS: Array<{ value: ThemePreference; label: string }> = [
@@ -86,6 +108,11 @@ const THEME_OPTIONS: Array<{ value: ThemePreference; label: string }> = [
   { value: 'light', label: '浅色' },
   { value: 'dark', label: '深色' },
 ];
+
+const MIDDLE_NOTES = [0, 1, 2, 3, 4, 5, 6];
+const HIGH_NOTES = [7, 8, 9, 10];
+const RECORDER_MAX_LINES = 8;
+const RECORDER_MAX_NOTES_PER_LINE = 16;
 
 export function SettingsView({
   counts,
@@ -108,6 +135,7 @@ export function SettingsView({
   onChangeNotifyTime,
   onRequestNotification,
   onTestReminder,
+  onPlayMelody,
 }: Props) {
   const { preference, setPreference } = useTheme();
   const { image, wide, blur, veil, chooseImage, chooseTall, chooseWide, removeImage, setBlur, setVeil } =
@@ -134,6 +162,129 @@ export function SettingsView({
   const [reminderError, setReminderError] = useState<string | null>(null);
   const [reminderOk, setReminderOk] = useState<string | null>(null);
   const [policyOpen, setPolicyOpen] = useState(false);
+  const [melodyOpen, setMelodyOpen] = useState(false);
+  const [unlockedMelodies, setUnlockedMelodies] = useState<string[]>(() => {
+    try {
+      return parseUnlockedMelodies(localStorage.getItem(MELODY_UNLOCKED_KEY));
+    } catch {
+      return [];
+    }
+  });
+  const [whackSettings, setWhackSettings] = useState<WhackSettings>(() => readWhackSettings());
+  const [customMelodies, setCustomMelodies] = useState<MelodySong[]>(() => readCustomMelodies());
+  const [recorderOpen, setRecorderOpen] = useState(false);
+  const [draftTitle, setDraftTitle] = useState('');
+  const [draftLines, setDraftLines] = useState<number[][]>([[]]);
+  const [recorderError, setRecorderError] = useState<string | null>(null);
+  const [deleteMelodyId, setDeleteMelodyId] = useState<string | null>(null);
+  const recorderTimersRef = useRef<number[]>([]);
+  const unlockedSongs = MELODY_SONGS.filter((song) => unlockedMelodies.includes(song.id));
+  const whackLevel = WHACK_LEVELS.find((level) => level.id === whackSettings.level) ?? WHACK_LEVELS[1];
+
+  function changeWhackSettings(next: WhackSettings) {
+    setWhackSettings(writeWhackSettings(next));
+  }
+
+  function appendDraftNote(degree: number) {
+    setRecorderError(null);
+    unlockAudio();
+    playHeatmapNote(lineFrequencies([degree])[0], 0);
+    const currentLine = draftLines[draftLines.length - 1] ?? [];
+    if (currentLine.length >= RECORDER_MAX_NOTES_PER_LINE) {
+      setRecorderError(`一行最多记 ${RECORDER_MAX_NOTES_PER_LINE} 个音，先换行再继续`);
+      return;
+    }
+    setDraftLines((current) => {
+      const lines = current.length > 0 ? current.map((line) => [...line]) : [[]];
+      if (lines[lines.length - 1].length >= RECORDER_MAX_NOTES_PER_LINE) return current;
+      lines[lines.length - 1].push(degree);
+      return lines;
+    });
+  }
+
+  function startNewDraftLine() {
+    if (draftLines.length >= RECORDER_MAX_LINES) {
+      setRecorderError(`最多记 ${RECORDER_MAX_LINES} 行`);
+      return;
+    }
+    if ((draftLines[draftLines.length - 1]?.length ?? 0) === 0) {
+      setRecorderError('先往当前行记几个音，再换行');
+      return;
+    }
+    setRecorderError(null);
+    setDraftLines((current) => [...current, []]);
+  }
+
+  function backspaceDraftNote() {
+    setRecorderError(null);
+    setDraftLines((current) => {
+      const lines = current.map((line) => [...line]);
+      while (lines.length > 1 && lines[lines.length - 1].length === 0) lines.pop();
+      if (lines[lines.length - 1].length === 0) return [[]];
+      lines[lines.length - 1].pop();
+      if (lines[lines.length - 1].length === 0 && lines.length > 1) lines.pop();
+      return lines.length > 0 ? lines : [[]];
+    });
+  }
+
+  function clearDraftNotes() {
+    setDraftLines([[]]);
+    setRecorderError(null);
+  }
+
+  function previewDraft() {
+    const lines = draftLines.filter((line) => line.length > 0);
+    if (lines.length === 0) {
+      setRecorderError('先点几个音符再试听');
+      return;
+    }
+    setRecorderError(null);
+    recorderTimersRef.current.forEach((id) => window.clearTimeout(id));
+    recorderTimersRef.current = [];
+    unlockAudio();
+    let delay = 0;
+    for (const line of lines) {
+      for (const frequency of lineFrequencies(line)) {
+        const at = delay;
+        const timer = window.setTimeout(
+          () => playHeatmapNote(frequency, at % 2 === 0 ? -0.08 : 0.08),
+          at,
+        );
+        recorderTimersRef.current.push(timer);
+        delay += 170;
+      }
+      delay += 140;
+    }
+  }
+
+  function saveDraftMelody() {
+    const lines = draftLines.filter((line) => line.length > 0);
+    if (lines.length === 0) {
+      setRecorderError('至少记录一个音符再保存');
+      return;
+    }
+    if (customMelodies.length >= 40) {
+      setRecorderError('乐谱集最多保存 40 首自建乐谱');
+      return;
+    }
+    const title = draftTitle.trim().slice(0, 24) || '我的乐谱';
+    const song: MelodySong = { id: createCustomMelodyId(), title, lines };
+    const next = [...customMelodies, song];
+    writeCustomMelodies(next);
+    setCustomMelodies(next);
+    setDraftTitle('');
+    setDraftLines([[]]);
+    setRecorderError(null);
+    setRecorderOpen(false);
+    setMelodyOpen(true);
+  }
+
+  function removeCustomMelody(id: string) {
+    const next = customMelodies.filter((song) => song.id !== id);
+    writeCustomMelodies(next);
+    setCustomMelodies(next);
+    setDeleteMelodyId(null);
+  }
 
   // 裁剪用的 object URL 在离开页面时要释放
   const cropSrcRef = useRef<string | null>(null);
@@ -143,6 +294,8 @@ export function SettingsView({
   useEffect(
     () => () => {
       if (cropSrcRef.current) URL.revokeObjectURL(cropSrcRef.current);
+      recorderTimersRef.current.forEach((id) => window.clearTimeout(id));
+      recorderTimersRef.current = [];
     },
     [],
   );
@@ -351,7 +504,7 @@ export function SettingsView({
       <section className="zone">
         <div className="zone-head">
           <span className="zone-name">外观</span>
-          <span className="zone-note">纸 / 黑板</span>
+          <span className="zone-note">主题 · 背景</span>
         </div>
         <div className="settings-block">
           <div className="settings-chips" role="group" aria-label="主题">
@@ -371,12 +524,9 @@ export function SettingsView({
             手动选过后不再跟随系统。
           </p>
         </div>
-      </section>
-
-      <section className="zone">
-        <div className="zone-head">
-          <span className="zone-name">背景</span>
-          <span className="zone-note">
+        <div className="settings-subhead">
+          <span>背景</span>
+          <span className="settings-subhead-note">
             {dynamicOn ? '动态照片' : image || wide ? '自定义图片' : '默认点阵纸'}
           </span>
         </div>
@@ -504,7 +654,7 @@ export function SettingsView({
                         />
                       </div>
                       <div className="settings-actions">
-                        <button type="button" className="btn-plain" onClick={resetBackground}>
+                        <button type="button" className="chip bg-reset" onClick={resetBackground}>
                           恢复默认
                         </button>
                       </div>
@@ -524,7 +674,7 @@ export function SettingsView({
                     <button type="button" className="chip" onClick={() => pickBackground('tall')}>
                       更换图片
                     </button>
-                    <button type="button" className="btn-plain" onClick={resetBackground}>
+                    <button type="button" className="chip bg-reset" onClick={resetBackground}>
                       恢复默认
                     </button>
                   </div>
@@ -672,7 +822,7 @@ export function SettingsView({
                 <div className="settings-actions">
                   <button
                     type="button"
-                    className="btn-plain"
+                    className="chip bg-reset"
                     onClick={handleRemoveDynamic}
                     disabled={dynamicBusy}
                   >
@@ -784,55 +934,6 @@ export function SettingsView({
           </p>
         </div>
       </section>
-
-      {widgetSupported ? (
-        <section className="zone">
-          <div className="zone-head">
-            <span className="zone-name">桌面卡片</span>
-            <span className="zone-note">今日待办 · 纪念日</span>
-          </div>
-          <div className="settings-block">
-            <p className="settings-hint">
-              添加「今日待办」桌面卡片后，会只读展示今天的待办；小号卡片显示前两条，宽卡显示前四条。点击卡片进入今天页。
-            </p>
-          </div>
-          <div className="settings-block">
-            <div className="settings-row">
-              <span>纪念日卡片</span>
-              <span className="settings-value">
-                {anniversaryCards.length > 0 ? `${anniversaryCards.length} 张` : '未添加'}
-              </span>
-            </div>
-            {anniversaryCards.length > 0 && anniversaryItems.length > 0
-              ? anniversaryCards.map((card, index) => {
-                  const bound = anniversaryItems.some((item) => item.id === card.itemId);
-                  return (
-                    <div className="settings-row" key={card.formId}>
-                      <span>卡片 {index + 1}</span>
-                      <CardBindPicker
-                        value={bound ? card.itemId : ''}
-                        options={anniversaryItems.map((item) => ({
-                          id: item.id,
-                          label: item.title,
-                        }))}
-                        placeholder="选择纪念日"
-                        ariaLabel={`卡片 ${index + 1} 显示的纪念日`}
-                        onChange={(itemId) => onBindAnniversaryCard(card.formId, itemId)}
-                      />
-                    </div>
-                  );
-                })
-              : null}
-            <p className="settings-hint">
-              {anniversaryCards.length > 0
-                ? anniversaryItems.length > 0
-                  ? '每张纪念日卡片可以单独指定显示哪一条，换绑后桌面立即更新；点击卡片直接打开对应纪念日。'
-                  : '还没有纪念日，先在「纪念」页新建一条，卡片会自动显示第一条并可以在这里换绑。'
-                : '在桌面添加「纪念日」卡片后，可在这里为每张卡片指定显示哪一条纪念日。'}
-            </p>
-          </div>
-        </section>
-      ) : null}
 
       <section className="zone">
         <div className="zone-head">
@@ -967,6 +1068,282 @@ export function SettingsView({
               网页版没有系统通知。
             </p>
           )}
+        </div>
+      </section>
+
+      {widgetSupported ? (
+        <section className="zone">
+          <div className="zone-head">
+            <span className="zone-name">卡片</span>
+            <span className="zone-note">桌面 · 今日待办 · 纪念日</span>
+          </div>
+          <div className="settings-block">
+            <p className="settings-hint">
+              添加「今日待办」桌面卡片后，会只读展示今天的待办；小号卡片显示前两条，宽卡显示前四条。点击卡片进入今天页。
+            </p>
+          </div>
+          <div className="settings-block">
+            <div className="settings-row">
+              <span>纪念日卡片</span>
+              <span className="settings-value">
+                {anniversaryCards.length > 0 ? `${anniversaryCards.length} 张` : '未添加'}
+              </span>
+            </div>
+            {anniversaryCards.length > 0 && anniversaryItems.length > 0
+              ? anniversaryCards.map((card, index) => {
+                  const bound = anniversaryItems.some((item) => item.id === card.itemId);
+                  return (
+                    <div className="settings-row" key={card.formId}>
+                      <span>卡片 {index + 1}</span>
+                      <CardBindPicker
+                        value={bound ? card.itemId : ''}
+                        options={anniversaryItems.map((item) => ({
+                          id: item.id,
+                          label: item.title,
+                        }))}
+                        placeholder="选择纪念日"
+                        ariaLabel={`卡片 ${index + 1} 显示的纪念日`}
+                        onChange={(itemId) => onBindAnniversaryCard(card.formId, itemId)}
+                      />
+                    </div>
+                  );
+                })
+              : null}
+            <p className="settings-hint">
+              {anniversaryCards.length > 0
+                ? anniversaryItems.length > 0
+                  ? '每张纪念日卡片可以单独指定显示哪一条，换绑后桌面立即更新；点击卡片直接打开对应纪念日。'
+                  : '还没有纪念日，先在「纪念」页新建一条，卡片会自动显示第一条并可以在这里换绑。'
+                : '在桌面添加「纪念日」卡片后，可在这里为每张卡片指定显示哪一条纪念日。'}
+            </p>
+          </div>
+        </section>
+      ) : null}
+
+      <section className="zone">
+        <div className="zone-head">
+          <span className="zone-name">小游戏</span>
+          <span className="zone-note">乐谱 · 打番茄</span>
+        </div>
+        <div className="settings-block">
+          <div className="settings-row">
+            <span>乐谱集</span>
+            <span className="settings-value">
+              解锁 {unlockedSongs.length}/{MELODY_SONGS.length} · 自建 {customMelodies.length}
+            </span>
+          </div>
+          <div className="settings-actions">
+            <button
+              type="button"
+              className="btn-ghost"
+              aria-expanded={melodyOpen}
+              onClick={() => setMelodyOpen((open) => !open)}
+            >
+              {melodyOpen ? '收起乐谱' : '查看乐谱'}
+            </button>
+            <button
+              type="button"
+              className="btn-ghost"
+              aria-expanded={recorderOpen}
+              onClick={() => {
+                setRecorderOpen((open) => !open);
+                setRecorderError(null);
+              }}
+            >
+              {recorderOpen ? '收起记录' : '记一段'}
+            </button>
+          </div>
+          {recorderOpen ? (
+            <div className="melody-recorder">
+              <label className="melody-recorder-field">
+                <span>乐谱名称</span>
+                <input
+                  type="text"
+                  className="text-input"
+                  value={draftTitle}
+                  maxLength={24}
+                  placeholder="给这段乐谱起个名字"
+                  onChange={(event) => setDraftTitle(event.target.value)}
+                />
+              </label>
+              <div className="melody-draft" aria-live="polite">
+                {draftLines.map((line, index) => (
+                  <div
+                    key={index}
+                    className={`melody-draft-line${index === draftLines.length - 1 ? ' is-active' : ''}`}
+                  >
+                    <span className="melody-draft-no">第 {index + 1} 行</span>
+                    <span className={`melody-notes${line.length === 0 ? ' is-empty' : ''}`}>
+                      {line.length > 0 ? lineHint(line) : '点下面的音符开始'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <div className="recorder-octave">
+                <span className="recorder-octave-label">中音</span>
+                <div className="recorder-pads" role="group" aria-label="中音音符">
+                  {MIDDLE_NOTES.map((degree) => (
+                    <button
+                      key={degree}
+                      type="button"
+                      className="recorder-pad"
+                      aria-label={`中音 ${degree + 1}`}
+                      onClick={() => appendDraftNote(degree)}
+                    >
+                      {degree + 1}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="recorder-octave">
+                <span className="recorder-octave-label">高音</span>
+                <div className="recorder-pads" role="group" aria-label="高音音符">
+                  {HIGH_NOTES.map((degree, index) => (
+                    <button
+                      key={degree}
+                      type="button"
+                      className="recorder-pad"
+                      aria-label={`高音 ${index + 1}`}
+                      onClick={() => appendDraftNote(degree)}
+                    >
+                      {index + 1}′
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {recorderError ? (
+                <p className="err" role="alert">
+                  {recorderError}
+                </p>
+              ) : null}
+              <div className="melody-recorder-actions">
+                <button type="button" className="btn-ghost" onClick={previewDraft}>
+                  试听
+                </button>
+                <button type="button" className="btn-ghost" onClick={startNewDraftLine}>
+                  换行
+                </button>
+                <button type="button" className="btn-ghost" onClick={backspaceDraftNote}>
+                  退格
+                </button>
+                <button type="button" className="btn-ghost" onClick={clearDraftNotes}>
+                  清空
+                </button>
+                <button type="button" className="btn-primary melody-save" onClick={saveDraftMelody}>
+                  保存到乐谱集
+                </button>
+              </div>
+              <p className="settings-hint">
+                点音符可试听；一行敲完点「换行」记下一行，最多 {RECORDER_MAX_LINES} 行。自建乐谱只保存在本机，不随预置曲目发布。
+              </p>
+            </div>
+          ) : null}
+          {melodyOpen ? (
+            customMelodies.length === 0 && unlockedSongs.length === 0 ? (
+              <p className="settings-hint">
+                乐谱集还是空的。可以点「记一段」自己录一首，或在概览敲对偶尔出现的小乐谱来解锁。
+              </p>
+            ) : (
+              <div className="melody-collection" role="list" aria-label="乐谱集">
+                {customMelodies.length > 0 ? (
+                  <div className="melody-group">
+                    <div className="melody-group-title">我的乐谱</div>
+                    {customMelodies.map((song) => (
+                      <div className="melody-list-row" key={song.id}>
+                        <button
+                          type="button"
+                          className="melody-list-item"
+                          onClick={() => onPlayMelody(song.id)}
+                        >
+                          <span className="melody-list-title">{song.title}</span>
+                          <span className="melody-list-hint">{melodyHint(song)}</span>
+                          <span className="melody-list-go">去演奏</span>
+                        </button>
+                        <button
+                          type="button"
+                          className={`melody-list-delete${
+                            deleteMelodyId === song.id ? ' is-confirm' : ''
+                          }`}
+                          aria-label={
+                            deleteMelodyId === song.id
+                              ? `确认删除乐谱 ${song.title}`
+                              : `删除乐谱 ${song.title}`
+                          }
+                          onClick={() => {
+                            if (deleteMelodyId === song.id) removeCustomMelody(song.id);
+                            else setDeleteMelodyId(song.id);
+                          }}
+                        >
+                          {deleteMelodyId === song.id ? '确认' : '删'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+                {unlockedSongs.length > 0 ? (
+                  <div className="melody-group">
+                    <div className="melody-group-title">已解锁曲目</div>
+                    {unlockedSongs.map((song) => (
+                      <button
+                        key={song.id}
+                        type="button"
+                        className="melody-list-item"
+                        onClick={() => onPlayMelody(song.id)}
+                      >
+                        <span className="melody-list-title">{song.title}</span>
+                        <span className="melody-list-hint">{melodyHint(song)}</span>
+                        <span className="melody-list-go">去演奏</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            )
+          ) : (
+            <p className="settings-hint">
+              这里收着已解锁的公版乐谱和你自建的乐谱；点开查看，点任意一首会跳到概览逐行演奏。想弹别的歌可以点「记一段」自己录入。
+            </p>
+          )}
+        </div>
+        <div className="settings-block">
+          <div className="settings-row">
+            <span>打番茄难度</span>
+            <span className="settings-value">{whackLevel.label}</span>
+          </div>
+          <div className="settings-chips" role="group" aria-label="打番茄难度">
+            {WHACK_LEVELS.map((level) => (
+              <button
+                key={level.id}
+                type="button"
+                className="chip chip-compact"
+                aria-pressed={whackSettings.level === level.id}
+                onClick={() => changeWhackSettings({ ...whackSettings, level: level.id })}
+              >
+                {level.label}
+              </button>
+            ))}
+          </div>
+          <p className="settings-hint">{whackLevel.note}；分数越高番茄冒得越快。</p>
+          <div className="settings-row">
+            <span>番茄诱饵概率</span>
+            <span className="settings-value">{Math.round(whackSettings.lureChance * 100)}%</span>
+          </div>
+          <div className="settings-chips" role="group" aria-label="番茄诱饵概率">
+            {WHACK_LURE_OPTIONS.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                className="chip chip-compact"
+                aria-pressed={whackSettings.lureChance === option.value}
+                onClick={() => changeWhackSettings({ ...whackSettings, lureChance: option.value })}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+          <p className="settings-hint">
+            专注页的最近 5 周方格偶尔会冒出番茄，点它进入打番茄小游戏；每次打开专注页重新判定。
+          </p>
         </div>
       </section>
 

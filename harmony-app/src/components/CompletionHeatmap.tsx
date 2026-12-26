@@ -1,7 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { formatFull, formatMD } from '../lib/date';
-import { heatmapFrequency } from '../lib/instrument';
+import { heatmapFrequency, heatmapNoteDegree } from '../lib/instrument';
+import {
+  MELODY_GAP_MS,
+  MELODY_UNLOCKED_KEY,
+  addUnlockedMelody,
+  degreeLabel,
+  lineHint,
+  lockedMelodies,
+  melodyById,
+  melodyFrequencies,
+  melodyIndexForDate,
+  parseUnlockedMelodies,
+  pushMelodyNote,
+  readCustomMelodies,
+  shouldShowMelodyHint,
+} from '../lib/melody';
+import type { MelodyPlayRequest, MelodySong } from '../lib/melody';
 import { heatmapCellOn, heatmapCellsInOrder, levelOf } from '../lib/stats';
 import type { HeatmapGrid } from '../lib/stats';
 import { isAudioRunning, playGlissNote, playHeatmapNote, unlockAudio } from '../lib/tone';
@@ -10,6 +26,10 @@ interface Props {
   grid: HeatmapGrid;
   total: number;
   streak: number;
+  today: string;
+  /** 从设置页乐谱列表点进来时，定位到对应歌曲并逐行演奏 */
+  melodyPlay?: MelodyPlayRequest | null;
+  onExitMelodyPlay?: () => void;
 }
 
 interface DragState {
@@ -18,6 +38,12 @@ interface DragState {
   startX: number;
   startY: number;
   moved: boolean;
+}
+
+interface HintState {
+  visible: boolean;
+  songId: string | null;
+  dismissed: boolean;
 }
 
 const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
@@ -31,16 +57,89 @@ function readSoundOn(): boolean {
   }
 }
 
+function readUnlocked(): string[] {
+  try {
+    return parseUnlockedMelodies(localStorage.getItem(MELODY_UNLOCKED_KEY));
+  } catch {
+    return [];
+  }
+}
+
+function createHintState(today: string): HintState {
+  const locked = lockedMelodies(readUnlocked());
+  if (locked.length === 0 || !shouldShowMelodyHint(Math.random())) {
+    return { visible: false, songId: null, dismissed: false };
+  }
+  const song = locked[melodyIndexForDate(today, locked.length)];
+  return { visible: true, songId: song.id, dismissed: false };
+}
+
 /** 最近 5 周的完成方格阵：7 列（周一到周日）× 5 行；点格子看数量，按住划过能连续弹音阶 */
-export function CompletionHeatmap({ grid, total, streak }: Props) {
+export function CompletionHeatmap({
+  grid,
+  total,
+  streak,
+  today,
+  melodyPlay = null,
+  onExitMelodyPlay,
+}: Props) {
   const [pickedDate, setPickedDate] = useState<string | null>(null);
   const [soundOn, setSoundOn] = useState(readSoundOn);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const [unlocked, setUnlocked] = useState<string[]>(readUnlocked);
+  const [customMelodies] = useState<MelodySong[]>(() => readCustomMelodies());
+  const [hintState, setHintState] = useState<HintState>(() => createHintState(today));
+  const [celebration, setCelebration] = useState<{ id: string; nonce: number } | null>(null);
+  const [perfLine, setPerfLine] = useState(0);
+  const [perfDone, setPerfDone] = useState(false);
   const dragRef = useRef<DragState | null>(null);
   const suppressClickRef = useRef(false);
   const playedDownRef = useRef(false);
+  const melodyBufferRef = useRef<number[]>([]);
+  const melodyLastAtRef = useRef(0);
+  const rewardTimersRef = useRef<number[]>([]);
+  const hideHintTimerRef = useRef<number | null>(null);
+  const hintRef = useRef<HTMLDivElement | null>(null);
+
   const cells = heatmapCellsInOrder(grid);
   const picked = pickedDate ? heatmapCellOn(grid, pickedDate) : null;
+  const performanceSong = melodyById(melodyPlay?.id, customMelodies);
+  const performanceActive = performanceSong !== null;
+  const hintSong =
+    hintState.visible && !hintState.dismissed ? melodyById(hintState.songId) : null;
+  const hintVisible = hintSong !== null && !unlocked.includes(hintSong.id);
+  const celebratingFirst = celebration !== null && celebration.id === hintSong?.id;
+  const lockedCount = lockedMelodies(unlocked).length;
+
+  useEffect(() => {
+    melodyBufferRef.current = [];
+    melodyLastAtRef.current = 0;
+  }, [performanceSong?.id, perfLine, hintState.songId]);
+
+  useEffect(() => {
+    if (!melodyPlay) {
+      setPerfLine(0);
+      setPerfDone(false);
+      return;
+    }
+    setPerfLine(0);
+    setPerfDone(false);
+    melodyBufferRef.current = [];
+    melodyLastAtRef.current = 0;
+    const timer = window.setTimeout(() => {
+      hintRef.current?.scrollIntoView({ block: 'center' });
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [melodyPlay?.nonce]);
+
+  useEffect(
+    () => () => {
+      rewardTimersRef.current.forEach((id) => window.clearTimeout(id));
+      rewardTimersRef.current = [];
+      if (hideHintTimerRef.current !== null) window.clearTimeout(hideHintTimerRef.current);
+    },
+    [],
+  );
 
   // 点击也是 ArkWeb 认可的解锁手势；页面里的任意点击都提前解锁音频
   useEffect(() => {
@@ -82,6 +181,11 @@ export function CompletionHeatmap({ grid, total, streak }: Props) {
     }
   }
 
+  function rewindMelody() {
+    melodyBufferRef.current = [];
+    melodyLastAtRef.current = 0;
+  }
+
   function playCell(index: number, gliss: boolean) {
     const row = Math.floor(index / WEEKDAYS.length);
     const col = index % WEEKDAYS.length;
@@ -91,7 +195,96 @@ export function CompletionHeatmap({ grid, total, streak }: Props) {
       playGlissNote(frequency, pan);
     } else {
       playHeatmapNote(frequency, pan);
+      handleMelodyNote(index);
     }
+  }
+
+  /** 首次解锁：把整首多行乐谱按顺序弹一遍，比玩家刚敲的暗号更长 */
+  function playMelodyExcerpt(song: MelodySong): number {
+    const step = 155;
+    const start = 180;
+    const notes = melodyFrequencies(song);
+    notes.forEach((frequency, index) => {
+      const timer = window.setTimeout(() => {
+        playHeatmapNote(frequency, index % 2 === 0 ? -0.1 : 0.1);
+      }, start + index * step);
+      rewardTimersRef.current.push(timer);
+    });
+    return start + notes.length * step + 900;
+  }
+
+  function unlockHintSong(song: MelodySong) {
+    const nextUnlocked = addUnlockedMelody(unlocked, song.id);
+    setUnlocked(nextUnlocked);
+    try {
+      localStorage.setItem(MELODY_UNLOCKED_KEY, JSON.stringify(nextUnlocked));
+    } catch {
+      /* 存不了就只在本次打开期间生效 */
+    }
+    setCelebration({ id: song.id, nonce: Date.now() });
+    const duration = playMelodyExcerpt(song);
+    if (hideHintTimerRef.current !== null) window.clearTimeout(hideHintTimerRef.current);
+    hideHintTimerRef.current = window.setTimeout(() => {
+      hideHintTimerRef.current = null;
+      setHintState((current) => ({ ...current, dismissed: true }));
+      setCelebration(null);
+    }, duration);
+  }
+
+  function handleMelodyNote(index: number) {
+    if (performanceSong && perfDone) return;
+    const target = performanceSong
+      ? (performanceSong.lines[perfLine] ?? [])
+      : hintVisible && hintSong
+        ? (hintSong.lines[0] ?? [])
+        : null;
+    if (!target || target.length === 0) return;
+
+    const now = Date.now();
+    if (now - melodyLastAtRef.current > MELODY_GAP_MS) melodyBufferRef.current = [];
+    melodyLastAtRef.current = now;
+
+    const row = Math.floor(index / WEEKDAYS.length);
+    const col = index % WEEKDAYS.length;
+    const degree = heatmapNoteDegree(row, col);
+    const result = pushMelodyNote(melodyBufferRef.current, degree, target);
+    melodyBufferRef.current = result.buffer;
+    if (!result.matched) return;
+
+    melodyLastAtRef.current = 0;
+    if (performanceSong) {
+      if (perfLine + 1 < performanceSong.lines.length) {
+        setPerfLine((current) => current + 1);
+      } else {
+        setPerfDone(true);
+      }
+      return;
+    }
+    if (!hintSong || !hintVisible) return;
+    unlockHintSong(hintSong);
+  }
+
+  function cycleHintSong() {
+    const locked = lockedMelodies(unlocked);
+    if (locked.length <= 1) return;
+    const currentIndex = locked.findIndex((song) => song.id === hintState.songId);
+    const next = locked[(currentIndex + 1) % locked.length];
+    rewindMelody();
+    setCelebration(null);
+    setHintState((current) => ({ ...current, songId: next.id }));
+  }
+
+  function restartPerformance() {
+    rewindMelody();
+    setPerfLine(0);
+    setPerfDone(false);
+  }
+
+  function exitPerformance() {
+    rewindMelody();
+    setPerfLine(0);
+    setPerfDone(false);
+    onExitMelodyPlay?.();
   }
 
   function cellIndexAtPoint(x: number, y: number): number | null {
@@ -151,6 +344,14 @@ export function CompletionHeatmap({ grid, total, streak }: Props) {
     setPickedDate((current) => (current === date ? null : date));
   }
 
+  const visibleLine = performanceActive
+    ? (performanceSong.lines[Math.min(perfLine, performanceSong.lines.length - 1)] ?? [])
+    : hintSong
+      ? (hintSong.lines[0] ?? [])
+      : [];
+  const visibleLineText = lineHint(visibleLine);
+  const hintCardVisible = performanceActive || hintSong !== null;
+
   return (
     <div className="heatmap">
       <div className="heatmap-head">
@@ -183,6 +384,10 @@ export function CompletionHeatmap({ grid, total, streak }: Props) {
         {cells.map((cell, index) => {
           const level = levelOf(cell.count);
           const selected = picked?.date === cell.date;
+          const noteLabel = degreeLabel(
+            heatmapNoteDegree(Math.floor(index / WEEKDAYS.length), index % WEEKDAYS.length),
+          );
+          const showNoteDigit = hintCardVisible && soundOn;
           return (
             <button
               key={cell.date}
@@ -195,7 +400,13 @@ export function CompletionHeatmap({ grid, total, streak }: Props) {
               title={`${formatFull(cell.date)} · 完成 ${cell.count} 条`}
               onPointerDown={(event) => handleCellPointerDown(event, index)}
               onClick={() => handleCellClick(index, cell.date)}
-            />
+            >
+              {showNoteDigit ? (
+                <span className="heatmap-note" aria-hidden="true">
+                  {noteLabel}
+                </span>
+              ) : null}
+            </button>
           );
         })}
       </div>
@@ -216,6 +427,74 @@ export function CompletionHeatmap({ grid, total, streak }: Props) {
         ))}
         <span>多</span>
       </div>
+
+      {hintCardVisible ? (
+        <div
+          ref={hintRef}
+          className={`melody-hint${performanceActive ? ' is-performing' : ''}${
+            celebratingFirst ? ' is-celebrating' : ''
+          }${!soundOn ? ' is-muted' : ''}`}
+        >
+          <div className="melody-hint-head">
+            <span className="melody-hint-title">
+              {performanceActive ? `♪ 乐谱 · ${performanceSong.title}` : '♪ 小乐谱'}
+            </span>
+            {performanceActive ? (
+              <span className="melody-hint-actions">
+                {perfDone ? (
+                  <button type="button" className="melody-next" onClick={restartPerformance}>
+                    重奏
+                  </button>
+                ) : null}
+                <button type="button" className="melody-next" onClick={exitPerformance}>
+                  退出
+                </button>
+              </span>
+            ) : lockedCount > 1 && !celebratingFirst ? (
+              <button
+                type="button"
+                className="melody-next"
+                aria-label="换一首小乐谱"
+                onClick={cycleHintSong}
+              >
+                换一首
+              </button>
+            ) : null}
+          </div>
+          <div className="melody-hint-body" aria-live="polite">
+            {performanceActive ? (
+              <span className="melody-line-meta">
+                第 {Math.min(perfLine + 1, performanceSong.lines.length)} /{' '}
+                {performanceSong.lines.length} 行
+              </span>
+            ) : null}
+            <span
+              key={performanceActive ? `${performanceSong.id}-${perfLine}` : hintSong?.id}
+              className="melody-notes"
+              aria-label={`简谱 ${visibleLineText}`}
+            >
+              {visibleLineText}
+            </span>
+            {performanceActive ? (
+              perfDone ? (
+                <span className="melody-tip is-done">演奏完成 · {performanceSong.title}</span>
+              ) : (
+                <span className="melody-tip">
+                  {!soundOn ? '打开音效，照着敲这一行' : '点方格上相同数字（带 ′ 的是高音），敲完自动刷新下一行'}
+                </span>
+              )
+            ) : celebratingFirst ? (
+              <span key={celebration?.nonce} className="melody-stamp" role="status">
+                彩蛋 · {hintSong?.title}
+              </span>
+            ) : (
+              <span className="melody-tip">
+                {!soundOn ? '打开音效，敲对音符有惊喜' : '按方格上的数字敲对（带 ′ 的是高音），有小惊喜'}
+              </span>
+            )}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

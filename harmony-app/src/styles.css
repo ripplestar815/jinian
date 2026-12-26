@@ -1800,6 +1800,17 @@ details.reminder > summary::-webkit-details-marker {
   margin-top: 0;
 }
 
+/* 背景「恢复默认 / 移除动态壁纸」用桃色小按钮，和蓝色更换按钮区分开，比纯文字更醒目 */
+.bg-reset {
+  background: var(--marker-peach);
+  font-weight: 600;
+}
+
+.bg-reset:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .settings-slider {
   display: flex;
   flex-direction: column;
@@ -4108,6 +4119,7 @@ html[data-layout='expanded'] .sheet {
 }
 
 .heatmap-cell {
+  position: relative;
   width: 100%;
   aspect-ratio: 1;
   padding: 0;
@@ -4117,6 +4129,24 @@ html[data-layout='expanded'] .sheet {
   box-shadow: 1px 1.5px 0 var(--rule);
   filter: url(#rough-sm);
   transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) linear;
+}
+
+.heatmap-note {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  color: color-mix(in srgb, var(--ink) 55%, transparent);
+  font-family: var(--font-hand);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+}
+
+.heatmap-cell.lv-3 .heatmap-note,
+.heatmap-cell.lv-4 .heatmap-note {
+  color: color-mix(in srgb, var(--paper) 78%, transparent);
 }
 
 .heatmap-cell:nth-child(3n + 1) {
@@ -4188,6 +4218,456 @@ button.heatmap-cell.is-ringing {
   border-width: 1px;
   box-shadow: none;
   filter: none;
+}
+
+/* 五周方格小乐谱彩蛋：手绘纸条，敲对音阶会盖一枚印章 */
+.melody-hint {
+  max-width: 320px;
+  margin: 12px auto 0;
+  padding: 9px 12px 10px;
+  border: 1.4px solid var(--ink);
+  border-radius: var(--r-frame);
+  background: color-mix(in srgb, var(--marker-yellow) 26%, var(--paper));
+  box-shadow: 2px 2px 0 var(--rule);
+  transform: rotate(-0.4deg);
+}
+
+.melody-hint-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.melody-hint-title {
+  font-family: var(--font-hand);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ink-soft);
+}
+
+.melody-hint-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.melody-line-meta {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--pencil);
+  white-space: nowrap;
+}
+
+.melody-next {
+  padding: 2px 0;
+  border: 0;
+  border-bottom: 1px dashed var(--pencil);
+  background: transparent;
+  color: var(--pencil);
+  font-family: var(--font-hand);
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.melody-next:hover {
+  color: var(--ink);
+  border-bottom-color: var(--ink);
+}
+
+.melody-next:focus-visible {
+  outline: 2px solid var(--focus-color);
+  outline-offset: 2px;
+}
+
+.melody-hint-body {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-top: 5px;
+}
+
+.melody-notes {
+  display: inline-block;
+  padding: 1px 7px 2px;
+  border-radius: var(--r-chip);
+  background: var(--band-yellow);
+  color: var(--ink);
+  font-family: var(--font-hand);
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: 0.12em;
+  word-break: keep-all;
+  animation: melody-line-in 240ms var(--ease-out) both;
+}
+
+.melody-stamp {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1.5px solid var(--err-color);
+  border-radius: var(--r-chip);
+  background: var(--paper-card);
+  color: var(--err-color);
+  font-family: var(--font-hand);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  transform: rotate(-2deg);
+  animation: melody-stamp-in 420ms var(--ease-emphasis) both;
+}
+
+.melody-tip {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--pencil);
+}
+
+.melody-tip.is-done {
+  color: var(--err-color);
+  font-weight: 600;
+}
+
+.melody-hint.is-celebrating {
+  background: color-mix(in srgb, var(--marker-peach) 30%, var(--paper));
+}
+
+.melody-hint.is-performing {
+  background: color-mix(in srgb, var(--marker-mint) 26%, var(--paper));
+}
+
+.melody-hint.is-muted .melody-notes {
+  opacity: 0.55;
+}
+
+/* 设置 → 小游戏 → 已解锁乐谱列表 */
+.melody-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.melody-list-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--r-ctl);
+  background: var(--paper);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--dur-fast) linear, transform var(--dur-fast) var(--ease-out);
+}
+
+.melody-list-item:hover {
+  background: color-mix(in srgb, var(--marker-yellow) 30%, var(--paper));
+  transform: translateY(-1px);
+}
+
+.melody-list-item:active {
+  transform: translateY(0);
+}
+
+.melody-list-item:focus-visible {
+  outline: 2px solid var(--focus-color);
+  outline-offset: 2px;
+}
+
+.melody-list-title {
+  font-family: var(--font-hand);
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.melody-list-hint {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-hand);
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  color: var(--pencil);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.melody-list-go {
+  font-size: 11.5px;
+  color: var(--pencil);
+  white-space: nowrap;
+}
+
+/* 设置 → 外观内的子分组标题 */
+.settings-subhead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 4px;
+  padding: 12px 0 0;
+  border-top: 1.5px dashed var(--rule);
+  font-family: var(--font-hand);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.settings-subhead-note {
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--pencil);
+}
+
+/* 设置 → 小游戏 → 自建乐谱录制面板 */
+.melody-recorder {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--r-frame);
+  background: color-mix(in srgb, var(--marker-blue) 20%, var(--paper));
+  box-shadow: 2px 2px 0 var(--rule);
+}
+
+.melody-recorder-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-family: var(--font-hand);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.melody-recorder-field .text-input {
+  margin-top: 0;
+  font-family: var(--font-body);
+  font-size: 15px;
+  padding: 9px 12px;
+}
+
+.melody-draft {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.melody-draft-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 5px 7px;
+  border: 1.3px dashed var(--rule);
+  border-radius: var(--r-chip);
+  background: color-mix(in srgb, var(--paper-card) 70%, transparent);
+  opacity: 0.7;
+}
+
+.melody-draft-line.is-active {
+  border-color: var(--ink);
+  opacity: 1;
+}
+
+.melody-draft-no {
+  font-size: 11px;
+  color: var(--pencil);
+  white-space: nowrap;
+}
+
+.melody-draft-line .melody-notes {
+  font-size: 17px;
+  padding: 0 5px 1px;
+  animation: none;
+}
+
+.melody-draft-line .melody-notes.is-empty {
+  background: transparent;
+  color: var(--pencil);
+  font-family: var(--font-body);
+  font-size: 11.5px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.recorder-octave {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.recorder-octave-label {
+  flex: none;
+  width: 28px;
+  font-size: 11px;
+  color: var(--pencil);
+}
+
+.recorder-pads {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  flex: 1;
+}
+
+.recorder-pad {
+  flex: 1 0 30px;
+  min-width: 30px;
+  max-width: 42px;
+  height: 40px;
+  padding: 0 4px;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--r-ctl);
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-hand);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--dur-fast) linear, transform var(--dur-fast) var(--ease-out);
+}
+
+.recorder-pad:hover {
+  background: color-mix(in srgb, var(--marker-yellow) 42%, var(--paper));
+}
+
+.recorder-pad:active {
+  transform: translateY(1px) scale(0.97);
+  background: var(--marker-yellow);
+}
+
+.recorder-pad:focus-visible {
+  outline: 2px solid var(--focus-color);
+  outline-offset: 2px;
+}
+
+.melody-recorder-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.settings-block .melody-recorder-actions .btn-ghost,
+.settings-block .melody-recorder-actions .btn-primary {
+  margin-top: 0;
+}
+
+.melody-recorder-actions .btn-ghost {
+  height: 38px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+
+.melody-recorder-actions .melody-save {
+  width: auto;
+  height: 38px;
+  padding: 0 14px;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+}
+
+.melody-collection {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.melody-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.melody-group-title {
+  font-family: var(--font-hand);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--pencil);
+}
+
+.melody-list-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.melody-list-row .melody-list-item {
+  flex: 1;
+  min-width: 0;
+}
+
+.melody-list-delete {
+  flex: none;
+  min-width: 44px;
+  padding: 0 8px;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--r-ctl);
+  background: var(--paper);
+  color: var(--pencil);
+  font-family: var(--font-hand);
+  font-size: 12px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.melody-list-delete.is-confirm {
+  background: var(--err-color);
+  border-color: var(--err-color);
+  color: var(--paper-card);
+  font-weight: 600;
+}
+
+.melody-list-delete:focus-visible {
+  outline: 2px solid var(--focus-color);
+  outline-offset: 2px;
+}
+
+@keyframes melody-line-in {
+  from {
+    opacity: 0.2;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes melody-stamp-in {
+  0% {
+    opacity: 0;
+    transform: scale(1.35) rotate(-8deg);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(0.95) rotate(-1deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(-2deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .melody-stamp,
+  .melody-notes {
+    animation: none;
+  }
 }
 
 /* 沉浸引语：无边框、满墨色 + 纸色光晕，直接铺在壁纸上 */
@@ -5171,6 +5651,366 @@ button.focus-cell:hover {
   border-width: 1px;
   box-shadow: none;
   filter: none;
+}
+
+/* ---------- 五周方格里的番茄打地鼠 ---------- */
+
+.tomato-mark {
+  position: absolute;
+  inset: 9%;
+  display: block;
+  pointer-events: none;
+  transform-origin: 50% 72%;
+}
+
+.tomato-mark svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.tomato-body {
+  fill: var(--focus-heat);
+  stroke: var(--ink);
+  stroke-width: 3.2;
+  stroke-linejoin: round;
+}
+
+.tomato-leaf {
+  fill: var(--marker-mint);
+  stroke: var(--ink);
+  stroke-width: 2.2;
+  stroke-linejoin: round;
+}
+
+.tomato-stem {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2.8;
+  stroke-linecap: round;
+}
+
+.tomato-shine {
+  fill: none;
+  stroke: color-mix(in srgb, var(--paper-card) 84%, transparent);
+  stroke-width: 2.6;
+  stroke-linecap: round;
+}
+
+.tomato-eye {
+  fill: var(--ink);
+}
+
+.tomato-smile {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.tomato-cheek {
+  fill: var(--marker-pink);
+  opacity: 0.78;
+}
+
+.tomato-burst {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.tomato-burst i {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 50%;
+  background: var(--focus-heat);
+  opacity: 0;
+}
+
+.tomato-burst i:nth-child(even) {
+  background: var(--marker-yellow);
+}
+
+.tomato-burst i:nth-child(1) {
+  --burst-angle: -90deg;
+}
+
+.tomato-burst i:nth-child(2) {
+  --burst-angle: -30deg;
+}
+
+.tomato-burst i:nth-child(3) {
+  --burst-angle: 30deg;
+}
+
+.tomato-burst i:nth-child(4) {
+  --burst-angle: 90deg;
+}
+
+.tomato-burst i:nth-child(5) {
+  --burst-angle: 150deg;
+}
+
+.tomato-burst i:nth-child(6) {
+  --burst-angle: 210deg;
+}
+
+.focus-cell.is-lure {
+  background: color-mix(in srgb, var(--focus-heat) 8%, var(--paper-card));
+}
+
+.focus-cell.is-lure .tomato-mark {
+  animation: tomato-wiggle 1.7s ease-in-out infinite;
+}
+
+.focus-grid.is-bursting .focus-cell:not(.is-lure) {
+  opacity: 0.35;
+  transition: opacity 180ms linear;
+}
+
+.focus-cell.is-lure.is-bursting .tomato-mark {
+  animation: none;
+}
+
+.tomato-mark.is-bursting svg {
+  animation: tomato-burst-pop 280ms var(--ease-out) forwards;
+}
+
+.tomato-mark.is-bursting .tomato-burst i {
+  animation: tomato-seed 300ms var(--ease-out) forwards;
+}
+
+.focus-grid.is-whack {
+  touch-action: none;
+}
+
+.focus-grid.is-whack .focus-cell:hover {
+  transform: none;
+}
+
+.focus-cell.whack-cell {
+  cursor: default;
+}
+
+.focus-cell.whack-cell.is-tomato {
+  cursor: pointer;
+  background: color-mix(in srgb, var(--focus-heat) 10%, var(--paper-card));
+}
+
+.focus-cell.whack-cell.is-tomato .tomato-mark {
+  animation: tomato-pop 150ms var(--ease-out) both;
+}
+
+.focus-cell.whack-cell.is-wrong {
+  border-color: var(--err-color);
+  background: color-mix(in srgb, var(--err-color) 16%, var(--paper-card));
+  animation: whack-wrong 220ms var(--ease-out);
+}
+
+.focus-cell.whack-cell:active {
+  transform: scale(0.95);
+}
+
+.whack-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-height: 180px;
+}
+
+.whack-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.whack-head-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.whack-title {
+  font-family: var(--font-hand);
+  font-size: 15px;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.whack-sound {
+  padding: 0 7px;
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+
+.whack-sound.is-on {
+  background: color-mix(in srgb, var(--focus-heat) 14%, var(--paper));
+}
+
+.whack-status {
+  flex: none;
+  font-family: var(--font-hand);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--focus-heat);
+  font-variant-numeric: tabular-nums;
+}
+
+.whack-status.is-countdown {
+  font-size: 19px;
+}
+
+.whack-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--pencil);
+}
+
+.whack-lives {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.whack-life-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.whack-life-dots i {
+  display: block;
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid var(--ink);
+  border-radius: 50% 46% 52% 48% / 48% 52% 46% 50%;
+  background: transparent;
+  opacity: 0.32;
+}
+
+.whack-life-dots i.is-left {
+  background: var(--focus-heat);
+  opacity: 1;
+}
+
+.whack-speed {
+  font-family: var(--font-hand);
+  font-size: 12px;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.whack-scores {
+  margin-top: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.whack-result {
+  margin: 0;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.whack-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: auto;
+}
+
+.whack-actions .btn-primary,
+.whack-actions .btn-ghost {
+  min-height: 44px;
+  padding: 0 18px;
+}
+
+@keyframes tomato-wiggle {
+  0%,
+  100% {
+    transform: rotate(-3deg) translateY(0);
+  }
+  50% {
+    transform: rotate(3deg) translateY(-1px);
+  }
+}
+
+@keyframes tomato-pop {
+  0% {
+    transform: scale(0.55) translateY(7px);
+    opacity: 0.35;
+  }
+  100% {
+    transform: scale(1) translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes tomato-burst-pop {
+  0% {
+    transform: scale(1) rotate(0);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1.35) rotate(8deg);
+    opacity: 0;
+  }
+}
+
+@keyframes tomato-seed {
+  0% {
+    opacity: 0;
+    transform: rotate(var(--burst-angle)) translateY(-3px) scale(0.6);
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: rotate(var(--burst-angle)) translateY(-34px) scale(1.05);
+  }
+}
+
+@keyframes whack-wrong {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-2px);
+  }
+  75% {
+    transform: translateX(2px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .focus-cell.is-lure .tomato-mark,
+  .focus-cell.whack-cell.is-tomato .tomato-mark {
+    animation: none;
+  }
+
+  .focus-cell.whack-cell.is-wrong {
+    animation: none;
+  }
+
+  .tomato-mark.is-bursting svg,
+  .tomato-mark.is-bursting .tomato-burst {
+    animation: none;
+    opacity: 0;
+  }
 }
 
 /* ---------- 沉浸专注：藏起导航和日历框，只留壁纸 + 很淡的计时与暂停键 ---------- */
