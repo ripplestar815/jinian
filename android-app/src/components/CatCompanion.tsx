@@ -5,18 +5,27 @@ import type { LayoutMode } from '../lib/layout';
 import { safeInsets } from '../lib/safe-area';
 import {
   CAT_DOUBLE_TAP_MS,
+  CAT_FORMS,
+  CAT_GREETING_MS,
+  CAT_IDLE_BOX_MS,
+  CAT_IDLE_DAYDREAM_MS,
   CAT_LONG_PRESS_MS,
   CAT_PET_MS,
+  CAT_PET_STREAK_MS,
   CAT_SLEEP_AFTER_MS,
-  CAT_STATES,
   catArmTimer,
   catAsk,
+  catBox,
   catCloseQuestion,
+  catDaydream,
   catDragEnd,
   catDragStart,
   catDrop,
+  catGreeting,
+  catGreetingEnd,
   catLeftForXRatio,
   catPetEnd,
+  catShy,
   catSleep,
   catTap,
   catTopForYRatio,
@@ -27,11 +36,13 @@ import {
   snapCatEdge,
   useCatCompanion,
 } from '../lib/cat-companion';
-import type { CatEdge, CatState } from '../lib/cat-companion';
+import type { CatEdge, CatForm } from '../lib/cat-companion';
 import { playCatChirp, playCatMeow, playCatPickup, unlockCatAudio } from '../lib/cat-sound';
 
 interface Props {
   layout: LayoutMode;
+  /** 深色主题下打盹自动盖小被子（blanket） */
+  nightMode?: boolean;
   /** 轻点两下：切到 timer 表情并跳到专注页 */
   onOpenFocus: () => void;
   /** 长按菜单「开始专注」：切页并直接开始一轮专注 */
@@ -80,18 +91,36 @@ interface PressState {
   canDrag: boolean;
 }
 
-const STATE_LABELS: Record<CatState, string> = {
+const SPRITE_LABELS: Record<CatForm, string> = {
   'peek-side': '小猫贴在左右边上看你：按住拖动，轻点摸摸，连点两下进入专注，长按打开菜单',
   drag: '正拎着小猫换个位置，松手后会自动吸附左 / 右 / 底边',
   idle: '小猫趴在底边陪你：按住拖动，轻点摸摸，连点两下进入专注，长按打开菜单',
   sleep: '小猫正在打盹，轻点叫醒',
+  blanket: '小猫盖着小被子睡着了，轻点叫醒',
   pet: '小猫被摸得很开心',
+  shy: '小猫被摸得害羞捂脸',
   timer: '小猫举着计时牌，轻点两下进入专注',
   focus: '小猫正在陪你专注',
   flag: '小猫在为你摇旗加油',
   question: '小猫歪头看菜单',
   cheer: '小猫举爪喝茶，专注结束休息一下',
   party: '小猫在庆祝专注里程碑',
+  stretch: '小猫伸了个懒腰，准备陪你',
+  tea: '小猫抱着热茶，陪你休息一下',
+  music: '小猫戴着耳机听歌，陪你专注',
+  daydream: '小猫托腮发呆，等你回来',
+  read: '小猫在翻书做笔记，陪你专注',
+  pout: '小猫委屈扁嘴：好久没一起专注啦',
+  flower: '小猫送你一朵小花，恭喜完成专注',
+  game: '小猫戴着发带打番茄小游戏',
+  victory: '小猫举旗欢呼，通关胜利',
+  typing: '小猫敲着键盘记录专注',
+  eat: '小猫大口吃番茄补给能量',
+  garden: '小猫在浇灌番茄盆栽',
+  panic: '小猫捂脸抓狂，正在努力攻坚',
+  hero: '小猫披着披风向前冲',
+  workout: '小猫举着小哑铃坚持锻炼',
+  box: '小猫藏在纸箱里探头待机',
 };
 
 function Heart({ className }: { className?: string }) {
@@ -212,6 +241,7 @@ function bottomDockTop(m: CatMetrics): number {
 /** 挂在 App 里的专注陪伴小猫：贴边浮层，不联网、只读本机状态 */
 export function CatCompanion({
   layout,
+  nightMode = false,
   onOpenFocus,
   onStartFocus,
   onPlayWhack,
@@ -227,6 +257,8 @@ export function CatCompanion({
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const lastTapAtRef = useRef(0);
+  const petStreakRef = useRef(0);
+  const greetedRef = useRef(false);
   const pressRef = useRef<PressState | null>(null);
   const longPressTimerRef = useRef<number | undefined>(undefined);
   const longPressFiredRef = useRef(false);
@@ -338,27 +370,55 @@ export function CatCompanion({
     };
   }, [cat.enabled, layout, cat.edge]);
 
-  // 预先解码 11 张表情，切状态时不闪白
+  // 预先解码全部 29 张表情（基础 + 18 张新形态），切状态时不闪白
   useEffect(() => {
     if (!cat.enabled) return;
-    for (const state of CAT_STATES) {
+    for (const form of CAT_FORMS) {
       const img = new Image();
-      img.src = `${CAT_ASSET_BASE}/${state}.png`;
+      img.src = `${CAT_ASSET_BASE}/${form}.png`;
     }
   }, [cat.enabled]);
 
-  // 闲置 60 秒打盹；拖动 / 互动 / 菜单都不打盹
+  // 刚打开 / 重新显示时打招呼：久未专注 pout，否则 stretch；定时收回停靠待机
   useEffect(() => {
-    if (
-      !cat.enabled ||
-      menuOpen ||
-      (cat.state !== 'peek-side' && cat.state !== 'idle')
-    ) {
+    if (!cat.enabled) {
+      greetedRef.current = false;
       return;
     }
-    const timer = window.setTimeout(() => catSleep(), CAT_SLEEP_AFTER_MS);
+    if (greetedRef.current) return;
+    greetedRef.current = true;
+    catGreeting();
+  }, [cat.enabled]);
+
+  useEffect(() => {
+    if (cat.form !== 'stretch' && cat.form !== 'pout') return;
+    const timer = window.setTimeout(() => catGreetingEnd(), CAT_GREETING_MS);
     return () => window.clearTimeout(timer);
-  }, [cat.enabled, cat.state, cat.sequence, menuOpen]);
+  }, [cat.form, cat.sequence]);
+
+  // 闲置分阶段过渡：20 秒藏纸箱（box）→ 40 秒托腮发呆（daydream）→ 60 秒打盹（sleep / 夜间 blanket）；
+  // 拖动 / 互动 / 菜单都会重置计时
+  useEffect(() => {
+    if (!cat.enabled || menuOpen) return;
+    if (cat.state !== 'peek-side' && cat.state !== 'idle') return;
+    if (cat.form === 'stretch' || cat.form === 'pout') return;
+    if (cat.form === 'sleep' || cat.form === 'blanket') return;
+    const timers: number[] = [];
+    const sleep = () => catSleep(new Date().getHours(), nightMode);
+    if (cat.form === 'peek-side' || cat.form === 'idle') {
+      timers.push(window.setTimeout(() => catBox(), CAT_IDLE_BOX_MS));
+      timers.push(window.setTimeout(() => catDaydream(), CAT_IDLE_DAYDREAM_MS));
+      timers.push(window.setTimeout(sleep, CAT_SLEEP_AFTER_MS));
+    } else if (cat.form === 'box') {
+      timers.push(window.setTimeout(() => catDaydream(), CAT_IDLE_DAYDREAM_MS - CAT_IDLE_BOX_MS));
+      timers.push(window.setTimeout(sleep, CAT_SLEEP_AFTER_MS - CAT_IDLE_BOX_MS));
+    } else if (cat.form === 'daydream') {
+      timers.push(window.setTimeout(sleep, CAT_SLEEP_AFTER_MS - CAT_IDLE_DAYDREAM_MS));
+    }
+    return () => {
+      for (const timer of timers) window.clearTimeout(timer);
+    };
+  }, [cat.enabled, cat.state, cat.form, cat.sequence, menuOpen, nightMode]);
 
   // 摸头表情播完自动回落（专注中会回 focus / flag）
   useEffect(() => {
@@ -430,6 +490,7 @@ export function CatCompanion({
       clearLongPressTimer();
       pressRef.current = null;
       longPressFiredRef.current = false;
+      petStreakRef.current = 0;
       setDragPos(null);
     }
   }, [cat.enabled, clearWindowPointerListeners]);
@@ -443,6 +504,7 @@ export function CatCompanion({
 
   function openMenu(byKeyboard = false) {
     lastTapAtRef.current = 0;
+    petStreakRef.current = 0;
     openedMenuByKeyboardRef.current = byKeyboard;
     restoreFocusRef.current = byKeyboard;
     catAsk();
@@ -457,6 +519,7 @@ export function CatCompanion({
     }
     if (fromKeyboard) {
       lastTapAtRef.current = 0;
+      petStreakRef.current = 0;
       playCatChirp();
       catTap();
       return;
@@ -465,6 +528,7 @@ export function CatCompanion({
     const last = lastTapAtRef.current;
     if (last > 0 && now - last <= CAT_DOUBLE_TAP_MS) {
       lastTapAtRef.current = 0;
+      petStreakRef.current = 0;
       playCatMeow(); // 双击进专注（timer）→ focus.wav（水声/气泡音）
       if (cat.state === 'focus' || cat.state === 'flag') {
         onOpenFocus();
@@ -474,9 +538,12 @@ export function CatCompanion({
       onOpenFocus();
       return;
     }
+    if (last > 0 && now - last <= CAT_PET_STREAK_MS) petStreakRef.current += 1;
+    else petStreakRef.current = 0;
     lastTapAtRef.current = now;
     playCatChirp(); // 轻点第 1 下摸头（pet）→ pet.wav（啾/亲亲声）
-    catTap();
+    if (petStreakRef.current >= 1) catShy(); // 连续轻点彩蛋 → shy 害羞捂脸
+    else catTap();
   }
 
   function handlePointerDown(event: ReactPointerEvent<HTMLButtonElement>) {
@@ -538,6 +605,7 @@ export function CatCompanion({
       clearLongPressTimer();
       press.dragging = true;
       lastTapAtRef.current = 0;
+      petStreakRef.current = 0;
       catDragStart();
       playCatPickup(); // 拖动拎起（drag）→ pickup.wav（裁剪后的单声喵）
     }
@@ -673,9 +741,9 @@ export function CatCompanion({
     '--cat-y': `${Math.round(y)}px`,
   } as CSSProperties;
 
-  // bottom 停靠时用 idle 图而不是侧边探头图；其它互动状态照旧
-  const spriteState: CatState =
-    cat.state === 'peek-side' && cat.edge === 'bottom' ? 'idle' : cat.state;
+  // 底部停靠的静止待机用底部平齐的 idle 图；其它新形态与互动状态按 form 显示
+  const spriteState: CatForm =
+    cat.form === 'peek-side' && cat.edge === 'bottom' ? 'idle' : cat.form;
 
   // 按上下可用空间决定菜单展开方向：上方放得下优先 above，
   // 极矮窗口或靠近顶部时选更宽裕的一侧；无 metrics 时默认 above
@@ -806,7 +874,7 @@ export function CatCompanion({
         ref={buttonRef}
         type="button"
         className="cat-companion-button"
-        aria-label={STATE_LABELS[spriteState]}
+        aria-label={SPRITE_LABELS[spriteState]}
         aria-haspopup="menu"
         aria-expanded={menuOpen}
         title="按住拖动 · 轻点摸摸 · 连点两下进专注 · 长按菜单"

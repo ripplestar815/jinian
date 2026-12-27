@@ -1,14 +1,27 @@
-// 小猫专注陪伴挂件：状态机、三边吸附几何、本地持久化、专注计数与本地 WAV 音效
+// 小猫专注陪伴挂件：状态机、三边吸附几何、本地持久化、专注计数、18 个新形态与本地 WAV 音效
+import { existsSync, readFileSync } from 'node:fs';
 import {
   CAT_BOTTOM_SNAP_PX,
   CAT_BOTTOM_SNAP_RATIO,
+  CAT_FOCUS_FORMS,
+  CAT_FORMS,
+  CAT_GREETING_MS,
+  CAT_IDLE_BOX_MS,
+  CAT_IDLE_DAYDREAM_MS,
+  CAT_NEW_FORMS,
   CAT_PARTY_MILESTONE,
+  CAT_PET_STREAK_MS,
+  CAT_POUT_AFTER_MS,
+  CAT_REST_FORMS,
+  CAT_STATES,
   accessoriesForFocusCount,
   catArmTimer,
   catAsk,
+  catBox,
   catCheerEnd,
   catCloseQuestion,
   catCompanionSnapshot,
+  catDaydream,
   catDragEnd,
   catDragStart,
   catDrop,
@@ -17,18 +30,25 @@ import {
   catFocusProgress,
   catFocusStart,
   catFocusStop,
+  catGreeting,
+  catGreetingEnd,
   catLeftForXRatio,
   catPartyEnd,
   catPartyStart,
   catPetEnd,
   catRestEnd,
   catRestPause,
+  catRestProgress,
   catRestStart,
+  catShy,
   catSleep,
   catTap,
   catTimerAbandon,
   catTopForYRatio,
   catWake,
+  catWhackEnd,
+  catWhackResult,
+  catWhackStart,
   catXRatioForLeft,
   catYRatioForTop,
   clampCatLeft,
@@ -36,19 +56,23 @@ import {
   clampCatXRatio,
   clampCatYRatio,
   focusCompanionState,
+  focusFormForElapsed,
   isCatCelebrating,
   isCatPartyMilestone,
+  isNightHour,
   nextCatState,
   normalizeCatCompanion,
   parseCatCompanion,
   readCatCompanion,
   recordCatFocusComplete,
+  restFormForElapsed,
   setCatDock,
   setCatEdge,
   setCatEnabled,
   setCatSoundEnabled,
   setCatXRatio,
   setCatYRatio,
+  shouldShowPout,
   snapCatEdge,
   snapCatSide,
   toggleCatSound,
@@ -113,6 +137,7 @@ function defaultData() {
     xRatio: 0.5,
     catSoundEnabled: true,
     focusCount: 0,
+    lastFocusAt: 0,
     unlockedAccessories: [],
   };
 }
@@ -175,6 +200,200 @@ check(
     focusCompanionState(Number.NaN),
   ],
   ['focus', 'focus', 'flag', 'flag', 'focus', 'flag', 'focus', 'focus'],
+);
+
+// ---- 18 个新形态注册与贴图资源 ----
+check('18 个新形态名称与两批 3×3 贴纸顺序一致', CAT_NEW_FORMS, [
+  'stretch',
+  'tea',
+  'music',
+  'daydream',
+  'read',
+  'shy',
+  'pout',
+  'flower',
+  'blanket',
+  'game',
+  'victory',
+  'typing',
+  'eat',
+  'garden',
+  'panic',
+  'hero',
+  'workout',
+  'box',
+]);
+check('全部 29 张形态清单无重复且包含基础表情与 drag / peek-side', CAT_FORMS, [
+  'peek-side',
+  'idle',
+  'sleep',
+  'pet',
+  'timer',
+  'focus',
+  'question',
+  'cheer',
+  'flag',
+  'party',
+  'drag',
+  'game',
+  'victory',
+  'stretch',
+  'tea',
+  'music',
+  'daydream',
+  'read',
+  'shy',
+  'pout',
+  'flower',
+  'blanket',
+  'typing',
+  'eat',
+  'garden',
+  'panic',
+  'hero',
+  'workout',
+  'box',
+]);
+check(
+  '基础状态列表保留原有 11 个表情并新增 game / victory',
+  CAT_STATES,
+  [
+    'peek-side',
+    'idle',
+    'sleep',
+    'pet',
+    'timer',
+    'focus',
+    'question',
+    'cheer',
+    'flag',
+    'party',
+    'drag',
+    'game',
+    'victory',
+  ],
+);
+const spriteFileChecks = CAT_FORMS.map((form) => {
+  const url = new URL(`../public/cat/${form}.png`, import.meta.url);
+  if (!existsSync(url)) return { form, exists: false, width: 0, height: 0, colorType: 0, bytes: 0 };
+  const buffer = readFileSync(url);
+  return {
+    form,
+    exists: true,
+    width: buffer.readUInt32BE(16),
+    height: buffer.readUInt32BE(20),
+    colorType: buffer[25],
+    bytes: buffer.length,
+  };
+});
+check(
+  '29 张形态 PNG 全部存在且为 368 高 RGBA（peek-side 宽 230）',
+  spriteFileChecks.every(
+    (item) =>
+      item.exists &&
+      item.height === 368 &&
+      item.colorType === 6 &&
+      (item.form === 'peek-side' ? item.width === 230 : item.width === 368),
+  ),
+  true,
+);
+check(
+  '18 张新形态 PNG 体积正常（透明底贴纸，>50KB）',
+  spriteFileChecks
+    .filter((item) => CAT_NEW_FORMS.includes(item.form as (typeof CAT_NEW_FORMS)[number]))
+    .every((item) => item.bytes > 50000),
+  true,
+);
+
+// ---- 新形态轮换与时段 / 问候规则（纯函数） ----
+check(
+  '夜间时段判定（22:00–06:00）',
+  [isNightHour(22), isNightHour(23), isNightHour(0), isNightHour(5), isNightHour(6), isNightHour(21), isNightHour(Number.NaN)],
+  [true, true, true, true, false, false, false],
+);
+check('专注形态轮换顺序（20s 循环，前 15s 形态 / 后 5s flag）', CAT_FOCUS_FORMS, [
+  'focus',
+  'music',
+  'read',
+  'typing',
+  'garden',
+  'hero',
+  'workout',
+  'panic',
+]);
+check(
+  '专注各时间点形态映射',
+  [
+    focusFormForElapsed(0),
+    focusFormForElapsed(14999),
+    focusFormForElapsed(15000),
+    focusFormForElapsed(19999),
+    focusFormForElapsed(20000),
+    focusFormForElapsed(39999),
+    focusFormForElapsed(40000),
+    focusFormForElapsed(60000),
+    focusFormForElapsed(80000),
+    focusFormForElapsed(100000),
+    focusFormForElapsed(120000),
+    focusFormForElapsed(140000),
+    focusFormForElapsed(160000),
+    focusFormForElapsed(180000),
+    focusFormForElapsed(-10),
+    focusFormForElapsed(Number.NaN),
+  ],
+  [
+    'focus',
+    'focus',
+    'flag',
+    'flag',
+    'music',
+    'flag',
+    'read',
+    'typing',
+    'garden',
+    'hero',
+    'workout',
+    'panic',
+    'focus',
+    'music',
+    'focus',
+    'focus',
+  ],
+);
+check('休息形态轮换（tea / eat）', CAT_REST_FORMS, ['tea', 'eat']);
+check(
+  '休息各时间点形态映射',
+  [
+    restFormForElapsed(0),
+    restFormForElapsed(19999),
+    restFormForElapsed(20000),
+    restFormForElapsed(39999),
+    restFormForElapsed(40000),
+    restFormForElapsed(-1),
+    restFormForElapsed(Number.NaN),
+  ],
+  ['tea', 'tea', 'eat', 'eat', 'tea', 'tea', 'tea'],
+);
+check(
+  '久未专注 pout 判定',
+  [
+    shouldShowPout({ focusCount: 0, lastFocusAt: 0 }, 1000),
+    shouldShowPout({ focusCount: 1, lastFocusAt: 0 }, 1000),
+    shouldShowPout({ focusCount: 1, lastFocusAt: 1000 }, 1000 + CAT_POUT_AFTER_MS - 1),
+    shouldShowPout({ focusCount: 1, lastFocusAt: 1000 }, 1000 + CAT_POUT_AFTER_MS),
+    shouldShowPout({ focusCount: 1, lastFocusAt: 1000 }, 999),
+  ],
+  [true, false, false, true, false],
+);
+check(
+  '问候 / 闲置过渡 / 连续摸头 / 夜间时长常量保持合理区间',
+  [
+    CAT_GREETING_MS > 0 && CAT_GREETING_MS <= 4000,
+    CAT_IDLE_BOX_MS > 0 && CAT_IDLE_BOX_MS < CAT_IDLE_DAYDREAM_MS,
+    CAT_IDLE_DAYDREAM_MS < 60000,
+    CAT_PET_STREAK_MS > 350,
+  ],
+  [true, true, true, true],
 );
 
 // ---- 拖动吸附几何（纯函数）：左 / 右 / 底三边 ----
@@ -639,13 +858,211 @@ check('保留庆祝的停止不掐断 party', catCompanionSnapshot().state, 'par
 catPartyEnd();
 check('保留的 party 到时自然回落', catCompanionSnapshot().state, 'peek-side');
 
+// ---- 新形态接入：问候 / 闲置过渡 / 连续摸头 / 夜间 / 专注与休息轮换 / 打地鼠 ----
+store.clear();
+catFocusStop();
+check('基础停靠态 form 为 peek-side', [
+  catCompanionSnapshot().state,
+  catCompanionSnapshot().form,
+], ['peek-side', 'peek-side']);
+
+catGreeting(1000);
+check('从未专注过时开场问候用 pout 轻提示', [
+  catCompanionSnapshot().state,
+  catCompanionSnapshot().form,
+], ['peek-side', 'pout']);
+catGreetingEnd();
+check('问候结束收回 peek-side', catCompanionSnapshot().form, 'peek-side');
+
+catBox();
+check('闲置过渡 20s 藏进纸箱（box）', [
+  catCompanionSnapshot().state,
+  catCompanionSnapshot().form,
+], ['peek-side', 'box']);
+catDaydream();
+check('继续无操作过渡到托腮发呆（daydream）', [
+  catCompanionSnapshot().state,
+  catCompanionSnapshot().form,
+], ['peek-side', 'daydream']);
+catSleep(14);
+check('白天打盹用普通 sleep 形态', [
+  catCompanionSnapshot().state,
+  catCompanionSnapshot().form,
+], ['sleep', 'sleep']);
+catWake();
+check('叫醒后回到 peek-side', [
+  catCompanionSnapshot().state,
+  catCompanionSnapshot().form,
+], ['peek-side', 'peek-side']);
+catSleep(23);
+check('夜间时段打盹盖小被子（blanket）', [
+  catCompanionSnapshot().state,
+  catCompanionSnapshot().form,
+], ['sleep', 'blanket']);
+catWake();
+catSleep(14, true);
+check('深色主题下白天打盹也盖小被子（blanket）', [
+  catCompanionSnapshot().state,
+  catCompanionSnapshot().form,
+], ['sleep', 'blanket']);
+catWake();
+
+catShy();
+check('连续轻点彩蛋切到害羞捂脸（shy），沿用 pet 回落', [
+  catCompanionSnapshot().state,
+  catCompanionSnapshot().form,
+], ['pet', 'shy']);
+catPetEnd();
+check('害羞形态结束回落停靠待机', catCompanionSnapshot().form, 'peek-side');
+
+const seqBeforeFocus = catCompanionSnapshot().sequence;
+catFocusStart(0);
+check('专注开始显示基础 focus 形态', [
+  catCompanionSnapshot().state,
+  catCompanionSnapshot().form,
+], ['focus', 'focus']);
+catFocusProgress(20000);
+check('专注 20s 后轮换到 music 形态且触发重绘', [
+  catCompanionSnapshot().state,
+  catCompanionSnapshot().form,
+  catCompanionSnapshot().sequence > seqBeforeFocus,
+], ['focus', 'music', true]);
+catFocusProgress(40000);
+check('专注 40s 轮换到 read 形态', [
+  catCompanionSnapshot().state,
+  catCompanionSnapshot().form,
+], ['focus', 'read']);
+catFocusProgress(55000);
+check('专注最后 5 秒仍切 flag 摇旗形态', [
+  catCompanionSnapshot().state,
+  catCompanionSnapshot().form,
+], ['flag', 'flag']);
+catFocusPause();
+check('专注暂停显示 timer 计时牌形态', [
+  catCompanionSnapshot().state,
+  catCompanionSnapshot().form,
+], ['timer', 'timer']);
+catFocusStop();
+
+catRestStart(0);
+check('休息开始显示 tea 热茶形态', [
+  catCompanionSnapshot().state,
+  catCompanionSnapshot().form,
+], ['cheer', 'tea']);
+catRestProgress(20000);
+check('休息 20s 后轮换到 eat 吃番茄补给', [
+  catCompanionSnapshot().state,
+  catCompanionSnapshot().form,
+], ['cheer', 'eat']);
+catRestProgress(40000);
+check('休息 40s 回到 tea 形态', catCompanionSnapshot().form, 'tea');
+catRestEnd();
+check('休息结束切回专注时伸懒腰（stretch）', [
+  catCompanionSnapshot().state,
+  catCompanionSnapshot().form,
+], ['peek-side', 'stretch']);
+catGreetingEnd();
+check('伸懒腰结束收回 peek-side', catCompanionSnapshot().form, 'peek-side');
+
+recordCatFocusComplete();
+check('完成专注庆祝显示 flower 送花形态', [
+  catCompanionSnapshot().state,
+  catCompanionSnapshot().form,
+], ['cheer', 'flower']);
+catCheerEnd();
+catGreeting(1000);
+check('完成过专注后开场问候用 stretch 伸懒腰', [
+  catCompanionSnapshot().state,
+  catCompanionSnapshot().form,
+], ['peek-side', 'stretch']);
+catGreetingEnd();
+
+catWhackStart();
+check('打番茄小游戏进行中切 game 形态', [
+  catCompanionSnapshot().state,
+  catCompanionSnapshot().form,
+], ['game', 'game']);
+catTap();
+check('游戏中也允许摸头', [
+  catCompanionSnapshot().state,
+  catCompanionSnapshot().form,
+], ['pet', 'pet']);
+catPetEnd();
+check('游戏中摸头结束回到 game 形态', [
+  catCompanionSnapshot().state,
+  catCompanionSnapshot().form,
+], ['game', 'game']);
+catDragStart();
+catDrop('right', 0.5);
+check('游戏中拖动松手回到 game 形态', [
+  catCompanionSnapshot().state,
+  catCompanionSnapshot().form,
+], ['game', 'game']);
+catWhackResult(true);
+check('小游戏结算有得分 / 新纪录切 victory 欢呼', [
+  catCompanionSnapshot().state,
+  catCompanionSnapshot().form,
+], ['victory', 'victory']);
+catTap();
+catPetEnd();
+check('胜利结算后摸头结束仍回 victory', catCompanionSnapshot().form, 'victory');
+catWhackResult(false);
+check('小游戏零分结算保持 game 形态', [
+  catCompanionSnapshot().state,
+  catCompanionSnapshot().form,
+], ['game', 'game']);
+catWhackEnd();
+check('退出小游戏回停靠待机', [
+  catCompanionSnapshot().state,
+  catCompanionSnapshot().form,
+], ['peek-side', 'peek-side']);
+catWhackStart();
+catFocusLeave();
+check('离开专注页会收起游戏形态并清掉游戏底层状态', [
+  catCompanionSnapshot().state,
+  catCompanionSnapshot().form,
+  (catWhackEnd(), catCompanionSnapshot().state),
+], ['peek-side', 'peek-side', 'peek-side']);
+
+catFocusStart();
+catGreeting(1000);
+catBox();
+catDaydream();
+catSleep(23);
+check('专注中问候 / 闲置过渡 / 打盹不会打断当前形态', [
+  catCompanionSnapshot().state,
+  catCompanionSnapshot().form,
+], ['focus', 'focus']);
+catWhackStart();
+catSleep(23);
+check('游戏中打盹事件不会覆盖 game 形态', [
+  catCompanionSnapshot().state,
+  catCompanionSnapshot().form,
+], ['game', 'game']);
+catWhackEnd();
+check('游戏结束回到仍在下层的专注形态', [
+  catCompanionSnapshot().state,
+  catCompanionSnapshot().form,
+], ['focus', 'focus']);
+catFocusStop();
+check('清理后回停靠待机', catCompanionSnapshot().form, 'peek-side');
+
 // ---- 专注完成：本地次数 +1，第 5 次解锁 party ----
 store.clear();
 catFocusStop();
+const realNowBeforeFocusTests = Date.now;
+const fixedFocusNow = 1790000000000;
+Date.now = () => fixedFocusNow;
 const first = completeFocusSession('2026-12-26', 25);
 check('完成一轮写入今日统计', first.stats, { date: '2026-12-26', sessions: 1, minutes: 25 });
-check('完成一轮小猫切 cheer', catCompanionSnapshot().state, 'cheer');
-check('完成一轮累计专注 +1', first.cat.data.focusCount, 1);
+check('完成一轮小猫切 cheer 并显示 flower 送花形态', [
+  catCompanionSnapshot().state,
+  catCompanionSnapshot().form,
+], ['cheer', 'flower']);
+check('完成一轮累计专注 +1 并记录完成时间', [
+  first.cat.data.focusCount,
+  first.cat.data.lastFocusAt,
+], [1, fixedFocusNow]);
 check('未到阈值不解锁且不庆祝', [first.cat.unlockedParty, first.cat.milestone], [false, false]);
 check('累计次数同步落盘', readCatCompanion().focusCount, 1);
 check('专注历史仍然照常写入', readFocusHistory()['2026-12-26'], { sessions: 1, minutes: 25 });
@@ -668,9 +1085,11 @@ check('里程碑解锁写入本地存储', JSON.parse(store.get('quick-do-cat-co
   xRatio: 0.5,
   catSoundEnabled: true,
   focusCount: 5,
+  lastFocusAt: fixedFocusNow,
   unlockedAccessories: ['party'],
 });
 const sixth = completeFocusSession('2026-12-27', 45);
+Date.now = realNowBeforeFocusTests;
 check('第 6 次不再重复解锁也不再庆祝', [
   sixth.cat.data.focusCount,
   sixth.cat.data.unlockedAccessories,

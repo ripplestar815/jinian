@@ -6628,6 +6628,47 @@ html[data-focus-immersive='on'] .focus-slot:not(.is-stashed) {
   animation: cat-party-hop 620ms var(--ease-out) infinite alternate;
 }
 
+/* 18 个新形态：复用已有手绘呼吸/点头动画，stretch 单独做一次伸懒腰 */
+.cat-companion[data-state='stretch'] .cat-companion-sprite {
+  animation: cat-stretch 1.8s var(--ease-out) both;
+}
+
+.cat-companion[data-state='shy'] .cat-companion-sprite {
+  animation: cat-pet-bounce 460ms var(--ease-out) both;
+}
+
+.cat-companion[data-state='flower'] .cat-companion-sprite,
+.cat-companion[data-state='tea'] .cat-companion-sprite,
+.cat-companion[data-state='eat'] .cat-companion-sprite {
+  animation: cat-cheer 1.6s ease-in-out infinite;
+}
+
+.cat-companion[data-state='music'] .cat-companion-sprite,
+.cat-companion[data-state='read'] .cat-companion-sprite,
+.cat-companion[data-state='typing'] .cat-companion-sprite,
+.cat-companion[data-state='garden'] .cat-companion-sprite,
+.cat-companion[data-state='hero'] .cat-companion-sprite,
+.cat-companion[data-state='workout'] .cat-companion-sprite,
+.cat-companion[data-state='panic'] .cat-companion-sprite {
+  animation: cat-focus-nod 2.6s ease-in-out infinite;
+}
+
+.cat-companion[data-state='blanket'] .cat-companion-sprite {
+  animation: cat-sleep 4.2s ease-in-out infinite;
+}
+
+.cat-companion[data-state='game'] .cat-companion-sprite {
+  animation: cat-timer-bob 1.5s ease-in-out infinite;
+}
+
+.cat-companion[data-state='victory'] .cat-companion-sprite {
+  animation: cat-party-hop 620ms var(--ease-out) infinite alternate;
+}
+
+.cat-companion[data-state='pout'] .cat-companion-sprite {
+  animation: cat-question-tilt 1.4s ease-in-out infinite;
+}
+
 @keyframes cat-breathe {
   0%,
   100% {
@@ -6738,6 +6779,21 @@ html[data-focus-immersive='on'] .focus-slot:not(.is-stashed) {
   }
   to {
     transform: translateY(-6px) rotate(2.4deg) scale(1.03);
+  }
+}
+
+@keyframes cat-stretch {
+  0% {
+    transform: translateY(0) scale(1) rotate(0deg);
+  }
+  35% {
+    transform: translateY(-4px) scale(1.06, 0.96) rotate(-2deg);
+  }
+  70% {
+    transform: translateY(1px) scale(0.98, 1.03) rotate(1deg);
+  }
+  100% {
+    transform: translateY(0) scale(1) rotate(0deg);
   }
 }
 

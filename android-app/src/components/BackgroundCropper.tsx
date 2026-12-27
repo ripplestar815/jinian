@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { registerBackCloser } from '../lib/back';
 import { cropGeometry, displayAspects, outputEdge, renderCrop } from '../lib/bg-crop';
 import type { CropInput } from '../lib/bg-crop';
 
@@ -98,6 +99,15 @@ export function BackgroundCropper({ src, target, onPick, onCancel }: Props) {
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [onCancel, saving]);
+
+  // 系统返回 / 侧滑 = 取消裁剪（否则会被当成「回今天」把裁剪丢在半路）
+  useEffect(
+    () =>
+      registerBackCloser(() => {
+        if (!saving) onCancel();
+      }),
+    [onCancel, saving],
+  );
 
   const geometry = useMemo(() => {
     if (!image || !frame.width || !frame.height) return null;

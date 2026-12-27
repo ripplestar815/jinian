@@ -37,7 +37,11 @@ import {
   catPartyStart,
   catRestEnd,
   catRestPause,
+  catRestProgress,
   catRestStart,
+  catWhackEnd,
+  catWhackResult,
+  catWhackStart,
   isCatCelebrating,
 } from '../lib/cat-companion';
 import { setNativeKeepScreenOn } from '../lib/platform/native';
@@ -146,6 +150,23 @@ export function FocusView({ active, today, startSignal = 0, whackStartSignal = 0
       ? whack.phase
       : null;
   const whackGameActive = whackPanelPhase !== null;
+  const prevWhackPhaseRef = useRef(whack.phase);
+
+  // 小猫联动番茄打地鼠：进行中切 game 形态，结算有得分 / 新纪录切 victory，退出后回落
+  // 只在 phase 变化时触发；得分变化不重复切形态，避免打断用户摸头等互动
+  useEffect(() => {
+    const phase = whack.phase;
+    const prev = prevWhackPhaseRef.current;
+    prevWhackPhaseRef.current = phase;
+    if (phase === 'burst' || phase === 'countdown' || phase === 'playing') {
+      catWhackStart();
+    } else if (phase === 'result') {
+      catWhackResult(whack.score > 0 || whack.newBest);
+    } else if (prev !== 'idle' && phase === 'idle') {
+      catWhackEnd();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [whack.phase]);
 
   function clearCatTimer() {
     if (catTimerRef.current !== undefined) {
@@ -225,6 +246,8 @@ export function FocusView({ active, today, startSignal = 0, whackStartSignal = 0
       }
       if (mode === 'focus') {
         catFocusProgress(Math.max(0, (totalSeconds - left) * 1000));
+      } else {
+        catRestProgress(Math.max(0, (totalSeconds - left) * 1000));
       }
     };
     tick();

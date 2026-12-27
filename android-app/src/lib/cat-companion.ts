@@ -1,7 +1,10 @@
 /**
  * 小猫专注陪伴挂件：只存本机的显示偏好、停靠边（左/右/底）、对应停靠比例、
- * 互动音效开关、累计专注次数、已解锁配饰，以及挂件状态机
- * （peek-side / idle / sleep / pet / timer / focus / question / cheer / flag / party / drag）。
+ * 互动音效开关、累计专注次数、最近一次完成专注的时间、已解锁配饰，以及挂件
+ * 状态机（peek-side / idle / sleep / pet / timer / focus / question / cheer /
+ * flag / party / drag / game / victory）与 18 个新形态的贴图轮换
+ * （stretch / tea / music / daydream / read / shy / pout / flower / blanket /
+ * game / victory / typing / eat / garden / panic / hero / workout / box）。
  *
  * 不接云端、不进备份、不改 IndexedDB；localStorage 只存一个小 JSON。
  */
@@ -19,12 +22,35 @@ export type CatState =
   | 'flag'
   | 'party'
   | 'drag'
-  | 'peek-side';
+  | 'peek-side'
+  | 'game'
+  | 'victory';
+
+/** 所有可用贴图形态：基础 13 态 + 18 张新形态，与 public/cat/<form>.png 一一对应 */
+export type CatForm =
+  | CatState
+  | 'stretch'
+  | 'tea'
+  | 'music'
+  | 'daydream'
+  | 'read'
+  | 'shy'
+  | 'pout'
+  | 'flower'
+  | 'blanket'
+  | 'typing'
+  | 'eat'
+  | 'garden'
+  | 'panic'
+  | 'hero'
+  | 'workout'
+  | 'box';
 
 export type CatEdge = 'left' | 'right' | 'bottom';
 export type CatSide = 'left' | 'right';
 export type CatAccessory = 'party';
 
+/** 基础表情（保留原有白猫形态、drag 与 peek-side） */
 export const CAT_STATES: readonly CatState[] = [
   'peek-side',
   'idle',
@@ -37,6 +63,63 @@ export const CAT_STATES: readonly CatState[] = [
   'flag',
   'party',
   'drag',
+  'game',
+  'victory',
+];
+
+/** 本次新增的 18 个白猫形态（与两张 3×3 贴纸顺序一致） */
+export const CAT_NEW_FORMS: readonly CatForm[] = [
+  'stretch',
+  'tea',
+  'music',
+  'daydream',
+  'read',
+  'shy',
+  'pout',
+  'flower',
+  'blanket',
+  'game',
+  'victory',
+  'typing',
+  'eat',
+  'garden',
+  'panic',
+  'hero',
+  'workout',
+  'box',
+];
+
+/** 全部 29 张表情文件，预加载与测试都按这个清单走 */
+export const CAT_FORMS: readonly CatForm[] = [
+  'peek-side',
+  'idle',
+  'sleep',
+  'pet',
+  'timer',
+  'focus',
+  'question',
+  'cheer',
+  'flag',
+  'party',
+  'drag',
+  'game',
+  'victory',
+  'stretch',
+  'tea',
+  'music',
+  'daydream',
+  'read',
+  'shy',
+  'pout',
+  'flower',
+  'blanket',
+  'typing',
+  'eat',
+  'garden',
+  'panic',
+  'hero',
+  'workout',
+  'box',
 ];
 
 export const CAT_STORAGE_KEY = 'quick-do-cat-companion';
@@ -48,14 +131,36 @@ export const CAT_DOUBLE_TAP_MS = 350;
 /** 比系统长按（约 500ms）略短，避免原生上下文菜单先打断 */
 export const CAT_LONG_PRESS_MS = 480;
 export const CAT_PET_MS = 1200;
-/** 专注完成后先亮 cheer，再按里程碑决定是否切 party */
+/** 连续单点（两次轻点间隔超过双击阈值但不超过该值）时切换害羞形态 */
+export const CAT_PET_STREAK_MS = 2500;
+/** 专注完成后先亮 cheer（配 flower 形态），再按里程碑决定是否切 party */
 export const CAT_CHEER_MS = 1400;
 export const CAT_PARTY_MS = 2600;
-/** 无操作 60 秒后打盹 */
+/** 刚打开 / 休息结束时的 stretch 或 pout 问候形态持续时长 */
+export const CAT_GREETING_MS = 2200;
+/** 无操作 20 秒先藏进纸箱（box），40 秒发呆（daydream），60 秒打盹（sleep / 夜间 blanket） */
+export const CAT_IDLE_BOX_MS = 20000;
+export const CAT_IDLE_DAYDREAM_MS = 40000;
 export const CAT_SLEEP_AFTER_MS = 60000;
-/** 专注进行中：每 20 秒一个循环，前 15 秒 focus，最后 5 秒摇旗 flag 加油 */
+/** 专注进行中：每 20 秒一个循环，前 15 秒专注形态，最后 5 秒摇旗 flag 加油 */
 export const CAT_FOCUS_FLAG_PERIOD_MS = 20000;
 export const CAT_FOCUS_FLAG_FROM_MS = 15000;
+/** 专注形态按 20 秒循环轮换：focus → music → read → typing → garden → hero → workout → panic */
+export const CAT_FOCUS_FORMS: readonly CatForm[] = [
+  'focus',
+  'music',
+  'read',
+  'typing',
+  'garden',
+  'hero',
+  'workout',
+  'panic',
+];
+/** 休息形态按 20 秒循环轮换：tea → eat */
+export const CAT_REST_FORMS: readonly CatForm[] = ['tea', 'eat'];
+export const CAT_REST_CYCLE_MS = 20000;
+/** 超过 3 天没完成过专注（或从未完成）时，开场问候用 pout 轻提示 */
+export const CAT_POUT_AFTER_MS = 3 * 24 * 60 * 60 * 1000;
 /** 松手时距底部停靠基线小于该距离，或中心点落在屏幕底部 20% 区域，吸附到底边 */
 export const CAT_BOTTOM_SNAP_PX = 90;
 export const CAT_BOTTOM_SNAP_RATIO = 0.2;
@@ -73,6 +178,8 @@ export interface CatCompanionData {
   catSoundEnabled: boolean;
   /** 累计完成的专注次数 */
   focusCount: number;
+  /** 最近一次完成专注的时间戳（毫秒）；0 表示从未完成，用于「久未专注」pout 提示 */
+  lastFocusAt: number;
   /** 已解锁配饰：达到里程碑阈值后出现 party */
   unlockedAccessories: CatAccessory[];
 }
@@ -84,6 +191,7 @@ export const DEFAULT_CAT_COMPANION: CatCompanionData = {
   xRatio: 0.5,
   catSoundEnabled: true,
   focusCount: 0,
+  lastFocusAt: 0,
   unlockedAccessories: [],
 };
 
@@ -219,6 +327,38 @@ export function catXRatioForLeft(left: number, minLeft: number, maxLeft: number)
   return clampCatXRatio((clamped - low) / (high - low));
 }
 
+/** 夜间时段（22:00–06:00）打盹时盖小被子；深色主题也由调用方传 nightMode 触发 */
+export function isNightHour(hour: number): boolean {
+  return Number.isFinite(hour) && (hour >= 22 || hour < 6);
+}
+
+/** 是否久未开启专注（从未完成过，或距上次完成已超过 3 天） */
+export function shouldShowPout(
+  data: Pick<CatCompanionData, 'focusCount' | 'lastFocusAt'>,
+  now = Date.now(),
+): boolean {
+  if (data.focusCount <= 0) return true;
+  if (!Number.isFinite(data.lastFocusAt) || data.lastFocusAt <= 0) return false;
+  if (!Number.isFinite(now)) return false;
+  return now - data.lastFocusAt >= CAT_POUT_AFTER_MS;
+}
+
+/** 专注进行中的形态轮换：每个 20 秒循环前 15 秒按序轮换专注形态，最后 5 秒 flag */
+export function focusFormForElapsed(elapsedMs: number): CatForm {
+  const elapsed = Number.isFinite(elapsedMs) && elapsedMs > 0 ? elapsedMs : 0;
+  const phase = elapsed % CAT_FOCUS_FLAG_PERIOD_MS;
+  if (phase >= CAT_FOCUS_FLAG_FROM_MS) return 'flag';
+  const cycle = Math.floor(elapsed / CAT_FOCUS_FLAG_PERIOD_MS);
+  return CAT_FOCUS_FORMS[cycle % CAT_FOCUS_FORMS.length];
+}
+
+/** 休息计时中的形态轮换：每 20 秒在 tea（热茶）与 eat（吃番茄补给）之间切换 */
+export function restFormForElapsed(elapsedMs: number): CatForm {
+  const elapsed = Number.isFinite(elapsedMs) && elapsedMs > 0 ? elapsedMs : 0;
+  const cycle = Math.floor(elapsed / CAT_REST_CYCLE_MS);
+  return CAT_REST_FORMS[cycle % CAT_REST_FORMS.length];
+}
+
 export function normalizeCatCompanion(input: unknown): CatCompanionData {
   const raw: Record<string, unknown> =
     input && typeof input === 'object' && !Array.isArray(input)
@@ -243,6 +383,10 @@ export function normalizeCatCompanion(input: unknown): CatCompanionData {
     typeof raw.focusCount === 'number' && Number.isFinite(raw.focusCount)
       ? Math.max(0, Math.floor(raw.focusCount))
       : 0;
+  const lastFocusAt =
+    typeof raw.lastFocusAt === 'number' && Number.isFinite(raw.lastFocusAt) && raw.lastFocusAt > 0
+      ? Math.floor(raw.lastFocusAt)
+      : 0;
   const stored: CatAccessory[] = Array.isArray(raw.unlockedAccessories)
     ? raw.unlockedAccessories.filter((value): value is CatAccessory => value === 'party')
     : [];
@@ -256,6 +400,7 @@ export function normalizeCatCompanion(input: unknown): CatCompanionData {
     xRatio,
     catSoundEnabled,
     focusCount,
+    lastFocusAt,
     unlockedAccessories: unlocked,
   };
 }
@@ -375,12 +520,17 @@ export function focusCompanionState(elapsedMs: number): 'focus' | 'flag' {
 // ---------------------------------------------------------------------------
 
 let runtimeState: CatState = 'peek-side';
+let runtimeForm: CatForm = 'peek-side';
 let runtimeSequence = 0;
 /** 是否有一轮专注正在计时（用于暂停/互动后回到正确的表情） */
 let focusRunning = false;
 /** 休息计时进行中（cheer 会持续到休息结束） */
 let restRunning = false;
 let focusElapsedMs = 0;
+let restElapsedMs = 0;
+/** 番茄打地鼠进行中 / 结算胜利形态（由 FocusView 联动） */
+let gameRunning = false;
+let gameVictory = false;
 /** 拖动覆盖层：指针未松开前保持 drag 表情，专注/休息只更新底层标志，松手再回到 baseState */
 let dragActive = false;
 /** localStorage 不可用或写失败时的会话内后备，避免计数与开关每次都回到默认值 */
@@ -393,19 +543,46 @@ function emit(): void {
   for (const listener of listeners) listener();
 }
 
-function setRuntimeState(next: CatState, force = false): void {
+function setRuntimeState(next: CatState, force = false, form: CatForm = next): void {
   // 拖动中专注开始/完成、休息开始/暂停、party 开始等只更新标志，不覆盖被拎起的表情
   if (dragActive && next !== 'drag') return;
-  if (!force && runtimeState === next) return;
+  if (!force && runtimeState === next && runtimeForm === form) return;
   runtimeState = next;
+  runtimeForm = form;
   runtimeSequence += 1;
   emit();
 }
 
-function baseState(): CatState {
-  if (focusRunning) return focusCompanionState(focusElapsedMs);
-  if (restRunning) return 'cheer';
-  return 'peek-side';
+/** 只切换贴图形态（保持底层逻辑状态不变），用于轮换 / 过渡形态 */
+function setRuntimeForm(form: CatForm, force = false): void {
+  if (dragActive) return;
+  if (!force && runtimeForm === form) return;
+  runtimeForm = form;
+  runtimeSequence += 1;
+  emit();
+}
+
+function baseSnapshot(): { state: CatState; form: CatForm } {
+  if (focusRunning) {
+    return {
+      state: focusCompanionState(focusElapsedMs),
+      form: focusFormForElapsed(focusElapsedMs),
+    };
+  }
+  if (restRunning) {
+    return { state: 'cheer', form: restFormForElapsed(restElapsedMs) };
+  }
+  if (gameRunning) {
+    return gameVictory
+      ? { state: 'victory', form: 'victory' }
+      : { state: 'game', form: 'game' };
+  }
+  return { state: 'peek-side', form: 'peek-side' };
+}
+
+function applyBaseState(force = true): void {
+  const base = baseSnapshot();
+  setRuntimeState(base.state, force, base.form);
 }
 
 export function subscribeCatCompanion(listener: () => void): () => void {
@@ -417,7 +594,9 @@ export function subscribeCatCompanion(listener: () => void): () => void {
 
 export interface CatRuntime {
   state: CatState;
-  /** 每次状态切换递增；相同表情被重复触发时也会变，便于重放动画 */
+  /** 当前要显示的贴图形态（基础表情或 18 个新形态之一） */
+  form: CatForm;
+  /** 每次状态 / 形态切换递增；相同表情被重复触发时也会变，便于重放动画 */
   sequence: number;
 }
 
@@ -427,6 +606,7 @@ export function catCompanionSnapshot(): CatCompanionSnapshot {
   return {
     ...readCatCompanion(),
     state: runtimeState,
+    form: runtimeForm,
     sequence: runtimeSequence,
   };
 }
@@ -440,7 +620,8 @@ export function setCatEnabled(enabled: boolean): void {
   if (current.enabled === enabled) return;
   writeCatCompanion({ ...current, enabled });
   if (!enabled) dragActive = false;
-  setRuntimeState(enabled ? baseState() : 'idle', true);
+  if (enabled) applyBaseState(true);
+  else setRuntimeState('idle', true, 'idle');
 }
 
 export function setCatEdge(edge: CatEdge): void {
@@ -513,7 +694,7 @@ export interface CatFocusCompleteResult {
   milestone: boolean;
 }
 
-/** 完成一轮专注：本地专注次数 +1，达到阈值自动解锁 party，并把表情切到 cheer */
+/** 完成一轮专注：本地专注次数 +1、记录完成时间，达到阈值自动解锁 party，并把表情切到 cheer（flower 形态） */
 export function recordCatFocusComplete(): CatFocusCompleteResult {
   const previous = readCatCompanion();
   const focusCount = previous.focusCount + 1;
@@ -523,12 +704,20 @@ export function recordCatFocusComplete(): CatFocusCompleteResult {
       ...accessoriesForFocusCount(focusCount),
     ]),
   );
-  const data: CatCompanionData = { ...previous, focusCount, unlockedAccessories };
+  const data: CatCompanionData = {
+    ...previous,
+    focusCount,
+    lastFocusAt: Date.now(),
+    unlockedAccessories,
+  };
   writeCatCompanion(data);
   focusRunning = false;
   restRunning = false;
+  gameRunning = false;
+  gameVictory = false;
   if (!dragActive) {
     runtimeState = 'cheer';
+    runtimeForm = 'flower';
     runtimeSequence += 1;
   }
   emit();
@@ -541,57 +730,93 @@ export function recordCatFocusComplete(): CatFocusCompleteResult {
 }
 
 export function catTap(): void {
-  setRuntimeState('pet', true);
+  setRuntimeState('pet', true, 'pet');
+}
+
+/** 连续单点彩蛋：保持 pet 的回落逻辑，只换成害羞捂脸形态 */
+export function catShy(): void {
+  setRuntimeState('pet', true, 'shy');
 }
 
 export function catPetEnd(): void {
-  if (runtimeState === 'pet') setRuntimeState(baseState(), true);
+  if (runtimeState === 'pet') applyBaseState(true);
 }
 
-/** 双击 / 菜单「开始专注」进入 FocusView 前的计时牌表情；专注/休息计时中不打断 */
+/** 双击 / 菜单「开始专注」进入 FocusView 前的计时牌表情；专注/休息/游戏计时中不打断 */
 export function catArmTimer(): void {
-  if (focusRunning || restRunning) return;
-  setRuntimeState('timer', true);
+  if (focusRunning || restRunning || gameRunning) return;
+  setRuntimeState('timer', true, 'timer');
 }
 
 export function catTimerAbandon(): void {
-  if (runtimeState === 'timer') setRuntimeState(baseState(), true);
+  if (runtimeState === 'timer') applyBaseState(true);
 }
 
 export function catAsk(): void {
-  setRuntimeState('question', true);
+  setRuntimeState('question', true, 'question');
 }
 
 export function catCloseQuestion(): void {
-  if (runtimeState === 'question') setRuntimeState(baseState(), true);
+  if (runtimeState === 'question') applyBaseState(true);
 }
 
-export function catSleep(): void {
+/** 刚打开挂件 / 重新显示时的问候形态：久未专注用 pout 轻提示，否则 stretch 伸懒腰 */
+export function catGreeting(now = Date.now()): void {
+  if (dragActive || focusRunning || restRunning || gameRunning) return;
+  if (runtimeState !== 'peek-side' && runtimeState !== 'idle') return;
+  const form: CatForm = shouldShowPout(readCatCompanion(), now) ? 'pout' : 'stretch';
+  setRuntimeForm(form, true);
+}
+
+export function catGreetingEnd(): void {
+  if (runtimeForm !== 'stretch' && runtimeForm !== 'pout') return;
+  if (runtimeState !== 'peek-side' && runtimeState !== 'idle') return;
+  setRuntimeForm(runtimeState === 'idle' ? 'idle' : 'peek-side', true);
+}
+
+/** 无操作过渡：20 秒藏进纸箱（box） */
+export function catBox(): void {
+  if (dragActive || focusRunning || restRunning || gameRunning) return;
+  if (runtimeState !== 'peek-side' && runtimeState !== 'idle') return;
+  setRuntimeForm('box', true);
+}
+
+/** 无操作过渡：40 秒托腮发呆（daydream） */
+export function catDaydream(): void {
+  if (dragActive || focusRunning || restRunning || gameRunning) return;
+  if (runtimeState !== 'peek-side' && runtimeState !== 'idle') return;
+  setRuntimeForm('daydream', true);
+}
+
+/** 闲置打盹：夜间时段（22:00–06:00）或深色主题（nightMode）盖小被子 blanket，否则普通 sleep */
+export function catSleep(hour: number = new Date().getHours(), nightMode = false): void {
   if (
     !focusRunning &&
     !restRunning &&
+    !gameRunning &&
     (runtimeState === 'peek-side' || runtimeState === 'idle')
   ) {
-    setRuntimeState('sleep', true);
+    const form: CatForm = isNightHour(hour) || nightMode ? 'blanket' : 'sleep';
+    setRuntimeState('sleep', true, form);
   }
 }
 
 export function catWake(): void {
-  if (runtimeState === 'sleep') setRuntimeState(baseState(), true);
+  if (runtimeState === 'sleep') applyBaseState(true);
 }
 
-/** 开始拖动：切到被拎起表情（专注/休息的底层状态保留，松手后按 baseState 恢复） */
+/** 开始拖动：切到被拎起表情（专注/休息/游戏的底层状态保留，松手后按 baseState 恢复） */
 export function catDragStart(): void {
   if (dragActive) return;
   dragActive = true;
-  setRuntimeState('drag', true);
+  setRuntimeState('drag', true, 'drag');
 }
 
 /** 拖动被取消：不写位置，回到拖动前的底层表情 */
 export function catDragEnd(): void {
   if (!dragActive && runtimeState !== 'drag') return;
   dragActive = false;
-  setRuntimeState(baseState(), true);
+  applyBaseState(true);
 }
 
 /** 松手吸附：持久化停靠边与对应比例（bottom 存 xRatio，left/right 存 yRatio），并结束 drag 状态 */
@@ -600,7 +825,9 @@ export function catDrop(edge: CatEdge, ratio: number): void {
   const wasDragging = dragActive || runtimeState === 'drag';
   dragActive = false;
   if (wasDragging) {
-    runtimeState = baseState();
+    const base = baseSnapshot();
+    runtimeState = base.state;
+    runtimeForm = base.form;
     runtimeSequence += 1;
   }
   if (changed || wasDragging) emit();
@@ -609,22 +836,31 @@ export function catDrop(edge: CatEdge, ratio: number): void {
 export function catFocusStart(elapsedMs = 0): void {
   focusRunning = true;
   restRunning = false;
+  gameRunning = false;
+  gameVictory = false;
   focusElapsedMs = Number.isFinite(elapsedMs) && elapsedMs > 0 ? elapsedMs : 0;
-  setRuntimeState(focusCompanionState(focusElapsedMs), true);
+  setRuntimeState(
+    focusCompanionState(focusElapsedMs),
+    true,
+    focusFormForElapsed(focusElapsedMs),
+  );
 }
 
 export function catFocusProgress(elapsedMs: number): void {
   focusElapsedMs = Number.isFinite(elapsedMs) && elapsedMs > 0 ? elapsedMs : 0;
   if (!focusRunning) return;
   if (runtimeState !== 'focus' && runtimeState !== 'flag') return;
-  const next = focusCompanionState(focusElapsedMs);
-  if (next !== runtimeState) setRuntimeState(next);
+  const nextState = focusCompanionState(focusElapsedMs);
+  const nextForm = focusFormForElapsed(focusElapsedMs);
+  if (nextState !== runtimeState || nextForm !== runtimeForm) {
+    setRuntimeState(nextState, false, nextForm);
+  }
 }
 
 export function catFocusPause(): void {
   if (!focusRunning) return;
   focusRunning = false;
-  setRuntimeState('timer', true);
+  setRuntimeState('timer', true, 'timer');
 }
 
 /**
@@ -634,6 +870,8 @@ export function catFocusPause(): void {
 export function catFocusStop(keepCelebration = false): void {
   focusRunning = false;
   restRunning = false;
+  gameRunning = false;
+  gameVictory = false;
   if (keepCelebration && (runtimeState === 'cheer' || runtimeState === 'party')) return;
   if (
     runtimeState === 'focus' ||
@@ -642,9 +880,11 @@ export function catFocusStop(keepCelebration = false): void {
     runtimeState === 'cheer' ||
     runtimeState === 'party' ||
     runtimeState === 'pet' ||
-    runtimeState === 'question'
+    runtimeState === 'question' ||
+    runtimeState === 'game' ||
+    runtimeState === 'victory'
   ) {
-    setRuntimeState('peek-side', true);
+    setRuntimeState('peek-side', true, 'peek-side');
   }
 }
 
@@ -657,48 +897,92 @@ export function isCatCelebrating(): boolean {
 export function catFocusLeave(): void {
   focusRunning = false;
   restRunning = false;
+  gameRunning = false;
+  gameVictory = false;
   if (
     runtimeState === 'focus' ||
     runtimeState === 'flag' ||
     runtimeState === 'timer' ||
     runtimeState === 'pet' ||
-    runtimeState === 'question'
+    runtimeState === 'question' ||
+    runtimeState === 'game' ||
+    runtimeState === 'victory'
   ) {
-    setRuntimeState('peek-side', true);
+    setRuntimeState('peek-side', true, 'peek-side');
   }
 }
 
-export function catRestStart(): void {
+export function catRestStart(elapsedMs = 0): void {
   focusRunning = false;
   restRunning = true;
+  restElapsedMs = Number.isFinite(elapsedMs) && elapsedMs > 0 ? elapsedMs : 0;
   if (runtimeState === 'party') return;
-  if (runtimeState !== 'cheer') setRuntimeState('cheer', true);
+  const form = restFormForElapsed(restElapsedMs);
+  if (runtimeState !== 'cheer') setRuntimeState('cheer', true, form);
+  else setRuntimeForm(form, true);
+}
+
+/** 休息计时中的形态轮换（tea → eat） */
+export function catRestProgress(elapsedMs: number): void {
+  restElapsedMs = Number.isFinite(elapsedMs) && elapsedMs > 0 ? elapsedMs : 0;
+  if (!restRunning) return;
+  if (runtimeState !== 'cheer') return;
+  const nextForm = restFormForElapsed(restElapsedMs);
+  if (nextForm !== runtimeForm) setRuntimeForm(nextForm);
 }
 
 export function catRestPause(): void {
   if (!restRunning) return;
   restRunning = false;
-  if (runtimeState === 'cheer') setRuntimeState('peek-side', true);
+  if (runtimeState === 'cheer') applyBaseState(true);
 }
 
 export function catRestEnd(): void {
   restRunning = false;
-  if (runtimeState === 'cheer' || runtimeState === 'timer') setRuntimeState('peek-side', true);
+  // 休息结束切回专注时先伸个懒腰（stretch），再由问候计时器收回停靠待机
+  if (runtimeState === 'cheer' || runtimeState === 'timer') {
+    setRuntimeState('peek-side', true, 'stretch');
+  }
 }
 
 /** 专注完成后的 cheer 到时回落；休息计时中一直保持 cheer */
 export function catCheerEnd(): void {
   if (restRunning) return;
-  if (runtimeState === 'cheer') setRuntimeState('peek-side', true);
+  if (runtimeState === 'cheer') applyBaseState(true);
 }
 
 export function catPartyStart(): void {
-  setRuntimeState('party', true);
+  setRuntimeState('party', true, 'party');
 }
 
 export function catPartyEnd(): void {
   if (runtimeState !== 'party') return;
-  setRuntimeState(baseState(), true);
+  applyBaseState(true);
+}
+
+/** 番茄打地鼠进行中：切到 game 形态（拖动/摸头/菜单结束后仍回到游戏） */
+export function catWhackStart(): void {
+  gameRunning = true;
+  gameVictory = false;
+  setRuntimeState('game', true, 'game');
+}
+
+/** 番茄打地鼠结算：有得分 / 新纪录时举旗欢呼（victory），否则保持 game 形态 */
+export function catWhackResult(victory: boolean): void {
+  gameRunning = true;
+  gameVictory = Boolean(victory);
+  if (gameVictory) setRuntimeState('victory', true, 'victory');
+  else setRuntimeState('game', true, 'game');
+}
+
+/** 离开番茄打地鼠：收起游戏形态，按底层专注/休息状态回落 */
+export function catWhackEnd(): void {
+  const wasGame = gameRunning || runtimeState === 'game' || runtimeState === 'victory';
+  gameRunning = false;
+  gameVictory = false;
+  if (!wasGame) return;
+  if (dragActive) return;
+  if (runtimeState === 'game' || runtimeState === 'victory') applyBaseState(true);
 }
 
 // ---------------------------------------------------------------------------
