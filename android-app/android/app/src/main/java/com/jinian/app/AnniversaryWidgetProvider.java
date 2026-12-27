@@ -9,6 +9,11 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.os.Bundle;
 import android.util.Base64;
 import android.util.TypedValue;
@@ -48,6 +53,11 @@ public class AnniversaryWidgetProvider extends AppWidgetProvider {
     private static final long MAX_COVERS_CHARS = 32L * 1024 * 1024;
     private static final int PHOTO_EDGE_PX = 256;
     private static final int WIDE_MIN_WIDTH_DP = 180;
+    /** 卡片圆角与手绘彩框：先画到一张圆角位图里，避开 RemoteViews 的裁切/矢量限制 */
+    private static final int COVER_MAX_EDGE_PX = 360;
+    private static final float COVER_CORNER_DP = 20f;
+    private static final float COVER_FALLBACK_DP = 150f;
+    private static final int BORDER_SAMPLES = 300;
 
     /** 网页调用入口：校验并落盘快照与照片封面，然后刷新全部纪念日卡片。 */
     static synchronized void saveSnapshot(Context context, String payloadJson, String coversJson) throws Exception {
@@ -305,11 +315,11 @@ public class AnniversaryWidgetProvider extends AppWidgetProvider {
     private static void updateWidget(Context context, AppWidgetManager manager, int widgetId) {
         if (context == null || manager == null) return;
         Context app = context.getApplicationContext();
-        RemoteViews views = buildViews(app, widgetId);
+        RemoteViews views = buildViews(app, manager, widgetId);
         manager.updateAppWidget(widgetId, views);
     }
 
-    private static RemoteViews buildViews(Context context, int widgetId) {
+    private static RemoteViews buildViews(Context context, AppWidgetManager manager, int widgetId) {
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_anniversary);
         JSONObject snapshot = loadSnapshot(context);
         JSONObject item = null;
@@ -340,7 +350,21 @@ public class AnniversaryWidgetProvider extends AppWidgetProvider {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         views.setOnClickPendingIntent(R.id.anniv_root, pending);
 
-        applyCover(context, views, item);
+        Bundle options = null;
+        try {
+            options = manager.getAppWidgetOptions(widgetId);
+        } catch (Exception ignored) {
+            /* 个别桌面不提供尺寸时按 2×2 默认尺寸排图 */
+        }
+        float widthDp = options == null
+                ? 0f : options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0);
+        float heightDp = options == null
+                ? 0f : options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0);
+        if (widthDp <= 0f) widthDp = COVER_FALLBACK_DP;
+        if (heightDp <= 0f) heightDp = COVER_FALLBACK_DP;
+        widthDp = Math.max(80f, Math.min(420f, widthDp));
+        heightDp = Math.max(80f, Math.min(420f, heightDp));
+        applyCover(context, views, item, widthDp, heightDp);
 
         if (item == null) {
             views.setViewVisibility(R.id.anniv_days_row, View.GONE);
@@ -375,24 +399,246 @@ public class AnniversaryWidgetProvider extends AppWidgetProvider {
         return views;
     }
 
-    private static void applyCover(Context context, RemoteViews views, JSONObject item) {
+    private static void applyCover(Context context, RemoteViews views, JSONObject item,
+                                   float widthDp, float heightDp) {
+        Bitmap source = null;
         if (item != null && "photo".equals(item.optString("coverKind", ""))) {
             String itemId = item.optString("id", "");
             String version = item.optString("coverVersion", "");
             if (validCoverId(itemId) && !version.isEmpty()) {
                 File file = coverFile(context, itemId);
-                if (file.isFile()) {
-                    Bitmap bitmap = decodeCover(file);
-                    if (bitmap != null) {
-                        views.setImageViewBitmap(R.id.anniv_cover, bitmap);
-                        return;
-                    }
-                }
+                if (file.isFile()) source = decodeCover(file);
             }
         }
-        String coverId = item == null ? "cover-01" : item.optString("coverId", "cover-01");
-        if (coverId.isEmpty()) coverId = "cover-01";
-        views.setImageViewResource(R.id.anniv_cover, presetRes(coverId));
+        if (source == null) {
+            String coverId = item == null ? "cover-01" : item.optString("coverId", "cover-01");
+            if (coverId.isEmpty()) coverId = "cover-01";
+            source = decodePresetCover(context, presetRes(coverId));
+        }
+        Bitmap cover = renderCoverBitmap(context, source, widthDp, heightDp);
+        if (source != null) {
+            try {
+                source.recycle();
+            } catch (Exception ignored) {
+                /* 回收失败不影响渲染 */
+            }
+        }
+        if (cover != null) {
+            views.setImageViewBitmap(R.id.anniv_cover, cover);
+        } else {
+            views.setImageViewResource(R.id.anniv_cover, R.drawable.widget_anniv_preview);
+        }
+    }
+
+    private static Bitmap decodePresetCover(Context context, int resId) {
+        try {
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = 2; // 720 -> 360，足够覆盖卡片最长边
+            return BitmapFactory.decodeResource(context.getResources(), resId, opts);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * 把封面裁成与卡片同宽高比的圆角图，压暗蒙层与手绘彩框直接画进去：
+     * 不依赖 RemoteViews 的 clipToOutline/矢量支持，MIUI 等桌面都能稳定显示圆角与彩框。
+     */
+    private static Bitmap renderCoverBitmap(Context context, Bitmap source,
+                                            float widthDp, float heightDp) {
+        if (source == null) return null;
+        try {
+            float density = context.getResources().getDisplayMetrics().density;
+            float targetW = Math.max(1f, widthDp * density);
+            float targetH = Math.max(1f, heightDp * density);
+            float scale = Math.min(1f, COVER_MAX_EDGE_PX / Math.max(targetW, targetH));
+            int outW = Math.max(1, Math.round(targetW * scale));
+            int outH = Math.max(1, Math.round(targetH * scale));
+            float corner = Math.min(
+                    COVER_CORNER_DP * density * scale,
+                    Math.min(outW, outH) * 0.42f);
+
+            Bitmap out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(out);
+            Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+            Path clip = new Path();
+            clip.addRoundRect(new RectF(0f, 0f, outW, outH), corner, corner, Path.Direction.CW);
+
+            int sw = source.getWidth();
+            int sh = source.getHeight();
+            float targetAspect = outW / (float) outH;
+            float sourceAspect = sw / (float) sh;
+            Rect srcRect;
+            if (sourceAspect > targetAspect) {
+                int cropW = Math.max(1, Math.round(sh * targetAspect));
+                int left = (sw - cropW) / 2;
+                srcRect = new Rect(left, 0, left + cropW, sh);
+            } else {
+                int cropH = Math.max(1, Math.round(sw / targetAspect));
+                int top = (sh - cropH) / 2;
+                srcRect = new Rect(0, top, sw, top + cropH);
+            }
+
+            canvas.save();
+            canvas.clipPath(clip);
+            canvas.drawBitmap(source, srcRect, new Rect(0, 0, outW, outH), paint);
+            paint.setColor(0x661A1714);
+            canvas.drawRect(0f, 0f, outW, outH, paint);
+            canvas.restore();
+
+            drawHandDrawnBorder(canvas, outW, outH, corner);
+            return out;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 沿圆角矩形边缘画一圈微微抖动的手绘彩线：墨线打底，黄/粉/薄荷/蓝四段马克笔压在上面 */
+    private static void drawHandDrawnBorder(Canvas canvas, int width, int height,
+                                            float cornerRadius) {
+        float k = Math.min(width, height) / 360f;
+        float inset = 5f * k;
+        float pathRadius = Math.max(2f * k, cornerRadius - inset);
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        paint.setStrokeJoin(Paint.Join.ROUND);
+
+        paint.setColor(0xEB2B2927);
+        paint.setStrokeWidth(4f * k);
+        canvas.drawPath(
+                wobblyRoundedPath(width, height, inset, pathRadius, 0f, 1f, 1.3f * k, 1f),
+                paint);
+
+        int[] colors = {0xFFFFE07A, 0xFFFFC4D6, 0xFFB9ECD2, 0xFFC3DCFF};
+        float[][] ranges = {
+                {0f, 0.27f},
+                {0.245f, 0.515f},
+                {0.49f, 0.765f},
+                {0.74f, 1f},
+        };
+        paint.setStrokeWidth(6f * k);
+        for (int i = 0; i < colors.length; i++) {
+            paint.setColor(colors[i]);
+            canvas.drawPath(
+                    wobblyRoundedPath(width, height, inset, pathRadius,
+                            ranges[i][0], ranges[i][1], 1.1f * k, 2f + i),
+                    paint);
+        }
+    }
+
+    private static Path wobblyRoundedPath(float width, float height, float inset, float radius,
+                                          float t0, float t1, float amplitude, float seed) {
+        float left = inset;
+        float top = inset;
+        float right = Math.max(left + 1f, width - inset);
+        float bottom = Math.max(top + 1f, height - inset);
+        float r = Math.max(1f, Math.min(radius,
+                Math.min((right - left) / 2f, (bottom - top) / 2f)));
+        float straightW = Math.max(0f, (right - left) - 2f * r);
+        float straightH = Math.max(0f, (bottom - top) - 2f * r);
+        float arc = (float) (Math.PI * r / 2f);
+        float[] lengths = {
+                straightW, arc, straightH, arc, straightW, arc, straightH, arc,
+        };
+        float total = straightW * 2f + straightH * 2f + arc * 4f;
+        if (total <= 0f) return new Path();
+
+        int steps = Math.max(8, Math.round((t1 - t0) * BORDER_SAMPLES));
+        Path path = new Path();
+        for (int i = 0; i <= steps; i++) {
+            float t = t0 + (t1 - t0) * i / steps;
+            float distance = t * total;
+            float px = left + r;
+            float py = top;
+            float nx = 0f;
+            float ny = -1f;
+            float acc = 0f;
+            for (int seg = 0; seg < 8; seg++) {
+                float len = lengths[seg];
+                if (distance <= acc + len || seg == 7) {
+                    float f = len > 0f ? (distance - acc) / len : 0f;
+                    f = Math.max(0f, Math.min(1f, f));
+                    switch (seg) {
+                        case 0:
+                            px = left + r + straightW * f;
+                            py = top;
+                            nx = 0f;
+                            ny = -1f;
+                            break;
+                        case 1: {
+                            double angle = Math.toRadians(-90d + 90d * f);
+                            float cx = right - r;
+                            float cy = top + r;
+                            px = cx + r * (float) Math.cos(angle);
+                            py = cy + r * (float) Math.sin(angle);
+                            nx = (float) Math.cos(angle);
+                            ny = (float) Math.sin(angle);
+                            break;
+                        }
+                        case 2:
+                            px = right;
+                            py = top + r + straightH * f;
+                            nx = 1f;
+                            ny = 0f;
+                            break;
+                        case 3: {
+                            double angle = Math.toRadians(90d * f);
+                            float cx = right - r;
+                            float cy = bottom - r;
+                            px = cx + r * (float) Math.cos(angle);
+                            py = cy + r * (float) Math.sin(angle);
+                            nx = (float) Math.cos(angle);
+                            ny = (float) Math.sin(angle);
+                            break;
+                        }
+                        case 4:
+                            px = right - r - straightW * f;
+                            py = bottom;
+                            nx = 0f;
+                            ny = 1f;
+                            break;
+                        case 5: {
+                            double angle = Math.toRadians(90d + 90d * f);
+                            float cx = left + r;
+                            float cy = bottom - r;
+                            px = cx + r * (float) Math.cos(angle);
+                            py = cy + r * (float) Math.sin(angle);
+                            nx = (float) Math.cos(angle);
+                            ny = (float) Math.sin(angle);
+                            break;
+                        }
+                        case 6:
+                            px = left;
+                            py = bottom - r - straightH * f;
+                            nx = -1f;
+                            ny = 0f;
+                            break;
+                        default: {
+                            double angle = Math.toRadians(180d + 90d * f);
+                            float cx = left + r;
+                            float cy = top + r;
+                            px = cx + r * (float) Math.cos(angle);
+                            py = cy + r * (float) Math.sin(angle);
+                            nx = (float) Math.cos(angle);
+                            ny = (float) Math.sin(angle);
+                            break;
+                        }
+                    }
+                    break;
+                }
+                acc += len;
+            }
+            double wave = 0.55 * Math.sin(2d * Math.PI * 3d * t + 0.4 + seed * 1.37)
+                    + 0.30 * Math.sin(2d * Math.PI * 7d * t + 1.7 + seed * 2.91)
+                    + 0.15 * Math.sin(2d * Math.PI * 13d * t + 2.6 + seed * 0.77);
+            float jitter = amplitude * (float) wave;
+            float x = px + nx * jitter;
+            float y = py + ny * jitter;
+            if (i == 0) path.moveTo(x, y);
+            else path.lineTo(x, y);
+        }
+        return path;
     }
 
     private static Bitmap decodeCover(File file) {

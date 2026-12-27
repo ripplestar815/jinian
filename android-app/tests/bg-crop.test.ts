@@ -1,4 +1,5 @@
 // 背景图裁剪的几何计算（纯函数）
+import { readFileSync } from 'node:fs';
 import {
   MAX_OUTPUT_EDGE,
   MIN_OUTPUT_EDGE,
@@ -101,6 +102,19 @@ const rotated = displayAspects(736, 1120);
 check('旋转后横屏比例不变', round(rotated.wide), round(aspects.wide));
 check('旋转后竖屏比例不变', round(rotated.tall), round(aspects.tall));
 check('坏尺寸不产生 NaN', Number.isFinite(displayAspects(0, 0).wide), true);
+
+// 与鸿蒙同步：系统返回 / 侧滑应先取消背景裁剪，而不是离开设置页把草稿丢在半路
+const cropperSource = readFileSync(
+  new URL('../src/components/BackgroundCropper.tsx', import.meta.url),
+  'utf8',
+);
+check(
+  '背景裁剪界面注册返回键取消（saving 时不响应）',
+  cropperSource.includes("import { registerBackCloser } from '../lib/back'") &&
+    cropperSource.includes('registerBackCloser(() => {') &&
+    cropperSource.includes('if (!saving) onCancel()'),
+  true,
+);
 
 if (failed > 0) {
   throw new Error(`${failed} 项未通过`);

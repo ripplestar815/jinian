@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 纪念日卡片底色：与运行时绘制的圆角封面同半径，图片加载前也不露直角 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#2B2927" />
+    <corners android:radius="20dp" />
+</shape>

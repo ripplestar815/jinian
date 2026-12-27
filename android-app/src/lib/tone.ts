@@ -211,3 +211,62 @@ export function playFocusChime(): void {
     window.setTimeout(() => playTone(note.frequency, note.pan, note.duration, 0.16), note.delay);
   }
 }
+
+let keepAlive: { source: AudioBufferSourceNode; gain: GainNode } | null = null;
+
+/** 按顺序弹一小段乐谱音符，用于小游戏结束音 */
+export function playMelodyPhrase(
+  frequencies: readonly number[],
+  gapMs = 150,
+  pan = 0,
+): void {
+  frequencies.forEach((frequency, index) => {
+    if (index === 0) {
+      playHeatmapNote(frequency, pan);
+      return;
+    }
+    window.setTimeout(() => playHeatmapNote(frequency, pan), index * gapMs);
+  });
+}
+
+/** 对局期间保持一个极低音量的循环源，避免系统把空闲的音频上下文挂起 */
+export function startAudioKeepAlive(): void {
+  const io = ensureOutput();
+  if (!io) return;
+  const { ctx, out } = io;
+  if (keepAlive) return;
+  try {
+    const frames = Math.max(1, Math.ceil(ctx.sampleRate * 0.5));
+    const buffer = ctx.createBuffer(1, frames, ctx.sampleRate);
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+    const gain = ctx.createGain();
+    gain.gain.value = 0.00001;
+    source.connect(gain);
+    gain.connect(out);
+    source.start();
+    keepAlive = { source, gain };
+  } catch {
+    keepAlive = null;
+    return;
+  }
+  void resumeAudio(ctx);
+}
+
+export function stopAudioKeepAlive(): void {
+  if (!keepAlive) return;
+  const { source, gain } = keepAlive;
+  keepAlive = null;
+  try {
+    source.stop();
+  } catch {
+    /* 已停止 */
+  }
+  try {
+    source.disconnect();
+    gain.disconnect();
+  } catch {
+    /* 已断开 */
+  }
+}
