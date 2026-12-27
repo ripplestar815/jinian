@@ -4,7 +4,10 @@ import {
   CAT_BOTTOM_SNAP_PX,
   CAT_BOTTOM_SNAP_RATIO,
   CAT_DAZE_AFTER_MS,
+  CAT_GREETING_MS,
   CAT_PARTY_MILESTONE,
+  CAT_PET_STREAK_MS,
+  CAT_REST_CYCLE_MS,
   CAT_SLEEP_AFTER_MS,
   CAT_TIMER_IDLE_MS,
   accessoriesForFocusCount,
@@ -24,6 +27,8 @@ import {
   catFocusProgress,
   catFocusStart,
   catFocusStop,
+  catGreeting,
+  catGreetingEnd,
   catLeftForXRatio,
   catMelodyEnd,
   catMelodyStart,
@@ -32,13 +37,16 @@ import {
   catPetEnd,
   catRestEnd,
   catRestPause,
+  catRestProgress,
   catRestStart,
+  catShy,
   catSleep,
   catTap,
   catTimerAbandon,
   catTopForYRatio,
   catWake,
   catWhackEnd,
+  catWhackResult,
   catWhackStart,
   catXRatioForLeft,
   catYRatioForTop,
@@ -49,11 +57,13 @@ import {
   focusCompanionState,
   isCatCelebrating,
   isCatPartyMilestone,
+  isNightHour,
   nextCatState,
   normalizeCatCompanion,
   parseCatCompanion,
   readCatCompanion,
   recordCatFocusComplete,
+  restCompanionState,
   setCatDock,
   setCatEdge,
   setCatEnabled,
@@ -149,6 +159,8 @@ Object.defineProperty(globalThis, 'localStorage', {
 // ---- 纯状态机 ----
 check('轻点切到摸头', nextCatState('peek-side', 'tap'), 'pet');
 check('连点第二下切计时牌', nextCatState('pet', 'double-tap'), 'timer');
+check('连续单点切害羞', nextCatState('pet', 'pet-streak'), 'shy');
+check('害羞结束回落停靠待机', nextCatState('shy', 'pet-end'), 'peek-side');
 check('长按切问号', nextCatState('peek-side', 'long-press'), 'question');
 check('摸头结束回落停靠待机', nextCatState('pet', 'pet-end'), 'peek-side');
 check('摸头结束不误伤其他表情', nextCatState('focus', 'pet-end'), 'focus');
@@ -159,15 +171,18 @@ check('松手离开 drag 回停靠待机', nextCatState('drag', 'drag-end'), 'pe
 check('非拖动状态忽略 drag-end', nextCatState('focus', 'drag-end'), 'focus');
 check('专注开始切 focus', nextCatState('peek-side', 'focus-start'), 'focus');
 check('专注中暂停切计时牌', nextCatState('focus', 'focus-pause'), 'timer');
+check('专注轮换形态暂停也切计时牌', nextCatState('read', 'focus-pause'), 'timer');
 check('摇旗时暂停也切计时牌', nextCatState('flag', 'focus-pause'), 'timer');
 check('非专注态暂停不变', nextCatState('peek-side', 'focus-pause'), 'peek-side');
-check('专注完成切 party', nextCatState('focus', 'focus-complete'), 'party');
-check('开始休息不进入 cheer', nextCatState('focus', 'rest-start'), 'peek-side');
+check('专注完成先送花', nextCatState('focus', 'focus-complete'), 'flower');
+check('开始休息切热茶', nextCatState('focus', 'rest-start'), 'tea');
 check('休息中已有 cheer 不被打断', nextCatState('cheer', 'rest-start'), 'cheer');
-check('休息结束只收起计时牌', [
+check('休息结束收起计时牌 / 茶 / 番茄，保留 cheer', [
   nextCatState('timer', 'rest-end'),
+  nextCatState('tea', 'rest-end'),
+  nextCatState('eat', 'rest-end'),
   nextCatState('cheer', 'rest-end'),
-], ['peek-side', 'cheer']);
+], ['peek-side', 'peek-side', 'peek-side', 'cheer']);
 check('开始休息保留正在播放的派对', nextCatState('party', 'rest-start'), 'party');
 check('里程碑到点切 party', nextCatState('cheer', 'party-start'), 'party');
 check('派对结束回落停靠待机', nextCatState('party', 'party-end'), 'peek-side');
@@ -184,6 +199,7 @@ check('无聊 / 放空也能到点打盹', [
 check('打盹时不会被闲置事件重置', nextCatState('sleep', 'idle-timeout'), 'sleep');
 check('专注中不因闲置打盹', nextCatState('focus', 'idle-timeout'), 'focus');
 check('叫醒回到停靠待机', nextCatState('sleep', 'wake'), 'peek-side');
+check('小被子打盹也能叫醒', nextCatState('blanket', 'wake'), 'peek-side');
 check('打盹时轻点直接摸头', nextCatState('sleep', 'tap'), 'pet');
 check('打地鼠 / 演奏进入对应表情', [
   nextCatState('peek-side', 'whack-start'),
@@ -191,11 +207,12 @@ check('打地鼠 / 演奏进入对应表情', [
 ], ['whack', 'melody']);
 check('结束打地鼠 / 演奏回落停靠', [
   nextCatState('whack', 'whack-end'),
+  nextCatState('victory', 'whack-end'),
   nextCatState('melody', 'melody-end'),
-], ['peek-side', 'peek-side']);
+], ['peek-side', 'peek-side', 'peek-side']);
 
 check(
-  '专注中 focus / flag 按 55s+5s 轮换',
+  '专注中每 60 秒轮换 focus/read/typing/garden/hero 并按 55s+5s 摇旗',
   [
     focusCompanionState(0),
     focusCompanionState(54999),
@@ -203,11 +220,39 @@ check(
     focusCompanionState(59999),
     focusCompanionState(60000),
     focusCompanionState(115000),
+    focusCompanionState(120000),
+    focusCompanionState(180000),
+    focusCompanionState(240000),
+    focusCompanionState(300000),
     focusCompanionState(-100),
     focusCompanionState(Number.NaN),
   ],
-  ['focus', 'focus', 'flag', 'flag', 'focus', 'flag', 'focus', 'focus'],
+  ['focus', 'focus', 'flag', 'flag', 'read', 'flag', 'typing', 'garden', 'hero', 'focus', 'focus', 'focus'],
 );
+check(
+  '休息每 20 秒在热茶 / 吃番茄间轮换',
+  [
+    restCompanionState(0),
+    restCompanionState(19999),
+    restCompanionState(20000),
+    restCompanionState(39999),
+    restCompanionState(40000),
+  ],
+  ['tea', 'tea', 'eat', 'eat', 'tea'],
+);
+check('夜间时段 22:00–06:00 判定', [
+  isNightHour(21),
+  isNightHour(22),
+  isNightHour(0),
+  isNightHour(5),
+  isNightHour(6),
+  isNightHour(Number.NaN),
+], [false, true, true, true, false, false]);
+check('问候 / 连点 / 休息轮换时长', [
+  CAT_GREETING_MS,
+  CAT_PET_STREAK_MS,
+  CAT_REST_CYCLE_MS,
+], [2200, 2500, 20000]);
 check('闲置阶段与计时牌回落时长', [
   CAT_BORED_AFTER_MS,
   CAT_DAZE_AFTER_MS,
@@ -495,8 +540,18 @@ check('左右松手 yRatio 越界被钳制且 edge 切回 right', [
   readCatCompanion().xRatio,
 ], ['right', 1, 1]);
 
+catGreeting();
+check('打开问候先伸懒腰', catCompanionSnapshot().state, 'stretch');
+catGreetingEnd();
+check('问候结束回停靠待机', catCompanionSnapshot().state, 'peek-side');
 catTap();
 check('轻点进入摸头', catCompanionSnapshot().state, 'pet');
+catShy();
+check('连续单点进入害羞捂脸', catCompanionSnapshot().state, 'shy');
+catPetEnd();
+check('害羞结束回停靠待机', catCompanionSnapshot().state, 'peek-side');
+catTap();
+check('再次轻点仍先摸头', catCompanionSnapshot().state, 'pet');
 catPetEnd();
 check('摸头结束回停靠待机', catCompanionSnapshot().state, 'peek-side');
 catArmTimer();
@@ -511,6 +566,15 @@ catSleep();
 check('停靠闲置打盹', catCompanionSnapshot().state, 'sleep');
 catWake();
 check('叫醒回停靠待机', catCompanionSnapshot().state, 'peek-side');
+catSleep(true);
+check('夜间或深色主题打盹盖小被子', catCompanionSnapshot().state, 'blanket');
+catWake();
+check('被子打盹叫醒回停靠待机', catCompanionSnapshot().state, 'peek-side');
+catGreeting();
+catFocusStart();
+check('专注进行中不被问候覆盖', catCompanionSnapshot().state, 'focus');
+catFocusStop();
+check('停止专注后回停靠待机', catCompanionSnapshot().state, 'peek-side');
 catBored();
 check('闲置先进入无聊状态', catCompanionSnapshot().state, 'bored');
 catDaze();
@@ -525,11 +589,18 @@ check('打地鼠期间可摸头并回到掌机表情', [
 ], ['whack', 'pet', 'whack']);
 catSleep();
 check('打地鼠进行中不打盹', catCompanionSnapshot().state, 'whack');
+catWhackResult(true);
+check('打地鼠结算得分举旗欢呼', catCompanionSnapshot().state, 'victory');
+catWhackStart();
+check('重新开局从胜利回到陪玩', catCompanionSnapshot().state, 'whack');
+catWhackResult(false);
+check('结算没得分保持陪玩形态', catCompanionSnapshot().state, 'whack');
+catWhackResult(true);
 catDragStart();
 catDrop('right', 0.5);
-check('打地鼠中拖动松手回到掌机表情', catCompanionSnapshot().state, 'whack');
+check('打地鼠中拖动松手回到当前游戏形态', catCompanionSnapshot().state, 'victory');
 catWhackEnd();
-check('打地鼠结束回停靠待机', catCompanionSnapshot().state, 'peek-side');
+check('打地鼠结束从胜利回停靠待机', catCompanionSnapshot().state, 'peek-side');
 catMelodyStart();
 check('演奏时切到拿话筒', catCompanionSnapshot().state, 'melody');
 catFocusStart();
@@ -545,11 +616,11 @@ check('专注开始切 focus', catCompanionSnapshot().state, 'focus');
 catFocusProgress(56000);
 check('专注 56 秒后切 flag 加油', catCompanionSnapshot().state, 'flag');
 catFocusProgress(61000);
-check('进入下一个循环回 focus', catCompanionSnapshot().state, 'focus');
+check('进入下一个循环轮换到 read', catCompanionSnapshot().state, 'read');
 catTap();
 check('专注中也可摸头', catCompanionSnapshot().state, 'pet');
 catPetEnd();
-check('摸头结束回到专注表情', catCompanionSnapshot().state, 'focus');
+check('摸头结束回到当前专注轮换形态', catCompanionSnapshot().state, 'read');
 catFocusProgress(116000);
 check('专注进度仍可切 flag', catCompanionSnapshot().state, 'flag');
 catDragStart();
@@ -564,27 +635,43 @@ catFocusPause();
 check('暂停切计时牌', catCompanionSnapshot().state, 'timer');
 catFocusStart(56000);
 check('按已用时长恢复时直接显示 flag', catCompanionSnapshot().state, 'flag');
+catFocusProgress(120000);
+check('继续计时轮换到 typing', catCompanionSnapshot().state, 'typing');
+catFocusProgress(180000);
+check('继续计时轮换到 garden', catCompanionSnapshot().state, 'garden');
+catFocusProgress(240000);
+check('继续计时轮换到 hero', catCompanionSnapshot().state, 'hero');
+catFocusProgress(295000);
+check('hero 最后 5 秒切 flag 加油', catCompanionSnapshot().state, 'flag');
+catFocusProgress(300000);
+check('下一轮从 focus 重新开始', catCompanionSnapshot().state, 'focus');
 catFocusStop();
 check('停止专注回停靠待机', catCompanionSnapshot().state, 'peek-side');
 
 catRestStart();
-check('开始休息不切 cheer', catCompanionSnapshot().state, 'peek-side');
+check('开始休息切热茶 tea', catCompanionSnapshot().state, 'tea');
+catRestProgress(20000);
+check('休息 20 秒切吃番茄 eat', catCompanionSnapshot().state, 'eat');
+catRestProgress(40000);
+check('休息 40 秒轮换回热茶', catCompanionSnapshot().state, 'tea');
 catDragStart();
 check('休息中也能拎起拖动', catCompanionSnapshot().state, 'drag');
 catDrop('bottom', 0.4);
-check('休息中松手到底边回到停靠待机', [
+check('休息中松手到底边回到当前休息形态', [
   catCompanionSnapshot().state,
   readCatCompanion().edge,
   readCatCompanion().xRatio,
-], ['peek-side', 'bottom', 0.4]);
+], ['tea', 'bottom', 0.4]);
+catRestProgress(60000);
+check('松手后继续按已过时长轮换到 eat', catCompanionSnapshot().state, 'eat');
 catPartyStart();
 check('完成专注切 party', catCompanionSnapshot().state, 'party');
 catPartyEnd();
-check('派对结束回停靠待机', catCompanionSnapshot().state, 'peek-side');
+check('派对结束回落当前休息形态', catCompanionSnapshot().state, 'eat');
 catRestPause();
-check('暂停休息保持停靠待机', catCompanionSnapshot().state, 'peek-side');
-catRestStart();
-check('继续休息不切 cheer', catCompanionSnapshot().state, 'peek-side');
+check('暂停休息回到停靠待机', catCompanionSnapshot().state, 'peek-side');
+catRestStart(20000);
+check('继续休息按已过时长显示 eat', catCompanionSnapshot().state, 'eat');
 catRestEnd();
 check('休息结束回停靠待机', catCompanionSnapshot().state, 'peek-side');
 catCheerEnd();
@@ -615,20 +702,21 @@ catTap();
 catFocusStop();
 check('停止专注收起摸头状态', catCompanionSnapshot().state, 'peek-side');
 
-// 休息计时中双击 / 菜单开始专注不切 cheer，也不把表情覆盖成计时牌
+// 休息计时中双击 / 菜单开始专注不切计时牌
 catRestStart();
+check('休息开始处于热茶形态', catCompanionSnapshot().state, 'tea');
 catTap();
 catArmTimer();
 check('休息中连点保持摸头且不切计时牌', catCompanionSnapshot().state, 'pet');
 catPetEnd();
-check('休息中摸头结束回到停靠待机', catCompanionSnapshot().state, 'peek-side');
+check('休息中摸头结束回到当前休息形态', catCompanionSnapshot().state, 'tea');
 catAsk();
 catCloseQuestion();
 catArmTimer();
-check('休息中从菜单点开始专注回到停靠待机', catCompanionSnapshot().state, 'peek-side');
+check('休息中从菜单点开始专注回到当前休息形态', catCompanionSnapshot().state, 'tea');
 catRestEnd();
 
-// 离开专注页：收起计时相关表情，但不打断完成后的 cheer 庆祝
+// 离开专注页：收起计时相关表情，但不打断完成后的送花 / 派对庆祝
 catFocusStart();
 catFocusProgress(16000);
 catFocusLeave();
@@ -639,20 +727,24 @@ check('进入 flag 加油段', catCompanionSnapshot().state, 'flag');
 catFocusLeave();
 check('离开专注页收起 flag 表情', catCompanionSnapshot().state, 'peek-side');
 recordCatFocusComplete();
+check('专注完成先送花', catCompanionSnapshot().state, 'flower');
 catFocusLeave();
-check('离开页面不打断 party 庆祝', [
+check('离开页面不打断送花庆祝', [
   catCompanionSnapshot().state,
   isCatCelebrating(),
-], ['party', true]);
+], ['flower', true]);
+catPartyStart();
+check('送花之后进入 party', catCompanionSnapshot().state, 'party');
 catPartyEnd();
 check('庆祝计时结束回停靠待机', catCompanionSnapshot().state, 'peek-side');
 
 // 设置页重复点「显示」不应重置当前表情
 catFocusStop();
 recordCatFocusComplete();
-check('重复显示测试前处于 party', catCompanionSnapshot().state, 'party');
+check('重复显示测试前处于送花庆祝', catCompanionSnapshot().state, 'flower');
 setCatEnabled(true);
-check('已显示时重复 setCatEnabled(true) 不打断 party', catCompanionSnapshot().state, 'party');
+check('已显示时重复 setCatEnabled(true) 不打断庆祝', catCompanionSnapshot().state, 'flower');
+catPartyStart();
 catPartyEnd();
 
 // 拖动覆盖层：专注/休息/庆祝变化只更新底层标志，不打断被拎起的 drag 表情
@@ -688,8 +780,13 @@ catDragStart();
 catRestStart();
 check('拖动中开始休息仍保持 drag', catCompanionSnapshot().state, 'drag');
 catDrop('bottom', 0.6);
-check('拖动中开始休息松手后回停靠待机', catCompanionSnapshot().state, 'peek-side');
+check('拖动中开始休息松手后回到热茶形态', [
+  catCompanionSnapshot().state,
+  readCatCompanion().edge,
+  readCatCompanion().xRatio,
+], ['tea', 'bottom', 0.6]);
 catRestEnd();
+check('休息结束后回停靠待机', catCompanionSnapshot().state, 'peek-side');
 
 catDragStart();
 catPartyStart();
@@ -697,13 +794,17 @@ check('拖动中 party 到点仍保持 drag', catCompanionSnapshot().state, 'dra
 catDragEnd();
 check('取消拖动后按底层回停靠待机', catCompanionSnapshot().state, 'peek-side');
 
-// 保留庆祝的停止：reset / skipRest 不应掐断 cheer / party 倒计时
+// 保留庆祝的停止：reset / skipRest 不应掐断 cheer / flower / party 倒计时
 catCheerStart();
 catFocusStop(true);
 check('保留庆祝的停止不掐断 cheer', catCompanionSnapshot().state, 'cheer');
 catCheerEnd();
 check('保留的 cheer 到时自然回落', catCompanionSnapshot().state, 'peek-side');
 recordCatFocusComplete();
+catFocusStop(true);
+check('保留庆祝的停止不掐断送花', catCompanionSnapshot().state, 'flower');
+catPartyStart();
+check('送花之后切到 party', catCompanionSnapshot().state, 'party');
 catFocusStop(true);
 check('保留庆祝的停止不掐断 party', catCompanionSnapshot().state, 'party');
 catPartyEnd();
@@ -714,7 +815,7 @@ store.clear();
 catFocusStop();
 const first = completeFocusSession('2026-12-26', 25);
 check('完成一轮写入今日统计', first.stats, { date: '2026-12-26', sessions: 1, minutes: 25 });
-check('完成一轮小猫切 party', catCompanionSnapshot().state, 'party');
+check('完成一轮小猫先送花', catCompanionSnapshot().state, 'flower');
 check('完成一轮累计专注 +1', first.cat.data.focusCount, 1);
 check('未到阈值时仍给 party 反馈且不记里程碑', [first.cat.unlockedParty, first.cat.milestone], [false, false]);
 check('累计次数同步落盘', readCatCompanion().focusCount, 1);
@@ -730,7 +831,7 @@ check('第 5 次达到里程碑并首次解锁 party', [
   last.cat.unlockedParty,
   last.cat.milestone,
   catCompanionSnapshot().state,
-], [5, ['party'], true, true, 'party']);
+], [5, ['party'], true, true, 'flower']);
 check('里程碑解锁写入本地存储', JSON.parse(store.get('quick-do-cat-companion') ?? '{}'), {
   enabled: true,
   edge: 'right',

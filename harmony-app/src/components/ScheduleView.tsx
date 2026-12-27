@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   WEEKDAY_CN,
@@ -53,6 +53,12 @@ function dateBlock(startDate: string) {
   };
 }
 
+/**
+ * 勾选完成后行会立刻移出/移到已完成，列表重排。
+ * 手指连点或稍微拖沓时，第二下很容易落在移上来的相邻行上；短暂忽略这类误触。
+ */
+const ROW_ACTION_GUARD_MS = 350;
+
 function singleDayLabel(startDate: string, today: string): string {
   if (startDate === today) return '今天';
   if (startDate === addDays(today, 1)) return '明天';
@@ -82,6 +88,7 @@ export function ScheduleView({
   overviewContent = null,
 }: Props) {
   const [query, setQuery] = useState('');
+  const lastToggleAtRef = useRef(0);
   const keyword = query.trim().toLowerCase();
   const filtering = keyword.length > 0;
   const matchSchedule = (s: Schedule) =>
@@ -114,6 +121,18 @@ export function ScheduleView({
     if (next === tab) return;
     setQuery('');
     onTab(next);
+  }
+
+  function runRowToggle(action: () => void) {
+    const now = Date.now();
+    if (now - lastToggleAtRef.current < ROW_ACTION_GUARD_MS) return;
+    lastToggleAtRef.current = now;
+    action();
+  }
+
+  function runRowOpen(action: () => void) {
+    if (Date.now() - lastToggleAtRef.current < ROW_ACTION_GUARD_MS) return;
+    action();
   }
 
   const renderTodayRow = (s: Schedule) => {
@@ -150,9 +169,9 @@ export function ScheduleView({
         completed={false}
         checked={false}
         flash={flashId === s.id}
-        onToggleComplete={() => onToggleOpen(s)}
+        onToggleComplete={() => runRowToggle(() => onToggleOpen(s))}
         toggleLabel={isDaily ? () => `今天打卡「${s.title}」` : undefined}
-        onClick={() => onOpen(s)}
+        onClick={() => runRowOpen(() => onOpen(s))}
       />
     );
   };
@@ -202,7 +221,7 @@ export function ScheduleView({
         completed={false}
         checked={todayChecked}
         flash={flashId === s.id}
-        onToggleComplete={canToggle ? () => onToggleOpen(s) : undefined}
+        onToggleComplete={canToggle ? () => runRowToggle(() => onToggleOpen(s)) : undefined}
         keepFocusOnToggle={isDaily}
         toggleLabel={
           isDaily
@@ -210,7 +229,7 @@ export function ScheduleView({
                 checked ? `取消今天的打卡「${s.title}」` : `今天打卡「${s.title}」`
             : undefined
         }
-        onClick={() => onOpen(s)}
+        onClick={() => runRowOpen(() => onOpen(s))}
       />
     );
   };
@@ -255,8 +274,8 @@ export function ScheduleView({
         completed={isDaily ? done >= total : true}
         checked={isDaily ? undefined : true}
         flash={flashId === s.id}
-        onToggleComplete={isDaily ? undefined : () => onToggleCompleted(s)}
-        onClick={() => onOpen(s)}
+        onToggleComplete={isDaily ? undefined : () => runRowToggle(() => onToggleCompleted(s))}
+        onClick={() => runRowOpen(() => onOpen(s))}
       />
     );
   };

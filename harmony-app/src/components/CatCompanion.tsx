@@ -7,8 +7,10 @@ import {
   CAT_BORED_AFTER_MS,
   CAT_DAZE_AFTER_MS,
   CAT_DOUBLE_TAP_MS,
+  CAT_GREETING_MS,
   CAT_LONG_PRESS_MS,
   CAT_PET_MS,
+  CAT_PET_STREAK_MS,
   CAT_SLEEP_AFTER_MS,
   CAT_STATES,
   CAT_TIMER_IDLE_MS,
@@ -20,8 +22,11 @@ import {
   catDragEnd,
   catDragStart,
   catDrop,
+  catGreeting,
+  catGreetingEnd,
   catLeftForXRatio,
   catPetEnd,
+  catShy,
   catSleep,
   catTap,
   catTimerAbandon,
@@ -30,14 +35,19 @@ import {
   catYRatioForTop,
   clampCatLeft,
   clampCatTop,
+  isCatFocusState,
+  isNightHour,
   snapCatEdge,
   useCatCompanion,
 } from '../lib/cat-companion';
 import type { CatEdge, CatState } from '../lib/cat-companion';
 import { playCatChirp, playCatMeow, playCatPickup, unlockCatAudio } from '../lib/cat-sound';
+import { subscribeViewport } from '../lib/viewport';
 
 interface Props {
   layout: LayoutMode;
+  /** 深色主题下打盹自动盖小被子 blanket */
+  nightMode?: boolean;
   /** 轻点两下：切到 timer 表情并跳到专注页 */
   onOpenFocus: () => void;
   /** 长按菜单「开始专注」：切页并直接开始一轮专注 */
@@ -68,6 +78,8 @@ const CAT_SIDE_SPRITES: Partial<Record<CatState, string>> = {
   bored: 'question-side',
   daze: 'daze-side',
   sleep: 'sleep-side',
+  blanket: 'sleep-side',
+  shy: 'pet-side',
   pet: 'pet-side',
   question: 'question-side',
   cheer: 'cheer-side',
@@ -111,15 +123,26 @@ const STATE_LABELS: Record<CatState, string> = {
   bored: '小猫趴着无聊地发呆',
   daze: '小猫仰躺着放空，发起了呆',
   sleep: '小猫正在打盹，轻点叫醒',
+  blanket: '小猫盖着小被子睡着了，轻点叫醒',
+  stretch: '小猫伸了个懒腰，准备陪你',
+  shy: '小猫被摸得害羞捂脸',
+  tea: '小猫抱着热茶，陪你休息一下',
+  eat: '小猫大口吃番茄补给能量',
   whack: '小猫正捧着掌机看你打番茄',
+  victory: '小猫举旗欢呼，通关胜利',
   melody: '小猫正拿着话筒唱歌',
   pet: '小猫被摸得很开心',
   timer: '小猫举着计时牌，轻点两下进入专注',
   focus: '小猫正在陪你专注',
-  flag: '小猫在为你摇旗加油',
+  read: '小猫在翻书做笔记，陪你专注',
+  typing: '小猫敲着键盘记录专注',
+  garden: '小猫在浇灌番茄盆栽，陪你专注',
+  hero: '小猫披着披风向前冲，陪你专注',
   question: '小猫歪头看菜单',
   cheer: '小猫举爪喝茶，专注结束休息一下',
+  flower: '小猫送你一朵小花，恭喜完成专注',
   party: '小猫在庆祝专注里程碑',
+  flag: '小猫在为你摇旗加油',
 };
 
 function Heart({ className }: { className?: string }) {
@@ -232,6 +255,22 @@ function measureMetrics(
   };
 }
 
+function sameCatMetrics(prev: CatMetrics, next: CatMetrics): boolean {
+  return (
+    prev.appWidth === next.appWidth &&
+    prev.appHeight === next.appHeight &&
+    prev.catW === next.catW &&
+    prev.catH === next.catH &&
+    prev.minTop === next.minTop &&
+    prev.maxTop === next.maxTop &&
+    prev.leftX === next.leftX &&
+    prev.rightX === next.rightX &&
+    prev.bottomEdge === next.bottomEdge &&
+    prev.bottomMinX === next.bottomMinX &&
+    prev.bottomMaxX === next.bottomMaxX
+  );
+}
+
 /** bottom 停靠根盒顶边：底边严格贴住 BottomNav / 安全底边，不压入导航 */
 function bottomDockTop(m: CatMetrics): number {
   return Math.max(0, m.bottomEdge - m.catH);
@@ -240,6 +279,7 @@ function bottomDockTop(m: CatMetrics): number {
 /** 挂在 App 里的专注陪伴小猫：贴边浮层，不联网、只读本机状态 */
 export function CatCompanion({
   layout,
+  nightMode = false,
   onOpenFocus,
   onStartFocus,
   onRelax,
@@ -250,11 +290,13 @@ export function CatCompanion({
   const [metrics, setMetrics] = useState<CatMetrics | null>(null);
   const [ready, setReady] = useState(false);
   const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
+  const [snapping, setSnapping] = useState(false);
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const lastTapAtRef = useRef(0);
+  const greetedRef = useRef(false);
   const pressRef = useRef<PressState | null>(null);
   const longPressTimerRef = useRef<number | undefined>(undefined);
   const longPressFiredRef = useRef(false);
@@ -266,6 +308,7 @@ export function CatCompanion({
   const pointerCleanupRef = useRef<(() => void) | null>(null);
   const moveHandlerRef = useRef<(event: PointerEvent) => void>(() => {});
   const finishHandlerRef = useRef<(event: PointerEvent, cancelled: boolean) => void>(() => {});
+  const snapTimerRef = useRef<number | null>(null);
   const expanded = layout === 'expanded';
 
   menuOpenRef.current = menuOpen;
@@ -287,6 +330,10 @@ export function CatCompanion({
     return () => {
       clearWindowPointerListeners();
       clearLongPressTimer();
+      if (snapTimerRef.current !== null) {
+        window.clearTimeout(snapTimerRef.current);
+        snapTimerRef.current = null;
+      }
       pressRef.current = null;
       longPressFiredRef.current = false;
     };
@@ -307,25 +354,27 @@ export function CatCompanion({
     const app = root?.closest<HTMLElement>('.app');
     if (!root || !app) return;
 
+    const flashSnap = () => {
+      setSnapping(true);
+      if (snapTimerRef.current !== null) window.clearTimeout(snapTimerRef.current);
+      snapTimerRef.current = window.setTimeout(() => {
+        snapTimerRef.current = null;
+        setSnapping(false);
+      }, 320);
+    };
+
     const update = () => {
       const next = measureMetrics(app, root, cat.edge);
+      // 旋转过渡帧偶尔会量到 0 尺寸，保留上一次有效坐标，等延迟复测 / 兜底轮询接上
       if (!next) return;
       const prev = lastMetricsRef.current;
+      if (prev && sameCatMetrics(prev, next)) return;
       if (
         prev &&
-        prev.appWidth === next.appWidth &&
-        prev.appHeight === next.appHeight &&
-        prev.catW === next.catW &&
-        prev.catH === next.catH &&
-        prev.minTop === next.minTop &&
-        prev.maxTop === next.maxTop &&
-        prev.leftX === next.leftX &&
-        prev.rightX === next.rightX &&
-        prev.bottomEdge === next.bottomEdge &&
-        prev.bottomMinX === next.bottomMinX &&
-        prev.bottomMaxX === next.bottomMaxX
+        (prev.appWidth !== next.appWidth || prev.appHeight !== next.appHeight)
       ) {
-        return;
+        // 横竖屏切换直接跳到新停靠点，不要从旧坐标滑过屏幕
+        flashSnap();
       }
       lastMetricsRef.current = next;
       setMetrics(next);
@@ -355,14 +404,18 @@ export function CatCompanion({
         ? new MutationObserver(update)
         : null;
     if (main) mainObserver?.observe(main, { childList: true, subtree: true });
-    window.addEventListener('resize', update);
-    window.addEventListener('orientationchange', update);
+    const unsubscribeViewport = subscribeViewport(update);
+    // 最后一道兜底：极少数旋转 / 分屏没有派发视口事件或过渡期量不到尺寸时，低速对账
+    const check = window.setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
+      update();
+    }, 800);
     return () => {
+      unsubscribeViewport();
+      window.clearInterval(check);
       observer?.disconnect();
       htmlObserver?.disconnect();
       mainObserver?.disconnect();
-      window.removeEventListener('resize', update);
-      window.removeEventListener('orientationchange', update);
     };
   }, [cat.enabled, layout, cat.edge]);
 
@@ -375,7 +428,24 @@ export function CatCompanion({
     }
   }, [cat.enabled]);
 
-  // 闲置后依次无聊、仰躺放空，60 秒打盹；拖动 / 互动 / 菜单 / 专注等状态不参与
+  // 刚打开 / 重新显示时伸个懒腰打招呼，2.2 秒后回到停靠待机
+  useEffect(() => {
+    if (!cat.enabled) {
+      greetedRef.current = false;
+      return;
+    }
+    if (greetedRef.current) return;
+    greetedRef.current = true;
+    catGreeting();
+  }, [cat.enabled]);
+
+  useEffect(() => {
+    if (cat.state !== 'stretch') return;
+    const timer = window.setTimeout(() => catGreetingEnd(), CAT_GREETING_MS);
+    return () => window.clearTimeout(timer);
+  }, [cat.state, cat.sequence]);
+
+  // 闲置后依次无聊、仰躺放空，60 秒打盹（夜间或深色主题盖小被子）；拖动 / 互动 / 菜单 / 专注等状态不参与
   useEffect(() => {
     if (!cat.enabled || menuOpen) return;
     let delay: number;
@@ -388,13 +458,13 @@ export function CatCompanion({
       advance = catDaze;
     } else if (cat.state === 'daze') {
       delay = Math.max(0, CAT_SLEEP_AFTER_MS - CAT_DAZE_AFTER_MS);
-      advance = catSleep;
+      advance = () => catSleep(nightMode || isNightHour(new Date().getHours()));
     } else {
       return;
     }
     const timer = window.setTimeout(advance, delay);
     return () => window.clearTimeout(timer);
-  }, [cat.enabled, cat.state, cat.sequence, menuOpen]);
+  }, [cat.enabled, cat.state, cat.sequence, menuOpen, nightMode]);
 
   // 计时牌只提示一会儿；不开始专注就自动收回
   useEffect(() => {
@@ -405,7 +475,7 @@ export function CatCompanion({
 
   // 摸头表情播完自动回落（专注中会回 focus / flag）
   useEffect(() => {
-    if (cat.state !== 'pet') return;
+    if (cat.state !== 'pet' && cat.state !== 'shy') return;
     const timer = window.setTimeout(() => catPetEnd(), CAT_PET_MS);
     return () => window.clearTimeout(timer);
   }, [cat.state, cat.sequence]);
@@ -464,7 +534,7 @@ export function CatCompanion({
     }
   }, [menuOpen]);
 
-  // 挂件被隐藏或表情被别处切走时，确保菜单不悬空、拖动监听不残留
+  // 挂件被隐藏时，确保菜单不悬空、拖动监听不残留
   useEffect(() => {
     if (!cat.enabled) {
       restoreFocusRef.current = false;
@@ -473,6 +543,7 @@ export function CatCompanion({
       clearLongPressTimer();
       pressRef.current = null;
       longPressFiredRef.current = false;
+      lastTapAtRef.current = 0;
       setDragPos(null);
     }
   }, [cat.enabled, clearWindowPointerListeners]);
@@ -509,7 +580,7 @@ export function CatCompanion({
     if (last > 0 && now - last <= CAT_DOUBLE_TAP_MS) {
       lastTapAtRef.current = 0;
       playCatMeow(); // 双击进专注（timer）→ focus.wav（水声/气泡音）
-      if (cat.state === 'focus' || cat.state === 'flag') {
+      if (isCatFocusState(cat.state)) {
         onOpenFocus();
         return;
       }
@@ -517,9 +588,11 @@ export function CatCompanion({
       onOpenFocus();
       return;
     }
+    const repeated = last > 0 && now - last <= CAT_PET_STREAK_MS;
     lastTapAtRef.current = now;
     playCatChirp(); // 轻点第 1 下摸头（pet）→ pet.wav（啾/亲亲声）
-    catTap();
+    if (repeated) catShy();
+    else catTap();
   }
 
   function handlePointerDown(event: ReactPointerEvent<HTMLButtonElement>) {
@@ -765,7 +838,7 @@ export function CatCompanion({
   return (
     <div
       ref={rootRef}
-      className={`cat-companion${menuOpen ? ' is-menu-open' : ''}${dragging ? ' is-dragging' : ''}${ready ? ' is-ready' : ''}`}
+      className={`cat-companion${menuOpen ? ' is-menu-open' : ''}${dragging ? ' is-dragging' : ''}${ready ? ' is-ready' : ''}${snapping ? ' is-snapping' : ''}`}
       data-edge={cat.edge}
       data-state={spriteState}
       data-side-pose={sidePose ? 'true' : undefined}
@@ -882,7 +955,7 @@ export function CatCompanion({
           alt=""
           draggable={false}
         />
-        {cat.state === 'pet' ? (
+        {cat.state === 'pet' || cat.state === 'shy' ? (
           <span className="cat-companion-hearts" key={`hearts-${cat.sequence}`} aria-hidden="true">
             <Heart className="cat-heart cat-heart-1" />
             <Heart className="cat-heart cat-heart-2" />

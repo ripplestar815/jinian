@@ -25,6 +25,7 @@ import {
 } from '../lib/focus';
 import type { FocusDurations, FocusHistory, FocusMode } from '../lib/focus';
 import {
+  CAT_CHEER_MS,
   CAT_PARTY_MS,
   catFocusLeave,
   catFocusPause,
@@ -32,10 +33,13 @@ import {
   catFocusStart,
   catFocusStop,
   catPartyEnd,
+  catPartyStart,
   catRestEnd,
   catRestPause,
+  catRestProgress,
   catRestStart,
   catWhackEnd,
+  catWhackResult,
   catWhackStart,
   isCatCelebrating,
 } from '../lib/cat-companion';
@@ -160,13 +164,16 @@ export function FocusView({ active, today, startSignal = 0, whackStartSignal = 0
     catFocusStop(celebrating);
   }
 
-  /** 专注完成后亮一下 party，到点回落 */
+  /** 专注完成后先送花 1.4 秒，再切 party 庆祝，到点回落 */
   function scheduleCatCelebration() {
     clearCatTimer();
     catTimerRef.current = window.setTimeout(() => {
-      catTimerRef.current = undefined;
-      catPartyEnd();
-    }, CAT_PARTY_MS);
+      catPartyStart();
+      catTimerRef.current = window.setTimeout(() => {
+        catTimerRef.current = undefined;
+        catPartyEnd();
+      }, CAT_PARTY_MS);
+    }, CAT_CHEER_MS);
   }
 
   /** 计时结束时用最新一轮的时长 / 模式 / today；放在 ref 里给 interval 读取 */
@@ -216,6 +223,8 @@ export function FocusView({ active, today, startSignal = 0, whackStartSignal = 0
       }
       if (mode === 'focus') {
         catFocusProgress(Math.max(0, (totalSeconds - left) * 1000));
+      } else {
+        catRestProgress(Math.max(0, (totalSeconds - left) * 1000));
       }
     };
     tick();
@@ -276,11 +285,19 @@ export function FocusView({ active, today, startSignal = 0, whackStartSignal = 0
     whack.startDirect(latestSettings);
   }, [active, whackEnabled, whack.startDirect]);
 
-  // 打地鼠进行时小猫捧着掌机陪玩；退出游戏或离开专注页后回落
+  // 打地鼠进行时小猫捧着掌机陪玩，结算得分 / 新纪录时举旗欢呼；退出游戏或离开专注页后回落
+  const whackWon = whack.phase === 'result' && (whack.score > 0 || whack.newBest);
   useEffect(() => {
-    if (active && whack.phase !== 'idle') catWhackStart();
-    else catWhackEnd();
-  }, [active, whack.phase]);
+    if (!active || whack.phase === 'idle') {
+      catWhackEnd();
+      return;
+    }
+    if (whack.phase === 'result') {
+      catWhackResult(whackWon);
+    } else {
+      catWhackStart();
+    }
+  }, [active, whack.phase, whackWon]);
 
   useEffect(() => () => catWhackEnd(), []);
 
@@ -438,8 +455,8 @@ export function FocusView({ active, today, startSignal = 0, whackStartSignal = 0
       clearCatTimer();
       catFocusStart(Math.max(0, (totalSeconds - seconds) * 1000));
     } else {
-      // 开始休息保留 cheer；若刚完成的里程碑庆祝还在路上，让派对庆祝播完再回落
-      catRestStart();
+      // 开始休息切到热茶 / 吃番茄轮换；若刚完成的庆祝还在路上，让庆祝播完再回落
+      catRestStart(Math.max(0, (totalSeconds - seconds) * 1000));
     }
   }
 

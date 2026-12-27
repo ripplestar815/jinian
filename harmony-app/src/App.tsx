@@ -1495,6 +1495,7 @@ export default function App() {
 
       <CatCompanion
         layout={layout}
+        nightMode={themeMode === 'dark'}
         onOpenFocus={openFocusFromCat}
         onStartFocus={startFocusFromCat}
         onRelax={relaxFromCat}
