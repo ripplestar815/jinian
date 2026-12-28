@@ -65,6 +65,7 @@ export function ListRow({
 
   /** 键盘勾选后该行会消失，把焦点交给下一个勾选框，别让用户掉回页面顶部 */
   function handleToggle(event: MouseEvent<HTMLButtonElement>) {
+    event.stopPropagation();
     if (!onToggleComplete) return;
     const button = event.currentTarget;
     let restoreFocus = false;

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { safeInsets } from '../lib/safe-area';
+import { subscribeViewport } from '../lib/viewport';
 
 interface Props {
   /** 当前时间，格式 'HH:mm'（与 draft.reminder.time 一致） */
@@ -56,10 +57,10 @@ export function TimePicker({ value, onChange }: Props) {
       setPos({ left, top });
     };
     place();
-    window.addEventListener('resize', place);
+    const unsubscribe = subscribeViewport(place);
     window.addEventListener('scroll', place, true);
     return () => {
-      window.removeEventListener('resize', place);
+      unsubscribe();
       window.removeEventListener('scroll', place, true);
     };
   }, [open]);
