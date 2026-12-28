@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { clampCropZoom, cropGeometry, renderCrop, renderSourceImage } from '../lib/bg-crop';
 import type { CropInput } from '../lib/bg-crop';
 import { registerBackCloser } from '../lib/back';
+import { subscribeViewport } from '../lib/viewport';
 import type { AnniversaryCoverCrop } from '../types';
 
 export interface CoverCropResult {
@@ -91,8 +92,7 @@ export function CoverCropper({
       setSize(Math.max(1, side));
     };
     measure();
-    window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
+    return subscribeViewport(measure);
   }, []);
 
   useEffect(() => {

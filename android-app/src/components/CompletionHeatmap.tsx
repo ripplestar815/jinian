@@ -503,7 +503,7 @@ export function CompletionHeatmap({
                 <span className="melody-tip is-done">演奏完成 · {performanceSong.title}</span>
               ) : (
                 <span className="melody-tip">
-                  {!soundOn ? '打开音效，照着敲这一行' : '点方格上相同数字（带 ′ 的是高音），敲完自动刷新下一行'}
+                  {!soundOn ? '打开音效，照着敲' : '按方格数字敲（′ 为高音），敲完自动下一行'}
                 </span>
               )
             ) : celebratingFirst ? (
@@ -512,7 +512,7 @@ export function CompletionHeatmap({
               </span>
             ) : (
               <span className="melody-tip">
-                {!soundOn ? '打开音效，敲对音符有惊喜' : '按方格上的数字敲对（带 ′ 的是高音），有小惊喜'}
+                {!soundOn ? '打开音效，按数字敲对' : '按方格数字敲对（′ 为高音）'}
               </span>
             )}
           </div>

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { formatMD, formatYMD, isValidISODate, toISO } from '../lib/date';
 import { safeInsets } from '../lib/safe-area';
+import { subscribeViewport } from '../lib/viewport';
 
 interface Props {
   /** 当前日期，格式 'YYYY-MM-DD' */
@@ -80,10 +81,10 @@ export function DatePicker({ value, onChange, label, invalid, describedBy, trigg
       setPos({ left, top });
     };
     place();
-    window.addEventListener('resize', place);
+    const unsubscribe = subscribeViewport(place);
     window.addEventListener('scroll', place, true);
     return () => {
-      window.removeEventListener('resize', place);
+      unsubscribe();
       window.removeEventListener('scroll', place, true);
     };
   }, [open]);

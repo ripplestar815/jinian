@@ -28,6 +28,17 @@
   box-sizing: border-box;
 }
 
+/* 触摸滚动为主：隐藏滚动条，避免横屏弹层/滚动区画出一条浅色细线 */
+* {
+  scrollbar-width: none;
+}
+
+*::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
 html {
   height: 100%;
   height: 100dvh;
@@ -71,6 +82,8 @@ textarea {
   position: relative;
   isolation: isolate;
   overflow: hidden;
+  /* 自定义背景的 1.08 倍缩放会撑出滚动范围；clip 不生成滚动容器，避免 scrollIntoView 把整页顶起 */
+  overflow: clip;
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
@@ -430,9 +443,9 @@ html[data-dynamic-bg='on'] .app::after {
   animation: row-in 260ms var(--ease-out) both;
 }
 
-/* 日程行多一列 44px 的勾选框；没有勾选框的行没有这一列 */
+/* 日程行多一列勾选框；整列都算完成热区，防止点到旁边打开详情。备忘行没有这一列 */
 .row.has-check {
-  grid-template-columns: 44px minmax(0, 1fr);
+  grid-template-columns: 52px minmax(0, 1fr);
 }
 
 /* 行主体仍是一个按钮：点标题/日期/等级都进入编辑 */
@@ -450,24 +463,27 @@ html[data-dynamic-bg='on'] .app::after {
   font: inherit;
   text-align: left;
   cursor: pointer;
+  touch-action: manipulation;
 }
 
 .row-open.with-date {
   grid-template-columns: 42px minmax(0, 1fr) auto;
 }
 
-/* 勾选框：44×44 触控区，里面是 26px 的方形框 */
+/* 勾选框：整条左侧 52px 通道都是热区（撑满行高），里面是 26px 的方形框 */
 .row-check {
   display: flex;
+  align-self: stretch;
   align-items: flex-start;
   justify-content: center;
-  width: 44px;
-  height: 44px;
-  padding: 16px 0 0;
+  width: 52px;
+  min-height: 44px;
+  padding: 16px 0 12px;
   border: 0;
   background: none;
   color: var(--ink);
   cursor: pointer;
+  touch-action: manipulation;
 }
 
 .row-check-box {
@@ -2397,14 +2413,13 @@ details.reminder > summary::-webkit-details-marker {
     padding-left: 13px;
   }
 
-  /* 320 宽度下勾选框占一列后标题太窄，收一下列宽与字号，触控区仍是 44 */
+  /* 320 宽度下勾选框占一列后标题太窄，收一下列宽与字号，热区仍撑满 48px 通道 */
   .row.has-check {
-    grid-template-columns: 40px minmax(0, 1fr);
+    grid-template-columns: 48px minmax(0, 1fr);
   }
 
   .row-check {
-    width: 44px;
-    margin-left: -4px;
+    width: 48px;
   }
 
   .row-open {

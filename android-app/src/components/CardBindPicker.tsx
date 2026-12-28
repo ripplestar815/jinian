@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { safeInsets } from '../lib/safe-area';
+import { subscribeViewport } from '../lib/viewport';
 
 export interface BindOption {
   id: string;
@@ -58,10 +59,10 @@ export function CardBindPicker({ value, options, placeholder, ariaLabel, onChang
       if (target && popRef.current?.contains(target)) return;
       place();
     };
-    window.addEventListener('resize', place);
+    const unsubscribe = subscribeViewport(place);
     window.addEventListener('scroll', onScroll, true);
     return () => {
-      window.removeEventListener('resize', place);
+      unsubscribe();
       window.removeEventListener('scroll', onScroll, true);
     };
   }, [open]);
