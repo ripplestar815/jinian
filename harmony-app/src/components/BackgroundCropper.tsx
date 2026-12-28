@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { cropGeometry, displayAspects, outputEdge, renderCrop } from '../lib/bg-crop';
 import type { CropInput } from '../lib/bg-crop';
 import { registerBackCloser } from '../lib/back';
+import { subscribeViewport } from '../lib/viewport';
 
 export type CropTarget = 'wide' | 'tall';
 
@@ -88,8 +89,7 @@ export function BackgroundCropper({ src, target, onPick, onCancel }: Props) {
       setFrame({ width: Math.round(width), height: Math.round(height) });
     };
     measure();
-    window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
+    return subscribeViewport(measure);
   }, [target]);
 
   useEffect(() => {

@@ -1,5 +1,8 @@
 /** 专注番茄钟：预设、计时格式化与今日统计（纯函数方便测试） */
 
+import { recordCatFocusComplete } from './cat-companion.ts';
+import type { CatFocusCompleteResult } from './cat-companion.ts';
+
 export interface FocusPreset {
   id: string;
   /** 专注分钟数 */
@@ -185,6 +188,21 @@ export function recordFocusSession(today: string, minutes: number): FocusDailySt
   history[today] = { sessions: next.sessions, minutes: next.minutes };
   writeFocusHistory(history);
   return next;
+}
+
+export interface FocusSessionCompletion {
+  stats: FocusDailyStats;
+  cat: CatFocusCompleteResult;
+}
+
+/**
+ * 完成一轮专注：写专注历史，并联动小猫陪伴挂件——
+ * 本地累计专注次数 +1、达到里程碑解锁 party 配饰、表情切到 cheer。
+ */
+export function completeFocusSession(today: string, minutes: number): FocusSessionCompletion {
+  const stats = recordFocusSession(today, minutes);
+  const cat = recordCatFocusComplete();
+  return { stats, cat };
 }
 
 /** 当天专注分钟数 → 五周方格 0–4 档（0、≤25、≤50、≤100、>100 分钟） */

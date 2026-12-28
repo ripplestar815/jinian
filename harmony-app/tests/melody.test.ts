@@ -20,6 +20,7 @@ import {
   melodyPitchClasses,
   parseCustomMelodies,
   parseUnlockedMelodies,
+  pickLockedMelody,
   pushMelodyNote,
   shouldShowMelodyHint,
 } from '../src/lib/melody.ts';
@@ -190,6 +191,25 @@ check('过滤未知曲目并去重', parseUnlockedMelodies('["two-tigers","nope"
 check('解锁新曲目', addUnlockedMelody(['two-tigers'], 'twinkle'), ['two-tigers', 'twinkle']);
 check('重复解锁不重复追加', addUnlockedMelody(['two-tigers'], 'two-tigers'), ['two-tigers']);
 check('未知曲目不解锁', addUnlockedMelody(['two-tigers'], 'nope'), ['two-tigers']);
+check(
+  '全部解锁后没有可随机解锁曲目',
+  pickLockedMelody(MELODY_SONGS.map((song) => song.id), 0.3),
+  null,
+);
+check(
+  '从尚未解锁曲目里随机挑一首',
+  [
+    pickLockedMelody([], 0)?.id,
+    pickLockedMelody([], 1)?.id,
+    pickLockedMelody(
+      MELODY_SONGS.filter((song) => song.id !== 'twinkle').map((song) => song.id),
+      0.9,
+    )?.id,
+    pickLockedMelody([], Number.NaN)?.id,
+  ],
+  ['two-tigers', 'brahms-lullaby', 'twinkle', 'two-tigers'],
+);
+check('已解锁曲目不会被挑中', pickLockedMelody(['two-tigers'], 0)?.id, 'twinkle');
 
 const customId = createCustomMelodyId();
 check('自建乐谱 id 带 custom 前缀', customId.startsWith('custom-'), true);

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { cropGeometry, renderCrop } from '../lib/bg-crop';
 import type { CropInput } from '../lib/bg-crop';
 import { registerBackCloser } from '../lib/back';
+import { subscribeViewport } from '../lib/viewport';
 
 interface Props {
   /** 刚选的照片（object URL） */
@@ -61,8 +62,7 @@ export function CoverCropper({ src, onPick, onCancel }: Props) {
       setSize(Math.max(1, side));
     };
     measure();
-    window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
+    return subscribeViewport(measure);
   }, []);
 
   useEffect(() => {

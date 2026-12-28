@@ -6,6 +6,7 @@ import { TodayOverview } from './components/TodayOverview';
 import { SchedulePane } from './components/SchedulePane';
 import { ScheduleView } from './components/ScheduleView';
 import { FocusView } from './components/FocusView';
+import { CatCompanion } from './components/CatCompanion';
 import { AnniversaryView } from './components/AnniversaryView';
 import { RecordsView } from './components/RecordsView';
 import { RecordSectionView } from './components/RecordSectionView';
@@ -45,7 +46,13 @@ import {
 } from './lib/platform/native';
 import type { LaunchIntentPayload, NativeWidgetForm } from './lib/platform/native';
 import { reminderPlanForSync, reminderPlanSignature } from './lib/reminders';
-import type { MelodyPlayRequest } from './lib/melody';
+import {
+  MELODY_UNLOCKED_KEY,
+  parseUnlockedMelodies,
+  pickLockedMelody,
+} from './lib/melody';
+import type { MelodyHintRequest, MelodyPlayRequest } from './lib/melody';
+import { CAT_CHEER_MS, catCheerEnd, catCheerStart } from './lib/cat-companion';
 import {
   markNotifyPermissionAsked,
   readNotifyPrefs,
@@ -155,6 +162,10 @@ export default function App() {
   } = useAppData();
 
   const [view, setView] = useState<View>('schedule');
+  /** 小猫菜单「开始专注」递增：让已经挂载的 FocusView 直接开始一轮专注 */
+  const [focusStartNonce, setFocusStartNonce] = useState(0);
+  /** 小猫菜单「放松一下」选中打地鼠时递增：跳到专注页后直接进入小游戏 */
+  const [whackStartNonce, setWhackStartNonce] = useState(0);
   const layout = useLayoutMode();
   const expanded = layout === 'expanded';
   /** 平板横屏右侧栏选中的日程；手机与平板竖屏仍走弹层 */
@@ -163,7 +174,10 @@ export default function App() {
   const [overviewOpen, setOverviewOpen] = useState(false);
   /** 从设置里的乐谱列表跳到概览逐行演奏 */
   const [melodyPlay, setMelodyPlay] = useState<MelodyPlayRequest | null>(null);
+  /** 从小猫菜单跳到概览，直接弹出一首待解锁乐谱的暗号提示 */
+  const [melodyHint, setMelodyHint] = useState<MelodyHintRequest | null>(null);
   const viewRef = useRef<View>(view);
+  const catCheerTimerRef = useRef<number | null>(null);
   /** 点通知进来时这条日程该落在日程页的哪个子标签：今天有就今天，否则去待办 */
   const launchTabRef = useRef<(id: string) => ScheduleTab>(() => 'today');
   launchTabRef.current = (id: string): ScheduleTab => {
@@ -487,10 +501,32 @@ export default function App() {
     [view, scheduleTab],
   );
 
-  // 离开日程/概览（例如回设置）就结束逐行演奏
+  // 离开日程/概览（例如回设置）就结束逐行演奏与待解谱提示
   useEffect(() => {
-    if (view !== 'schedule') setMelodyPlay(null);
+    if (view !== 'schedule') {
+      setMelodyPlay(null);
+      setMelodyHint(null);
+    }
   }, [view]);
+
+  useEffect(
+    () => () => {
+      if (catCheerTimerRef.current !== null) window.clearTimeout(catCheerTimerRef.current);
+    },
+    [],
+  );
+
+  /** 完成一条日程：让小猫 cheer 一下作为反馈 */
+  function triggerCatCheer() {
+    if (catCheerTimerRef.current !== null) window.clearTimeout(catCheerTimerRef.current);
+    catCheerStart();
+    catCheerTimerRef.current = window.setTimeout(() => {
+      catCheerTimerRef.current = null;
+      catCheerEnd();
+    }, CAT_CHEER_MS);
+  }
+
+  const clearMelodyHint = useCallback(() => setMelodyHint(null), []);
 
   const playMelodyFromSettings = useCallback(
     (songId: string) => {
@@ -505,6 +541,52 @@ export default function App() {
     },
     [changeView],
   );
+
+  /** 小猫双击 / 长按菜单：跳到专注页（不自动开始计时） */
+  const openFocusFromCat = useCallback(() => {
+    changeView('focus');
+  }, [changeView]);
+
+  /** 小猫长按菜单「开始专注」：跳转并让 FocusView 直接开始一轮专注 */
+  const startFocusFromCat = useCallback(() => {
+    setFocusStartNonce((n) => n + 1);
+    changeView('focus');
+  }, [changeView]);
+
+  /** 小猫长按菜单选中打地鼠：跳到专注页并直接开一局小游戏 */
+  const playWhackFromCat = useCallback(() => {
+    setWhackStartNonce((n) => n + 1);
+    changeView('focus');
+  }, [changeView]);
+
+  /** 小猫长按菜单「放松一下」：随机传送到待解锁乐谱提示处，或直接开一局番茄打地鼠 */
+  const relaxFromCat = useCallback(() => {
+    if (Math.random() >= 0.5) {
+      playWhackFromCat();
+      return;
+    }
+    let unlocked: string[] = [];
+    try {
+      unlocked = parseUnlockedMelodies(localStorage.getItem(MELODY_UNLOCKED_KEY));
+    } catch {
+      unlocked = [];
+    }
+    const song = pickLockedMelody(unlocked, Math.random());
+    if (!song) {
+      showToast('乐谱都解锁啦，先来一局番茄打地鼠吧');
+      playWhackFromCat();
+      return;
+    }
+    setSheet(null);
+    setSectionId(null);
+    setSelectedScheduleId(null);
+    setOverviewOpen(true);
+    setScheduleTab('today');
+    setMelodyPlay(null);
+    setMelodyHint({ songId: song.id, nonce: Date.now() });
+    changeView('schedule');
+    if (mainRef.current) mainRef.current.scrollTop = 0;
+  }, [changeView, playWhackFromCat, showToast]);
 
   /**
    * 通知点进来：切到「今天」高亮对应那条。
@@ -742,6 +824,8 @@ export default function App() {
       streak={overview.streak}
       melodyPlay={melodyPlay}
       onExitMelodyPlay={() => setMelodyPlay(null)}
+      melodyHint={melodyHint}
+      onClearMelodyHint={clearMelodyHint}
       onJump={jumpTo}
       onOpenSchedule={openSchedule}
       inline={inline}
@@ -1197,6 +1281,7 @@ export default function App() {
       showToast('操作失败，请重试');
       return;
     }
+    if (done && !schedule.completedAt) triggerCatCheer();
     if (allowUndo) {
       showToast(done ? '已完成' : '已恢复', '撤销', () => {
         void toggleDone(next, !done, false);
@@ -1219,6 +1304,7 @@ export default function App() {
       showToast('操作失败，请重试');
       return;
     }
+    if (!has) triggerCatCheer();
     if (allowUndo) {
       showToast(has ? '已取消打卡' : '已打卡', '撤销', () => {
         void toggleDay(next, date, false);
@@ -1375,7 +1461,12 @@ export default function App() {
           ) : null}
         </div>
         <div className={view === 'focus' ? 'focus-slot' : 'focus-slot is-stashed'}>
-          <FocusView active={view === 'focus'} today={today} />
+          <FocusView
+            active={view === 'focus'}
+            today={today}
+            startSignal={focusStartNonce}
+            whackStartSignal={whackStartNonce}
+          />
         </div>
       </main>
 
@@ -1401,6 +1492,15 @@ export default function App() {
       ) : null}
 
       {!expanded ? <BottomNav view={view} onChange={changeView} onNew={openNew} /> : null}
+
+      <CatCompanion
+        layout={layout}
+        nightMode={themeMode === 'dark'}
+        onOpenFocus={openFocusFromCat}
+        onStartFocus={startFocusFromCat}
+        onRelax={relaxFromCat}
+        onNotice={showToast}
+      />
 
       {sheet?.kind === 'schedule' ? (
         <ScheduleSheet

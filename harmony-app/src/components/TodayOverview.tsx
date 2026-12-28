@@ -10,7 +10,7 @@ import {
   tasksOnDate,
 } from '../lib/calendar';
 import { levelVar } from '../lib/priority';
-import type { MelodyPlayRequest } from '../lib/melody';
+import type { MelodyHintRequest, MelodyPlayRequest } from '../lib/melody';
 import type { HeatmapGrid } from '../lib/stats';
 import type { Schedule } from '../types';
 import { CompletionHeatmap } from './CompletionHeatmap';
@@ -28,6 +28,8 @@ interface Props {
   streak: number;
   melodyPlay?: MelodyPlayRequest | null;
   onExitMelodyPlay?: () => void;
+  melodyHint?: MelodyHintRequest | null;
+  onClearMelodyHint?: () => void;
   onJump: (target: JumpTarget) => void;
   onOpenSchedule: (schedule: Schedule) => void;
   /** 嵌在竖屏/手机的列表页里时不做底部对齐 */
@@ -48,6 +50,8 @@ export function TodayOverview({
   streak,
   melodyPlay = null,
   onExitMelodyPlay,
+  melodyHint = null,
+  onClearMelodyHint,
   onJump,
   onOpenSchedule,
   inline = false,
@@ -247,6 +251,8 @@ export function TodayOverview({
           today={today}
           melodyPlay={melodyPlay}
           onExitMelodyPlay={onExitMelodyPlay}
+          melodyHint={melodyHint}
+          onClearMelodyHint={onClearMelodyHint}
         />
       </div>
     </div>

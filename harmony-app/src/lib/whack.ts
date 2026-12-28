@@ -28,9 +28,9 @@ export const DEFAULT_WHACK_SETTINGS: WhackSettings = {
 };
 
 export const WHACK_LEVELS: readonly { id: WhackLevel; label: string; note: string }[] = [
-  { id: 'easy', label: '轻松', note: '番茄停留 1.6 秒，最多同时 4 个，4 次机会' },
-  { id: 'normal', label: '普通', note: '番茄停留 1.3 秒，最多同时 4 个，3 次机会' },
-  { id: 'hard', label: '挑战', note: '番茄停留 1.0 秒，最多同时 5 个，2 次机会' },
+  { id: 'easy', label: '轻松', note: '停留 1.6 秒 · 最多 4 个 · 4 次机会' },
+  { id: 'normal', label: '普通', note: '停留 1.3 秒 · 最多 4 个 · 3 次机会' },
+  { id: 'hard', label: '挑战', note: '停留 1.0 秒 · 最多 5 个 · 2 次机会' },
 ];
 
 export const WHACK_LURE_OPTIONS: readonly { value: number; label: string }[] = [
