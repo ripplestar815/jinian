@@ -1,7 +1,8 @@
 /**
  * 随感照片墙的排布计算（纯函数，不碰 DOM）：
- * 在软木板内按「大图 + 右侧两张小图」与「三张小图一行」的模块紧凑拼贴；
- * 照片顺序保持从新到旧（从上到下、从左到右）。
+ * - 手机：软木板内按「大图 + 右侧两张小图」与「三张小图一行」紧凑拼贴；
+ * - 平板：木板更宽，大图块配 2 列共 4 张小图，普通行放 4 张小图。
+ * 照片顺序保持从新到旧（从上到下、从左到右按行阅读）。
  * 尺寸、比例、倾斜、图钉颜色与位置都由随感 id 决定，刷新 / 搜索后不重新洗牌。
  */
 
@@ -13,7 +14,7 @@ export type MomentWallAlign = 'left' | 'center' | 'right';
 export interface MomentWallTile<T extends { id: string }> {
   moment: T;
   size: MomentWallSize;
-  /** 占所在行的宽度百分比（大图块右侧小图按侧栏宽度计算） */
+  /** 占所在行的宽度百分比（大图块右侧小图按侧栏列宽计算） */
   width: number;
   aspect: MomentWallAspect;
   /** 左右倾斜角度（度），带正负 */
@@ -30,14 +31,21 @@ export interface MomentWallTile<T extends { id: string }> {
 export interface MomentWallBlock<T extends { id: string }> {
   kind: 'hero' | 'row';
   align: MomentWallAlign;
-  /** 主图与侧栏之间 / 行内照片之间的横向间距（px） */
+  /** 主图与侧栏 / 行内照片之间的横向间距（px） */
   gap: number;
-  /** 主图右侧两张小图之间的纵向间距（px）；普通行不用 */
+  /** 主图右侧小图之间的纵向间距（px）；普通行不用 */
   sideGap: number;
+  /** 主图右侧并排的侧栏列数：手机 1 列，平板 2 列；普通行为 0 */
+  sideColumns: number;
   /** 本块与上一块的垂直间距（px）；第一块为 0 */
   marginTop: number;
-  /** 主图块：第 1 张是大图，后两张是右侧上下排列的小图；普通行：1–3 张小图 */
+  /** 主图块：第 1 张是大图，其余是侧栏小图（按列轮流分配）；普通行：小图 */
   tiles: MomentWallTile<T>[];
+}
+
+export interface MomentWallOptions {
+  /** 平板宽屏布局：更宽的木板与更多列 */
+  wide?: boolean;
 }
 
 function hashString(text: string): number {
@@ -110,43 +118,144 @@ function rowAlign(firstId: string): MomentWallAlign {
   return ALIGNS[randOf(firstId, 'align', ALIGNS.length)];
 }
 
-export function planMomentWall<T extends { id: string }>(
-  moments: readonly T[],
-): MomentWallBlock<T>[] {
-  if (moments.length === 0) return [];
+function planWide<T extends { id: string }>(moments: readonly T[]): MomentWallBlock<T>[] {
+  const blocks: MomentWallBlock<T>[] = [];
+  const marginOf = (firstId: string, index: number) =>
+    index === 0 ? 0 : 12 + randOf(firstId, 'gy', 7);
 
-  if (moments.length === 1) {
-    return [
-      {
+  let index = 0;
+  let lastWasHero = false;
+  while (index < moments.length) {
+    const remaining = moments.length - index;
+    const first = moments[index];
+
+    if (remaining === 1) {
+      blocks.push({
         kind: 'row',
         align: 'center',
         gap: 0,
         sideGap: 0,
-        marginTop: 0,
-        tiles: [heroTile(moments[0], 64)],
-      },
-    ];
-  }
+        sideColumns: 0,
+        marginTop: marginOf(first.id, blocks.length),
+        tiles: [smallTile(first, 22 + randOf(first.id, 'w', 2))],
+      });
+      index += 1;
+      lastWasHero = false;
+      continue;
+    }
 
-  if (moments.length === 2) {
-    const first = moments[0];
-    const heroWidth = 60;
-    const sideWidth = 33;
-    return [
-      {
-        kind: 'hero',
-        align: 'left',
+    if (remaining === 2) {
+      const second = moments[index + 1];
+      blocks.push({
+        kind: 'row',
+        align: 'center',
+        gap: 9 + randOf(first.id, 'gap', 3),
+        sideGap: 0,
+        sideColumns: 0,
+        marginTop: marginOf(first.id, blocks.length),
+        tiles: [
+          smallTile(first, 26 + randOf(first.id, 'w', 3)),
+          smallTile(second, 26 + randOf(second.id, 'w', 3)),
+        ],
+      });
+      index += 2;
+      lastWasHero = false;
+      continue;
+    }
+
+    if (remaining === 3) {
+      const second = moments[index + 1];
+      const third = moments[index + 2];
+      blocks.push({
+        kind: 'row',
+        align: rowAlign(first.id),
+        gap: 9 + randOf(first.id, 'gap', 3),
+        sideGap: 0,
+        sideColumns: 0,
+        marginTop: marginOf(first.id, blocks.length),
+        tiles: [
+          smallTile(first, 27 + randOf(first.id, 'w', 3)),
+          smallTile(second, 27 + randOf(second.id, 'w', 3)),
+          smallTile(third, 27 + randOf(third.id, 'w', 3)),
+        ],
+      });
+      index += 3;
+      lastWasHero = false;
+      continue;
+    }
+
+    if (remaining === 4) {
+      const second = moments[index + 1];
+      const third = moments[index + 2];
+      const fourth = moments[index + 3];
+      blocks.push({
+        kind: 'row',
+        align: rowAlign(first.id),
         gap: 8 + randOf(first.id, 'gap', 3),
-        sideGap: 8 + randOf(first.id, 'sgap', 3),
-        marginTop: 0,
+        sideGap: 0,
+        sideColumns: 0,
+        marginTop: marginOf(first.id, blocks.length),
+        tiles: [
+          smallTile(first, 22 + randOf(first.id, 'w', 2)),
+          smallTile(second, 22 + randOf(second.id, 'w', 2)),
+          smallTile(third, 22 + randOf(third.id, 'w', 2)),
+          smallTile(fourth, 22 + randOf(fourth.id, 'w', 2)),
+        ],
+      });
+      index += 4;
+      lastWasHero = false;
+      continue;
+    }
+
+    const roll = randOf(first.id, 'block', 100);
+    const useHero = blocks.length === 0 || (!lastWasHero && roll < 30);
+    if (useHero) {
+      const heroWidth = 43 + randOf(first.id, 'w', 3);
+      const sideWidth = 22 + randOf(moments[index + 1].id, 'w', 2);
+      blocks.push({
+        kind: 'hero',
+        align: rowAlign(first.id),
+        gap: 8 + randOf(first.id, 'gap', 3),
+        sideGap: 9 + randOf(first.id, 'sgap', 4),
+        sideColumns: 2,
+        marginTop: marginOf(first.id, blocks.length),
         tiles: [
           heroTile(first, heroWidth),
-          smallTile(moments[1], sideWidth),
+          smallTile(moments[index + 1], sideWidth),
+          smallTile(moments[index + 2], sideWidth),
+          smallTile(moments[index + 3], sideWidth),
+          smallTile(moments[index + 4], sideWidth),
         ],
-      },
-    ];
-  }
+      });
+      index += 5;
+      lastWasHero = true;
+      continue;
+    }
 
+    const second = moments[index + 1];
+    const third = moments[index + 2];
+    const fourth = moments[index + 3];
+    blocks.push({
+      kind: 'row',
+      align: rowAlign(first.id),
+      gap: 8 + randOf(first.id, 'gap', 3),
+      sideGap: 0,
+      sideColumns: 0,
+      marginTop: marginOf(first.id, blocks.length),
+      tiles: [
+        smallTile(first, 22 + randOf(first.id, 'w', 2)),
+        smallTile(second, 22 + randOf(second.id, 'w', 2)),
+        smallTile(third, 22 + randOf(third.id, 'w', 2)),
+        smallTile(fourth, 22 + randOf(fourth.id, 'w', 2)),
+      ],
+    });
+    index += 4;
+    lastWasHero = false;
+  }
+  return blocks;
+}
+
+function planCompact<T extends { id: string }>(moments: readonly T[]): MomentWallBlock<T>[] {
   const blocks: MomentWallBlock<T>[] = [];
   const marginOf = (firstId: string, index: number) =>
     index === 0 ? 0 : 10 + randOf(firstId, 'gy', 7);
@@ -158,14 +267,14 @@ export function planMomentWall<T extends { id: string }>(
     const first = moments[index];
 
     if (remaining === 1) {
-      const tile = smallTile(first, 34);
       blocks.push({
         kind: 'row',
         align: 'center',
         gap: 0,
         sideGap: 0,
+        sideColumns: 0,
         marginTop: marginOf(first.id, blocks.length),
-        tiles: [tile],
+        tiles: [smallTile(first, 34)],
       });
       index += 1;
       lastWasHero = false;
@@ -181,6 +290,7 @@ export function planMomentWall<T extends { id: string }>(
         align: rowAlign(first.id),
         gap: 7 + randOf(first.id, 'gap', 4),
         sideGap: 0,
+        sideColumns: 0,
         marginTop: marginOf(first.id, blocks.length),
         tiles: [smallTile(first, widthFirst), smallTile(second, widthSecond)],
       });
@@ -199,6 +309,7 @@ export function planMomentWall<T extends { id: string }>(
         align: 'left',
         gap: 8 + randOf(first.id, 'gap', 3),
         sideGap: 8 + randOf(first.id, 'sgap', 3),
+        sideColumns: 1,
         marginTop: marginOf(first.id, blocks.length),
         tiles: [
           heroTile(first, heroWidth),
@@ -229,12 +340,54 @@ export function planMomentWall<T extends { id: string }>(
       align: rowAlign(first.id),
       gap: 7 + randOf(first.id, 'gap', 4),
       sideGap: 0,
+      sideColumns: 0,
       marginTop: marginOf(first.id, blocks.length),
       tiles: [smallTile(first, widths[0]), smallTile(second, widths[1]), smallTile(third, widths[2])],
     });
     index += 3;
     lastWasHero = false;
   }
-
   return blocks;
+}
+
+export function planMomentWall<T extends { id: string }>(
+  moments: readonly T[],
+  options: MomentWallOptions = {},
+): MomentWallBlock<T>[] {
+  if (moments.length === 0) return [];
+  const wide = options.wide === true;
+
+  if (moments.length === 1) {
+    return [
+      {
+        kind: 'row',
+        align: 'center',
+        gap: 0,
+        sideGap: 0,
+        sideColumns: 0,
+        marginTop: 0,
+        tiles: [heroTile(moments[0], wide ? 40 : 64)],
+      },
+    ];
+  }
+
+  if (moments.length === 2) {
+    const first = moments[0];
+    return [
+      {
+        kind: 'hero',
+        align: wide ? 'center' : 'left',
+        gap: wide ? 9 : 8 + randOf(first.id, 'gap', 3),
+        sideGap: wide ? 10 : 8 + randOf(first.id, 'sgap', 3),
+        sideColumns: 1,
+        marginTop: 0,
+        tiles: [
+          heroTile(first, wide ? 42 : 60),
+          smallTile(moments[1], wide ? 23 : 33),
+        ],
+      },
+    ];
+  }
+
+  return wide ? planWide(moments) : planCompact(moments);
 }

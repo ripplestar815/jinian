@@ -1575,7 +1575,7 @@ details.reminder > summary::-webkit-details-marker {
   display: flex;
   flex-direction: column;
   width: 100%;
-  max-width: 480px;
+  max-width: 720px;
   margin: 20px auto 10px;
   padding: 16px 13px 18px;
   border: 3px solid var(--ink);
@@ -1620,12 +1620,23 @@ details.reminder > summary::-webkit-details-marker {
   width: 100%;
 }
 
-.moment-block-row[data-align='center'] {
+.moment-block-row[data-align='center'],
+.moment-block-hero[data-align='center'] {
   justify-content: center;
 }
 
-.moment-block-row[data-align='right'] {
+.moment-block-row[data-align='right'],
+.moment-block-hero[data-align='right'] {
   justify-content: flex-end;
+}
+
+/* 平板 / 宽屏：软木板更宽，内边距与外框也更舒展 */
+@media (min-width: 600px) {
+  .moment-wall {
+    margin: 24px auto 12px;
+    padding: 20px 18px 22px;
+    border-radius: 18px 15px 19px 16px / 15px 19px 16px 18px;
+  }
 }
 
 .moment-hero-side {
@@ -1695,21 +1706,21 @@ details.reminder > summary::-webkit-details-marker {
   color: #b7a88f;
 }
 
-/* 彩色圆头图钉：钉头带高光与暗边，下面露出钉帽底沿和一小截钉针 */
+/* 手绘扁平图钉：墨线外框 + 单色马克笔填充 + 纸面错位阴影，和整套手账风格一致 */
 .moment-tile[data-pin='red'] {
-  --pin-color: #c94c4c;
+  --pin-color: #e58d8d;
 }
 
 .moment-tile[data-pin='yellow'] {
-  --pin-color: #e2b13c;
+  --pin-color: #f0c653;
 }
 
 .moment-tile[data-pin='green'] {
-  --pin-color: #4f8f68;
+  --pin-color: #84c49e;
 }
 
 .moment-tile[data-pin='blue'] {
-  --pin-color: #456894;
+  --pin-color: #86acd9;
 }
 
 .moment-pin {
@@ -1717,34 +1728,27 @@ details.reminder > summary::-webkit-details-marker {
   z-index: 3;
   left: var(--pin-x, 50%);
   top: -8px;
-  width: 14px;
-  height: 14px;
-  margin-left: -7px;
-  border-radius: 50%;
-  background:
-    radial-gradient(circle at 33% 27%, rgba(255, 255, 255, 0.95) 0 17%, transparent 33%),
-    radial-gradient(circle at 68% 78%, rgba(0, 0, 0, 0.22) 0 42%, transparent 62%),
-    var(--pin-color, #c94c4c);
-  box-shadow:
-    0 3px 3px rgba(32, 18, 6, 0.4),
-    inset 0 -1px 1px rgba(0, 0, 0, 0.18),
-    0 0 0 1px color-mix(in oklab, var(--pin-color, #c94c4c) 52%, #2b2927);
+  width: 15px;
+  height: 15px;
+  margin-left: -7.5px;
+  border: 1.6px solid var(--ink);
+  border-radius: 54% 46% 52% 48% / 48% 52% 46% 54%;
+  background: var(--pin-color, #e58d8d);
+  box-shadow: 1.5px 2px 0 rgba(43, 41, 39, 0.18);
+  filter: url(#rough-sm);
   pointer-events: none;
 }
 
 .moment-pin::before {
   content: '';
   position: absolute;
-  left: 50%;
-  top: 78%;
-  z-index: -1;
-  width: 8px;
-  height: 4px;
-  margin-left: -4px;
+  left: 2.2px;
+  top: 2.2px;
+  width: 4px;
+  height: 3px;
   border-radius: 50%;
-  background: color-mix(in oklab, var(--pin-color, #c94c4c) 55%, #241810);
-  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.35);
-  opacity: 0.9;
+  background: rgba(255, 253, 246, 0.68);
+  transform: rotate(-24deg);
 }
 
 .moment-pin::after {
@@ -1752,27 +1756,35 @@ details.reminder > summary::-webkit-details-marker {
   position: absolute;
   left: 50%;
   top: 100%;
-  width: 1.7px;
+  width: 2px;
   height: 6px;
-  margin-left: -0.85px;
+  margin-left: -1px;
   border-radius: 1px;
-  background: linear-gradient(#5a4a3d, #2b2927);
-  opacity: 0.7;
-  transform: rotate(8deg);
+  background: var(--ink);
+  opacity: 0.85;
+  transform: rotate(7deg);
   transform-origin: top center;
 }
 
 .moment-tile[data-size='hero'] .moment-pin {
-  top: -10px;
-  width: 19px;
-  height: 19px;
-  margin-left: -9.5px;
+  top: -11px;
+  width: 20px;
+  height: 20px;
+  margin-left: -10px;
+  border-width: 1.8px;
 }
 
 .moment-tile[data-size='hero'] .moment-pin::before {
-  width: 11px;
-  height: 5px;
-  margin-left: -5.5px;
+  left: 3px;
+  top: 3px;
+  width: 5.5px;
+  height: 4px;
+}
+
+.moment-tile[data-size='hero'] .moment-pin::after {
+  width: 2.3px;
+  height: 7px;
+  margin-left: -1.15px;
 }
 
 .moment-tile-count {

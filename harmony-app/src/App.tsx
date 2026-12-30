@@ -1461,6 +1461,7 @@ export default function App() {
             <MomentsView
               moments={sortedMoments}
               loading={!ready}
+              wide={layout !== 'compact'}
               onOpen={(m) => openSheet({ kind: 'moment', initial: m })}
               onNew={openNew}
             />

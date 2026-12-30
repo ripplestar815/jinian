@@ -31,10 +31,10 @@ const minInner = 252; // 320px 窄屏：284 内容宽 - 板边框 6 - 板内边�
   check('每块 1–3 张', blocks.every((block) => block.tiles.length >= 1 && block.tiles.length <= 3), true);
   check('大图块一行 1 大 2 小', blocks
     .filter((block) => block.kind === 'hero')
-    .every((block) => block.tiles.length === 3 && block.tiles[0].size === 'hero' && block.tiles.slice(1).every((tile) => tile.size === 'small')), true);
+    .every((block) => block.tiles.length === 3 && block.sideColumns === 1 && block.tiles[0].size === 'hero' && block.tiles.slice(1).every((tile) => tile.size === 'small')), true);
   check('普通行全是小图', blocks
     .filter((block) => block.kind === 'row')
-    .every((block) => block.tiles.every((tile) => tile.size === 'small')), true);
+    .every((block) => block.sideColumns === 0 && block.tiles.every((tile) => tile.size === 'small')), true);
   check('第一块是大图块', blocks[0]?.kind, 'hero');
   let consecutiveHero = false;
   for (let index = 1; index < blocks.length; index += 1) {
@@ -111,6 +111,55 @@ const minInner = 252; // 320px 窄屏：284 内容宽 - 板边框 6 - 板内边�
 
   const filtered = planMomentWall(moments.slice(10, 20));
   check('筛选后的子集仍稳定有序', filtered.flatMap((block) => block.tiles.map((tile) => tile.moment.id)), moments.slice(10, 20).map((moment) => moment.id));
+}
+
+// ---- 平板宽屏：木板更宽、大图配 2 列 4 小图、普通行 4 张小图 ----
+{
+  const wideBlocks = planMomentWall(moments, { wide: true });
+  const wideTiles = wideBlocks.flatMap((block) => block.tiles);
+  check('宽屏重复计算一致', JSON.stringify(wideBlocks), JSON.stringify(planMomentWall(moments, { wide: true })));
+  check('宽屏不改变时间顺序', wideTiles.map((tile) => tile.moment.id), moments.map((moment) => moment.id));
+  check('宽屏第一块是大图块', wideBlocks[0]?.kind, 'hero');
+  check('宽屏大图块为 1 大 + 2 列共 4 小', wideBlocks
+    .filter((block) => block.kind === 'hero')
+    .every((block) => block.tiles.length === 5 && block.sideColumns === 2 && block.tiles[0].size === 'hero' && block.tiles.slice(1).every((tile) => tile.size === 'small')), true);
+  check('宽屏普通行最多 4 张小图', wideBlocks
+    .filter((block) => block.kind === 'row')
+    .every((block) => block.tiles.length >= 1 && block.tiles.length <= 4 && block.sideColumns === 0), true);
+  check('宽屏有 4 张小图一整行', wideBlocks.some((block) => block.kind === 'row' && block.tiles.length === 4), true);
+  let wideConsecutiveHero = false;
+  for (let index = 1; index < wideBlocks.length; index += 1) {
+    if (wideBlocks[index].kind === 'hero' && wideBlocks[index - 1].kind === 'hero') wideConsecutiveHero = true;
+  }
+  check('宽屏大图块不连续', wideConsecutiveHero, false);
+  check('宽屏只有大图显示文字', wideTiles.every((tile) => tile.showCaption === (tile.size === 'hero')), true);
+
+  // 600px 平板竖屏：主内容 552 - 木板边框 6 - 宽屏内边距 36 = 510px
+  const minWideInner = 510;
+  check('宽屏 600px 窄板不溢出', wideBlocks.every((block) => {
+    const sum = block.kind === 'hero'
+      ? block.tiles[0].width + block.sideColumns * block.tiles[1].width
+      : block.tiles.map((tile) => tile.width).reduce((total, value) => total + value, 0);
+    const gaps = block.gap * (block.kind === 'hero' ? block.sideColumns : Math.max(0, block.tiles.length - 1));
+    return (sum / 100) * minWideInner + gaps <= minWideInner + 0.01;
+  }), true);
+
+  // 大图块右侧 4 张小图按「从左到右、从上到下」轮流分布，阅读顺序仍是时间顺序
+  const wideHero = wideBlocks.find((block) => block.kind === 'hero')!;
+  const side = wideHero.tiles.slice(1);
+  const rowMajor = [];
+  for (let row = 0; row < Math.ceil(side.length / wideHero.sideColumns); row += 1) {
+    for (let column = 0; column < wideHero.sideColumns; column += 1) {
+      const tile = side[row * wideHero.sideColumns + column];
+      if (tile) rowMajor.push(tile.moment.id);
+    }
+  }
+  check('宽屏侧栏按时间顺序排布', [wideHero.tiles[0].moment.id, ...rowMajor], wideHero.tiles.map((tile) => tile.moment.id));
+
+  const wideOne = planMomentWall(moments.slice(0, 1), { wide: true });
+  check('宽屏 1 条居中大图', [wideOne[0].align, wideOne[0].tiles[0].width, wideOne[0].tiles[0].showCaption], ['center', 40, true]);
+  const wideTwo = planMomentWall(moments.slice(0, 2), { wide: true });
+  check('宽屏 2 条居中一主一小', [wideTwo[0].kind, wideTwo[0].align, wideTwo[0].tiles.map((tile) => tile.size)], ['hero', 'center', ['hero', 'small']]);
 }
 
 if (failed > 0) {

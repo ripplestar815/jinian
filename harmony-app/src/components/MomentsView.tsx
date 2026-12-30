@@ -11,13 +11,15 @@ import type { Moment } from '../types';
 interface Props {
   moments: Moment[];
   loading: boolean;
+  /** 平板宽屏使用更宽的软木板与 4 列排布 */
+  wide?: boolean;
   onOpen: (moment: Moment) => void;
   onNew: () => void;
 }
 
 const norm = (text: string) => text.replace(/\s+/g, '').toLowerCase();
 
-export function MomentsView({ moments, loading, onOpen, onNew }: Props) {
+export function MomentsView({ moments, loading, wide = false, onOpen, onNew }: Props) {
   const photoCount = moments.reduce((sum, moment) => sum + momentPhotos(moment).length, 0);
   const [query, setQuery] = useState('');
   const keyword = query.trim().toLowerCase();
@@ -33,7 +35,7 @@ export function MomentsView({ moments, loading, onOpen, onNew }: Props) {
   };
   const filtered = filtering ? moments.filter(matchMoment) : moments;
   const searchEmptyText = `没有找到包含「${query.trim()}」的随感`;
-  const blocks = planMomentWall(filtered);
+  const blocks = planMomentWall(filtered, { wide });
   const sparse = filtered.length <= 2;
 
   const renderTile = (tile: MomentWallTile<Moment>) => {
@@ -145,24 +147,30 @@ export function MomentsView({ moments, loading, onOpen, onNew }: Props) {
             if (block.kind === 'hero') {
               const [hero, ...side] = block.tiles;
               if (!hero) return null;
+              const sideColumnCount = Math.max(1, block.sideColumns);
+              const columns = Array.from({ length: sideColumnCount }, (_, columnIndex) =>
+                side.filter((_, tileIndex) => tileIndex % sideColumnCount === columnIndex),
+              );
               return (
                 <div
                   key={`hero-${hero.moment.id}-${blockIndex}`}
                   className="moment-block moment-block-hero"
+                  data-align={block.align}
                   style={{ marginTop: `${block.marginTop}px`, gap: `${block.gap}px` }}
                 >
                   {renderTile(hero)}
-                  {side.length > 0 ? (
+                  {columns.map((column, columnIndex) => (
                     <div
+                      key={columnIndex}
                       className="moment-hero-side"
                       style={{
                         width: `${side[0].width}%`,
                         gap: `${block.sideGap}px`,
                       }}
                     >
-                      {side.map(renderTile)}
+                      {column.map(renderTile)}
                     </div>
-                  ) : null}
+                  ))}
                 </div>
               );
             }
