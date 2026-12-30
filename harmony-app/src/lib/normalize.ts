@@ -92,7 +92,7 @@ export function normalizeMemo(row: unknown): Memo {
 }
 
 export function normalizeMoment(row: unknown): Moment {
-  const r = (row ?? {}) as Partial<Moment>;
+  const r = (row ?? {}) as Partial<Moment> & { cover?: unknown };
   const now = Date.now();
   // photos 是 V1.4 才有的字段；旧数据/旧备份只有单张 photo，这里统一补齐
   const listed = Array.isArray(r.photos)
@@ -100,13 +100,15 @@ export function normalizeMoment(row: unknown): Moment {
     : [];
   const legacy = typeof r.photo === 'string' && r.photo.length > 0 ? [r.photo] : [];
   const photos = (listed.length > 0 ? listed : legacy).slice(0, MAX_MOMENT_PHOTOS);
+  // 封面设置已取消：旧数据里的 cover 不再保留，统一用照片本身
+  const { cover: _legacyCover, ...rest } = r;
+  void _legacyCover;
   return {
-    ...(r as Moment),
+    ...(rest as Moment),
     id: typeof r.id === 'string' ? r.id : `p-${now}`,
     photo: photos.length > 0 ? photos[0] : '',
     photos,
     note: typeof r.note === 'string' ? r.note : '',
-    cover: typeof r.cover === 'string' && r.cover.length > 0 ? r.cover : null,
     deletedAt: optionalTime(r.deletedAt),
     createdAt: finiteOr(r.createdAt, now),
     updatedAt: finiteOr(r.updatedAt, now),

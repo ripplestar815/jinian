@@ -27,6 +27,8 @@ import { sanitizeWhackScore, sanitizeWhackSettings } from './whack.ts';
 import type { WhackSettings } from './whack.ts';
 import type { CatCompanionData } from './cat-companion.ts';
 import type { FocusDurations, FocusHistory } from './focus.ts';
+import { sanitizeStickerBackup } from './stickers.ts';
+import type { StickerBackupState } from './stickers.ts';
 
 /** 备份文件里的 app 标记。改名后仍保留 quick-do，旧备份才认得出 */
 export const BACKUP_APP = 'quick-do';
@@ -75,6 +77,8 @@ export interface BackupExtras {
   notifyEnabled?: boolean;
   notifyTime?: string;
   heatmapSound?: boolean;
+  /** 随感贴纸库与摆放（照片贴纸以透明 PNG data URL 保存） */
+  stickers?: StickerBackupState;
 }
 
 const THEME_VALUES = new Set(['system', 'light', 'dark']);
@@ -205,6 +209,10 @@ function sanitizeExtras(value: unknown): BackupExtras | undefined {
     }
   }
   if (typeof value.heatmapSound === 'boolean') out.heatmapSound = value.heatmapSound;
+  if (value.stickers !== undefined) {
+    const stickers = sanitizeStickerBackup(value.stickers);
+    if (stickers !== undefined) out.stickers = stickers;
+  }
   return Object.keys(out).length > 0 ? out : undefined;
 }
 

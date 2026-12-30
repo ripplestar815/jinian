@@ -17,12 +17,3 @@ export function momentPhotos(moment: Moment): string[] {
   if (list.length > 0) return list;
   return typeof moment.photo === 'string' && moment.photo.length > 0 ? [moment.photo] : [];
 }
-
-/** 封面：优先用用户裁剪的自定义封面，其次第一张照片 */
-export function coverPhoto(moment: Moment): string {
-  if (typeof moment.cover === 'string' && moment.cover.length > 0) {
-    return moment.cover;
-  }
-  const list = momentPhotos(moment);
-  return list.length > 0 ? list[0] : '';
-}

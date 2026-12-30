@@ -1,6 +1,6 @@
 // 随感多图：读库/读备份时的补齐规则（纯函数，不碰 DOM）
 import { normalizeMoment } from '../src/lib/normalize.ts';
-import { MAX_MOMENT_PHOTOS, coverPhoto, momentPhotos } from '../src/lib/moments.ts';
+import { MAX_MOMENT_PHOTOS, momentPhotos } from '../src/lib/moments.ts';
 import type { Moment } from '../src/types.ts';
 
 let failed = 0;
@@ -44,12 +44,9 @@ const legacy = moment({ photo: 'a' });
 const multi = moment({ photo: 'a', photos: ['a', 'b'] });
 check('momentPhotos 旧数据', momentPhotos(legacy), ['a']);
 check('momentPhotos 多图', momentPhotos(multi), ['a', 'b']);
-check('封面取第一张', coverPhoto(multi), 'a');
-check('没有照片时封面为空', coverPhoto(moment({})), '');
-check('自定义封面优先于第一张照片', coverPhoto(moment({ photos: ['a', 'b'], cover: 'cropped' })), 'cropped');
-check('自定义封面空串按未设置处理', coverPhoto(moment({ photos: ['a'], cover: '' })), 'a');
-check('normalize 保留自定义封面', moment({ photos: ['a'], cover: 'cropped' }).cover, 'cropped');
-check('normalize 清理非法封面', moment({ photos: ['a'], cover: 123 }).cover, null);
+check('封面功能已移除：旧 cover 字段被丢弃', 'cover' in moment({ photos: ['a'], cover: 'cropped' }), false);
+check('纯文字随感可以没有照片', [moment({ note: '今天只写字' }).photos, moment({ note: '今天只写字' }).photo], [[], '']);
+check('纯文字随感保留文字', moment({ note: '今天只写字' }).note, '今天只写字');
 
 // ---- 幂等：normalize 两次结果一致 ----
 check('normalize 幂等', moment(moment({ photos: ['a', 'b'] })), moment({ photos: ['a', 'b'] }));

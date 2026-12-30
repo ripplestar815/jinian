@@ -14,6 +14,7 @@ import { useCatCompanion } from '../lib/cat-companion';
 import { DB_VERSION } from '../lib/db';
 import { MomentsIcon } from './Icons';
 import { ThemeToggle } from './ThemeToggle';
+import { StickerSettings } from './StickerSettings';
 import { platform } from '../lib/platform/env';
 import {
   loadNativeMovingPhotos,
@@ -942,6 +943,8 @@ export function SettingsView({
         </div>
       </section>
 
+      <StickerSettings />
+
       <section className="zone" id="settings-backup">
         <div className="zone-head">
           <span className="zone-name">数据</span>
@@ -1008,7 +1011,7 @@ export function SettingsView({
             </p>
           ) : null}
           <p className="settings-hint">
-            备份包含日程、纪念日、随感、记录（含记录里的照片），以及主题、背景图、专注记录、乐谱、打地鼠、小猫和提醒偏好。
+            备份包含日程、纪念日、随感、记录（含记录里的照片）、自定义贴纸和贴纸摆放，以及主题、背景图、专注记录、乐谱、打地鼠、小猫和提醒偏好。
             按年份分成多个文件，恢复时一次勾选全部。超过 30 天没完整导出时，这里会提醒你
             {reminderNative ? '；开启通知后，当天还会收到一条系统提醒' : ''}。
           </p>

@@ -1,0 +1,711 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { ChangeEvent, PointerEvent as ReactPointerEvent } from 'react';
+import { createPortal } from 'react-dom';
+import { useDialogFocus } from '../hooks/useDialogFocus';
+import { fileToPhoto } from '../lib/photo';
+import { newImageStickerId } from '../lib/sticker-store';
+import type { CustomImageSticker } from '../lib/stickers';
+
+interface Props {
+  onClose: () => void;
+  onSaved: (sticker: CustomImageSticker) => Promise<void> | void;
+}
+
+type MakerTool = 'lasso' | 'wand' | 'erase' | 'restore';
+
+interface Point {
+  x: number;
+  y: number;
+}
+
+interface CanvasSize {
+  width: number;
+  height: number;
+}
+
+interface Bounds {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+const EDIT_MAX_EDGE = 720;
+const DIE_CUT_RADIUS = 6;
+const SAVE_MAX_EDGE = 512;
+
+const TOOL_HINTS: Record<MakerTool, string> = {
+  lasso: '沿着想留下的人像 / 风景轮廓画一圈并松手，圈内会变成贴纸；再换橡皮修边。',
+  wand: '点一下要抠掉的背景，相连的相近颜色会一起消失；容差越大去掉得越多。',
+  erase: '在预览上涂抹，擦掉不要的部分。',
+  restore: '在预览上涂抹，把擦掉的部分补回来。',
+};
+
+function loadImage(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error('这张照片无法读取，换一张试试'));
+    image.src = url;
+  });
+}
+
+function smoothPath(points: readonly Point[], close: boolean): Path2D {
+  const path = new Path2D();
+  if (points.length === 0) return path;
+  if (points.length === 1) {
+    path.arc(points[0].x, points[0].y, 1.5, 0, Math.PI * 2);
+    return path;
+  }
+  if (points.length === 2 && !close) {
+    path.moveTo(points[0].x, points[0].y);
+    path.lineTo(points[1].x, points[1].y);
+    return path;
+  }
+  const mid = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  if (close) {
+    const first = mid(points[points.length - 1], points[0]);
+    path.moveTo(first.x, first.y);
+    for (let index = 0; index < points.length; index += 1) {
+      const current = points[index];
+      const next = points[(index + 1) % points.length];
+      const end = mid(current, next);
+      path.quadraticCurveTo(current.x, current.y, end.x, end.y);
+    }
+    path.closePath();
+    return path;
+  }
+  path.moveTo(points[0].x, points[0].y);
+  for (let index = 1; index < points.length - 1; index += 1) {
+    const current = points[index];
+    const next = points[index + 1];
+    const end = mid(current, next);
+    path.quadraticCurveTo(current.x, current.y, end.x, end.y);
+  }
+  const last = points[points.length - 1];
+  path.lineTo(last.x, last.y);
+  return path;
+}
+
+/** 把遮罩里的剪影往四周扩一圈暖白剪纸边，再叠上抠好的照片，得到透明底贴纸 */
+function composeSticker(
+  work: HTMLCanvasElement,
+  mask: HTMLCanvasElement,
+  radius: number,
+): HTMLCanvasElement {
+  const width = work.width;
+  const height = work.height;
+
+  const cut = document.createElement('canvas');
+  cut.width = width;
+  cut.height = height;
+  const cutCtx = cut.getContext('2d');
+  if (cutCtx) {
+    cutCtx.drawImage(work, 0, 0);
+    cutCtx.globalCompositeOperation = 'destination-in';
+    cutCtx.drawImage(mask, 0, 0);
+  }
+
+  const silhouette = document.createElement('canvas');
+  silhouette.width = width;
+  silhouette.height = height;
+  const silCtx = silhouette.getContext('2d');
+  if (silCtx) {
+    silCtx.drawImage(mask, 0, 0);
+    silCtx.globalCompositeOperation = 'source-in';
+    silCtx.fillStyle = '#fffdf6';
+    silCtx.fillRect(0, 0, width, height);
+  }
+
+  const out = document.createElement('canvas');
+  out.width = width;
+  out.height = height;
+  const ctx = out.getContext('2d');
+  if (!ctx) return out;
+  const steps = 20;
+  for (let index = 0; index < steps; index += 1) {
+    const angle = (index / steps) * Math.PI * 2;
+    ctx.drawImage(silhouette, Math.cos(angle) * radius, Math.sin(angle) * radius);
+  }
+  ctx.drawImage(silhouette, 0, 0);
+  ctx.drawImage(cut, 0, 0);
+  return out;
+}
+
+function maskBounds(mask: HTMLCanvasElement): Bounds | null {
+  const ctx = mask.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+  const { width, height } = mask;
+  const data = ctx.getImageData(0, 0, width, height).data;
+  let left = width;
+  let top = height;
+  let right = -1;
+  let bottom = -1;
+  for (let y = 0; y < height; y += 1) {
+    const row = y * width * 4;
+    for (let x = 0; x < width; x += 1) {
+      if (data[row + x * 4 + 3] > 16) {
+        if (x < left) left = x;
+        if (x > right) right = x;
+        if (y < top) top = y;
+        if (y > bottom) bottom = y;
+      }
+    }
+  }
+  if (right < 0 || bottom < 0) return null;
+  return { left, top, right, bottom };
+}
+
+export function StickerMaker({ onClose, onSaved }: Props) {
+  const [source, setSource] = useState<string | null>(null);
+  const [workSize, setWorkSize] = useState<CanvasSize | null>(null);
+  const [tool, setTool] = useState<MakerTool>('lasso');
+  const [brush, setBrush] = useState(34);
+  const [tolerance, setTolerance] = useState(46);
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const sheetRef = useRef<HTMLElement | null>(null);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+  const previewRef = useRef<HTMLCanvasElement | null>(null);
+  const workRef = useRef<HTMLCanvasElement | null>(null);
+  const maskRef = useRef<HTMLCanvasElement | null>(null);
+  const composedRef = useRef<HTMLCanvasElement | null>(null);
+  const lassoRef = useRef<Point[]>([]);
+  const drawingRef = useRef<null | 'lasso' | 'brush'>(null);
+  const lastPointRef = useRef<Point | null>(null);
+  const frameRef = useRef(0);
+
+  useDialogFocus(sheetRef);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !saving) onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [onClose, saving]);
+
+  useEffect(
+    () => () => {
+      window.cancelAnimationFrame(frameRef.current);
+    },
+    [],
+  );
+
+  async function handleFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setBusy(true);
+    setError(null);
+    setWorkSize(null);
+    composedRef.current = null;
+    try {
+      const dataUrl = await fileToPhoto(file, { maxEdge: EDIT_MAX_EDGE, quality: 0.92 });
+      const image = await loadImage(dataUrl);
+      const scale = Math.min(1, EDIT_MAX_EDGE / Math.max(image.naturalWidth || image.width, image.naturalHeight || image.height));
+      const width = Math.max(1, Math.round((image.naturalWidth || image.width) * scale));
+      const height = Math.max(1, Math.round((image.naturalHeight || image.height) * scale));
+      const work = document.createElement('canvas');
+      work.width = width;
+      work.height = height;
+      const workCtx = work.getContext('2d');
+      if (!workCtx) throw new Error('当前浏览器无法处理照片');
+      workCtx.drawImage(image, 0, 0, width, height);
+      const mask = document.createElement('canvas');
+      mask.width = width;
+      mask.height = height;
+      const maskCtx = mask.getContext('2d');
+      if (!maskCtx) throw new Error('当前浏览器无法处理照片');
+      maskCtx.fillStyle = '#ffffff';
+      maskCtx.fillRect(0, 0, width, height);
+      workRef.current = work;
+      maskRef.current = mask;
+      setTool('lasso');
+      setSource(dataUrl);
+      setWorkSize({ width, height });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '读取照片失败，换一张试试');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function renderPreview(lasso?: readonly Point[]) {
+    const preview = previewRef.current;
+    const composed = composedRef.current;
+    if (!preview || !composed) return;
+    const ctx = preview.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, preview.width, preview.height);
+    ctx.drawImage(composed, 0, 0);
+    if (lasso && lasso.length > 1) {
+      const path = smoothPath(lasso, false);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(43, 41, 39, 0.86)';
+      ctx.lineWidth = 2.4;
+      ctx.setLineDash([7, 5]);
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.stroke(path);
+      ctx.fillStyle = 'rgba(255, 224, 122, 0.22)';
+      ctx.fill(path);
+      ctx.restore();
+    }
+  }
+
+  function refreshComposite() {
+    const work = workRef.current;
+    const mask = maskRef.current;
+    if (!work || !mask) return;
+    composedRef.current = composeSticker(work, mask, DIE_CUT_RADIUS);
+    renderPreview();
+  }
+
+  function scheduleBrushComposite() {
+    if (frameRef.current) return;
+    frameRef.current = window.requestAnimationFrame(() => {
+      frameRef.current = 0;
+      refreshComposite();
+    });
+  }
+
+  useLayoutEffect(() => {
+    if (!workSize) return;
+    refreshComposite();
+  }, [workSize]);
+
+  function pointFromEvent(event: ReactPointerEvent<HTMLCanvasElement>): Point | null {
+    const canvas = previewRef.current;
+    if (!canvas || !workSize) return null;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    return {
+      x: ((event.clientX - rect.left) / rect.width) * workSize.width,
+      y: ((event.clientY - rect.top) / rect.height) * workSize.height,
+    };
+  }
+
+  function runMagicWand(point: Point) {
+    const work = workRef.current;
+    const mask = maskRef.current;
+    if (!work || !mask) return;
+    const workCtx = work.getContext('2d', { willReadFrequently: true });
+    const maskCtx = mask.getContext('2d', { willReadFrequently: true });
+    if (!workCtx || !maskCtx) return;
+    const width = work.width;
+    const height = work.height;
+    const sx = Math.min(width - 1, Math.max(0, Math.round(point.x)));
+    const sy = Math.min(height - 1, Math.max(0, Math.round(point.y)));
+    const image = workCtx.getImageData(0, 0, width, height).data;
+    const maskImage = maskCtx.getImageData(0, 0, width, height);
+    const data = maskImage.data;
+    const seedIndex = (sy * width + sx) * 4;
+    if (data[seedIndex + 3] <= 8) return;
+    const seedR = image[seedIndex];
+    const seedG = image[seedIndex + 1];
+    const seedB = image[seedIndex + 2];
+    const threshold = tolerance * tolerance;
+    const visited = new Uint8Array(width * height);
+    const queue = new Int32Array(width * height);
+    let head = 0;
+    let tail = 0;
+    const start = sy * width + sx;
+    queue[tail] = start;
+    tail += 1;
+    visited[start] = 1;
+
+    while (head < tail) {
+      const index = queue[head];
+      head += 1;
+      const x = index % width;
+      const y = (index - x) / width;
+      const offset = index * 4;
+      data[offset + 3] = 0;
+
+      const tryPush = (nx: number, ny: number) => {
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height) return;
+        const next = ny * width + nx;
+        if (visited[next]) return;
+        const nextOffset = next * 4;
+        if (data[nextOffset + 3] <= 8) return;
+        const dr = image[nextOffset] - seedR;
+        const dg = image[nextOffset + 1] - seedG;
+        const db = image[nextOffset + 2] - seedB;
+        if (dr * dr + dg * dg + db * db > threshold) return;
+        visited[next] = 1;
+        queue[tail] = next;
+        tail += 1;
+      };
+
+      if (x > 0) tryPush(x - 1, y);
+      if (x + 1 < width) tryPush(x + 1, y);
+      if (y > 0) tryPush(x, y - 1);
+      if (y + 1 < height) tryPush(x, y + 1);
+    }
+
+    maskCtx.putImageData(maskImage, 0, 0);
+    refreshComposite();
+  }
+
+  function drawBrush(from: Point, to: Point, erase: boolean) {
+    const mask = maskRef.current;
+    if (!mask) return;
+    const ctx = mask.getContext('2d');
+    if (!ctx) return;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = brush;
+    if (erase) {
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.strokeStyle = '#000000';
+      ctx.fillStyle = '#000000';
+    } else {
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.strokeStyle = '#ffffff';
+      ctx.fillStyle = '#ffffff';
+    }
+    ctx.beginPath();
+    ctx.moveTo(from.x, from.y);
+    ctx.lineTo(to.x, to.y);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(to.x, to.y, brush / 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function handlePointerDown(event: ReactPointerEvent<HTMLCanvasElement>) {
+    if (!workSize || busy) return;
+    const point = pointFromEvent(event);
+    if (!point) return;
+    event.preventDefault();
+    if (tool === 'wand') {
+      runMagicWand(point);
+      return;
+    }
+    event.currentTarget.setPointerCapture(event.pointerId);
+    if (tool === 'lasso') {
+      drawingRef.current = 'lasso';
+      lassoRef.current = [point];
+      renderPreview(lassoRef.current);
+      return;
+    }
+    drawingRef.current = 'brush';
+    lastPointRef.current = point;
+    drawBrush(point, point, tool === 'erase');
+    scheduleBrushComposite();
+  }
+
+  function handlePointerMove(event: ReactPointerEvent<HTMLCanvasElement>) {
+    const mode = drawingRef.current;
+    if (!mode) return;
+    const point = pointFromEvent(event);
+    if (!point) return;
+    event.preventDefault();
+    if (mode === 'lasso') {
+      const points = lassoRef.current;
+      const last = points[points.length - 1];
+      if (!last || Math.hypot(point.x - last.x, point.y - last.y) >= 2.5) {
+        points.push(point);
+        renderPreview(points);
+      }
+      return;
+    }
+    if (mode === 'brush') {
+      const from = lastPointRef.current ?? point;
+      drawBrush(from, point, tool === 'erase');
+      lastPointRef.current = point;
+      scheduleBrushComposite();
+    }
+  }
+
+  function handlePointerUp(event: ReactPointerEvent<HTMLCanvasElement>) {
+    const mode = drawingRef.current;
+    if (!mode) return;
+    drawingRef.current = null;
+    lastPointRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    if (mode === 'lasso') {
+      const points = lassoRef.current;
+      lassoRef.current = [];
+      if (points.length >= 3) {
+        const mask = maskRef.current;
+        const ctx = mask?.getContext('2d');
+        if (mask && ctx) {
+          ctx.clearRect(0, 0, mask.width, mask.height);
+          ctx.fillStyle = '#ffffff';
+          ctx.fill(smoothPath(points, true));
+          refreshComposite();
+        } else {
+          renderPreview();
+        }
+      } else {
+        renderPreview();
+      }
+    } else {
+      refreshComposite();
+    }
+  }
+
+  function resetMask() {
+    const mask = maskRef.current;
+    if (!mask) return;
+    const ctx = mask.getContext('2d');
+    if (!ctx) return;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.clearRect(0, 0, mask.width, mask.height);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, mask.width, mask.height);
+    refreshComposite();
+    setError(null);
+  }
+
+  function pickAnother() {
+    setSource(null);
+    setWorkSize(null);
+    composedRef.current = null;
+    workRef.current = null;
+    maskRef.current = null;
+    setError(null);
+    setName('');
+    fileRef.current?.click();
+  }
+
+  async function handleSave() {
+    const composed = composedRef.current;
+    const mask = maskRef.current;
+    if (!composed || !mask || !workSize) return;
+    const bounds = maskBounds(mask);
+    if (!bounds) {
+      setError('还没有留下内容：先用套索圈出人像 / 风景，或重置后再试');
+      return;
+    }
+    const margin = DIE_CUT_RADIUS + 3;
+    const left = Math.max(0, bounds.left - margin);
+    const top = Math.max(0, bounds.top - margin);
+    const right = Math.min(workSize.width - 1, bounds.right + margin);
+    const bottom = Math.min(workSize.height - 1, bounds.bottom + margin);
+    const cropWidth = Math.max(1, right - left + 1);
+    const cropHeight = Math.max(1, bottom - top + 1);
+    const ratio = Math.min(1, SAVE_MAX_EDGE / Math.max(cropWidth, cropHeight));
+    const outWidth = Math.max(1, Math.round(cropWidth * ratio));
+    const outHeight = Math.max(1, Math.round(cropHeight * ratio));
+    const output = document.createElement('canvas');
+    output.width = outWidth;
+    output.height = outHeight;
+    const ctx = output.getContext('2d');
+    if (!ctx) {
+      setError('当前浏览器无法导出贴纸');
+      return;
+    }
+    ctx.drawImage(composed, left, top, cropWidth, cropHeight, 0, 0, outWidth, outHeight);
+    const src = output.toDataURL('image/png');
+    const now = Date.now();
+    const sticker: CustomImageSticker = {
+      id: newImageStickerId(),
+      kind: 'image',
+      name: name.trim().slice(0, 24) || '照片贴纸',
+      src,
+      width: outWidth,
+      height: outHeight,
+      createdAt: now,
+      updatedAt: now,
+    };
+    setSaving(true);
+    try {
+      await onSaved(sticker);
+    } catch (e) {
+      setSaving(false);
+      setError(e instanceof Error ? e.message : '保存贴纸失败，请重试');
+    }
+  }
+
+  return createPortal(
+    <>
+      <div className="backdrop" onClick={saving ? undefined : onClose} />
+      <section
+        ref={sheetRef}
+        className="sheet sticker-maker"
+        role="dialog"
+        aria-modal="true"
+        aria-label="制作照片贴纸"
+      >
+        <div className="sheet-head">
+          <span className="sheet-title">制作照片贴纸</span>
+          <div className="sheet-head-actions">
+            <button
+              type="button"
+              className="sheet-close"
+              disabled={saving}
+              onClick={onClose}
+              aria-label="关闭"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+
+        <div className="sheet-body sticker-maker-body">
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/*"
+            hidden
+            onChange={handleFile}
+          />
+
+          {!source ? (
+            <div className="sticker-maker-intro">
+              <button
+                type="button"
+                className="photo-pick sticker-maker-pick"
+                disabled={busy}
+                onClick={() => fileRef.current?.click()}
+              >
+                <span className="sticker-maker-pick-icon" aria-hidden="true">✂</span>
+                <span>{busy ? '正在读取照片…' : '从相册选一张照片'}</span>
+              </button>
+              <p className="settings-hint">
+                把照片里的人像或风景抠成透明底贴纸：用套索圈出轮廓，或用魔棒点掉背景；
+                照片只在本机处理，不会上传。
+              </p>
+            </div>
+          ) : (
+            <>
+              <div className="sticker-maker-stage">
+                {workSize ? (
+                  <canvas
+                    ref={previewRef}
+                    className="sticker-maker-canvas"
+                    width={workSize.width}
+                    height={workSize.height}
+                    aria-label="贴纸抠图预览"
+                    onPointerDown={handlePointerDown}
+                    onPointerMove={handlePointerMove}
+                    onPointerUp={handlePointerUp}
+                    onPointerCancel={handlePointerUp}
+                  />
+                ) : (
+                  <div className="sticker-maker-loading">{busy ? '正在读取照片…' : '准备中…'}</div>
+                )}
+              </div>
+
+              <div className="sticker-maker-tools" role="group" aria-label="抠图工具">
+                {(
+                  [
+                    ['lasso', '套索'],
+                    ['wand', '魔棒去背景'],
+                    ['erase', '橡皮擦'],
+                    ['restore', '补回'],
+                  ] as Array<[MakerTool, string]>
+                ).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    className="chip chip-compact"
+                    aria-pressed={tool === value}
+                    disabled={busy}
+                    onClick={() => setTool(value)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {tool === 'wand' ? (
+                <label className="sticker-maker-slider">
+                  <span>颜色容差 {tolerance}</span>
+                  <input
+                    type="range"
+                    min={8}
+                    max={120}
+                    step={2}
+                    value={tolerance}
+                    onChange={(event) => setTolerance(Number(event.target.value))}
+                  />
+                </label>
+              ) : null}
+              {tool === 'erase' || tool === 'restore' ? (
+                <label className="sticker-maker-slider">
+                  <span>笔刷大小 {brush}px</span>
+                  <input
+                    type="range"
+                    min={10}
+                    max={90}
+                    step={2}
+                    value={brush}
+                    onChange={(event) => setBrush(Number(event.target.value))}
+                  />
+                </label>
+              ) : null}
+
+              <p className="settings-hint sticker-maker-hint">{TOOL_HINTS[tool]}</p>
+
+              <div className="sticker-maker-row">
+                <button type="button" className="chip" onClick={resetMask}>
+                  重置选区
+                </button>
+                <button type="button" className="chip" onClick={pickAnother}>
+                  换一张照片
+                </button>
+              </div>
+
+              <div className="field">
+                <label className="field-label" htmlFor="sticker-maker-name">
+                  贴纸名称
+                </label>
+                <input
+                  id="sticker-maker-name"
+                  type="text"
+                  className="text-input"
+                  maxLength={24}
+                  placeholder="给贴纸起个名字（选填）"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                />
+              </div>
+            </>
+          )}
+
+          {error ? (
+            <p className="err" role="alert">
+              {error}
+            </p>
+          ) : null}
+        </div>
+
+        <div className="save-bar">
+          <div className="preview">
+            {readyLabel(workSize)}
+          </div>
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={!workSize || busy || saving}
+            onClick={handleSave}
+          >
+            {saving ? '保存中…' : '保存到贴纸库'}
+          </button>
+        </div>
+      </section>
+    </>,
+    document.body,
+  );
+}
+
+function readyLabel(size: CanvasSize | null): string {
+  if (!size) return '选择照片后预览';
+  return '透明底 PNG · 自动加暖白贴纸边';
+}

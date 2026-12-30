@@ -86,6 +86,7 @@ import {
   readBackupSettings,
   restoreBackupState,
 } from './lib/backup-state';
+import { readStickerBackupState, restoreStickerBackupState } from './lib/sticker-store';
 import { useLayoutMode } from './lib/layout';
 import {
   dailyCompletionCounts,
@@ -1072,12 +1073,13 @@ export default function App() {
   async function exportBackup() {
     try {
       const local = await collectLocal();
+      const stickers = await readStickerBackupState();
       const chunks = splitBackup({
         ...local,
         deviceId: await getDeviceId(),
         deviceName: getDeviceName(),
         settings: readBackupSettings(),
-        extras: readBackupExtras(),
+        extras: { ...readBackupExtras(), stickers },
       });
       const totalSize = chunks.reduce((sum, chunk) => sum + chunk.size, 0);
 
@@ -1200,6 +1202,13 @@ export default function App() {
     try {
       const preview = await applyRestore(sheet.payload, sheet.plan);
       const stateWarnings = restoreBackupState(sheet.payload.settings, sheet.payload.extras);
+      if (sheet.payload.extras?.stickers !== undefined) {
+        try {
+          await restoreStickerBackupState(sheet.payload.extras.stickers);
+        } catch {
+          stateWarnings.push('随感贴纸恢复失败');
+        }
+      }
       const refreshed = await syncAllFromStorage();
       const total = preview.total;
       const changed = total.inserted + total.updated + total.removed;
@@ -1259,6 +1268,13 @@ export default function App() {
         setRestoreProgress({ done, total: files.length });
       });
       const stateWarnings = restoreBackupState(summary.settings, summary.extras);
+      if (summary.extras?.stickers !== undefined) {
+        try {
+          await restoreStickerBackupState(summary.extras.stickers);
+        } catch {
+          stateWarnings.push('随感贴纸恢复失败');
+        }
+      }
       const refreshed = await syncAllFromStorage();
       const total = summary.preview.total;
       const changed = total.inserted + total.updated + total.removed;
@@ -1464,6 +1480,12 @@ export default function App() {
               wide={layout !== 'compact'}
               onOpen={(m) => openSheet({ kind: 'moment', initial: m })}
               onNew={openNew}
+              onManageStickers={() => {
+                changeView('settings');
+                window.setTimeout(() => {
+                  document.getElementById('settings-stickers')?.scrollIntoView({ block: 'start' });
+                }, 160);
+              }}
             />
           ) : null}
           {view === 'records' ? (

@@ -6,7 +6,6 @@ import { newId } from '../lib/id';
 import { MAX_MOMENT_PHOTOS, momentPhotos } from '../lib/moments';
 import { fileToPhoto } from '../lib/photo';
 import { photoSaveName } from '../lib/photo-save';
-import { CoverCropper } from './CoverCropper';
 import { MomentsIcon } from './Icons';
 import { PhotoViewer } from './PhotoViewer';
 import type { Moment } from '../types';
@@ -23,9 +22,6 @@ export function MomentSheet({ initial, onClose, onSaved, onDelete }: Props) {
   const [mode, setMode] = useState<'view' | 'edit'>(() => (initial ? 'view' : 'edit'));
   const [photos, setPhotos] = useState<string[]>(() => (initial ? momentPhotos(initial) : []));
   const [note, setNote] = useState(initial?.note ?? '');
-  const [cover, setCover] = useState<string | null>(() => initial?.cover ?? null);
-  /** 正在裁剪的封面源图（固定用第一张照片） */
-  const [coverCropSrc, setCoverCropSrc] = useState<string | null>(null);
   const [processing, setProcessing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -88,39 +84,22 @@ export function MomentSheet({ initial, onClose, onSaved, onDelete }: Props) {
 
   function removePhoto(index: number) {
     setPhotos((prev) => prev.filter((_, i) => i !== index));
-    if (index === 0) {
-      setCover(null);
-    }
     setError(null);
   }
 
-  function startCoverCrop() {
-    const photo = photos[0];
-    if (!photo) {
-      setError('先添加照片，再裁剪封面');
-      return;
-    }
-    setCoverCropSrc(photo);
-  }
-
-  function handleCoverCropped(dataUrl: string) {
-    setCover(dataUrl);
-    setCoverCropSrc(null);
-  }
-
   async function handleSave() {
-    if (photos.length === 0) {
-      setError('先选一张照片');
-      photoButtonRef.current?.focus();
+    const trimmedNote = note.trim();
+    if (photos.length === 0 && trimmedNote.length === 0) {
+      setError('写一句文字或选一张照片');
+      noteRef.current?.focus();
       return;
     }
     const now = Date.now();
     const moment: Moment = {
       id: initial?.id ?? newId(),
-      photo: photos[0],
+      photo: photos[0] ?? '',
       photos,
-      note: note.trim(),
-      cover: cover && cover.length > 0 ? cover : null,
+      note: trimmedNote,
       createdAt: initial?.createdAt ?? now,
       deletedAt: initial?.deletedAt ?? null,
       updatedAt: now,
@@ -185,39 +164,44 @@ export function MomentSheet({ initial, onClose, onSaved, onDelete }: Props) {
           </div>
 
           <div className="sheet-body moment-view-body">
-            <div className="moment-view-stage">
-              <span className="moment-view-tape" aria-hidden="true" />
-              <button
-                type="button"
-                className="moment-view-photo"
-                onClick={() => setZoom(0)}
-                aria-label="放大看这张照片"
-              >
-                {photos[0] ? (
+            {photos.length > 0 ? (
+              <div className="moment-view-stage">
+                <span className="moment-view-tape" aria-hidden="true" />
+                <button
+                  type="button"
+                  className="moment-view-photo"
+                  onClick={() => setZoom(0)}
+                  aria-label="放大看这张照片"
+                >
                   <img src={photos[0]} alt="" />
-                ) : (
-                  <MomentsIcon className="moment-photo-fallback" />
-                )}
-              </button>
-              {photos.length > 1 ? (
-                <div className="moment-view-thumbs">
-                  {photos.slice(1).map((photo, index) => (
-                    <button
-                      key={`${index}-${photo.slice(-16)}`}
-                      type="button"
-                      className="moment-view-thumb"
-                      onClick={() => setZoom(index + 1)}
-                      aria-label={`放大看第 ${index + 2} 张照片`}
-                    >
-                      <img src={photo} alt="" loading="lazy" decoding="async" />
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-            </div>
+                </button>
+                {photos.length > 1 ? (
+                  <div className="moment-view-thumbs">
+                    {photos.slice(1).map((photo, index) => (
+                      <button
+                        key={`${index}-${photo.slice(-16)}`}
+                        type="button"
+                        className="moment-view-thumb"
+                        onClick={() => setZoom(index + 1)}
+                        aria-label={`放大看第 ${index + 2} 张照片`}
+                      >
+                        <img src={photo} alt="" loading="lazy" decoding="async" />
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
 
             {note.trim() ? (
-              <p className="moment-view-note">{note}</p>
+              photos.length === 0 ? (
+                <div className="moment-view-paper">
+                  <span className="moment-view-paper-tape" aria-hidden="true" />
+                  <p className="moment-view-note">{note}</p>
+                </div>
+              ) : (
+                <p className="moment-view-note">{note}</p>
+              )
             ) : (
               <p className="moment-view-note is-empty">这一篇只留了照片。</p>
             )}
@@ -227,7 +211,7 @@ export function MomentSheet({ initial, onClose, onSaved, onDelete }: Props) {
 
           <div className="save-bar moment-view-bar">
             <div className="preview">
-              {photos.length} 张照片 · {dateText}
+              {photos.length > 0 ? `${photos.length} 张照片` : '纯文字'} · {dateText}
             </div>
             <button
               ref={editButtonRef}
@@ -353,56 +337,20 @@ export function MomentSheet({ initial, onClose, onSaved, onDelete }: Props) {
               </p>
             ) : null}
             <p className="hint">
-              一篇最多 {MAX_MOMENT_PHOTOS} 张；照片会压缩后保存在本机，不会上传。
+              一篇最多 {MAX_MOMENT_PHOTOS} 张，每张会单独贴在照片墙上；不选照片也可以只写文字。
+              照片会压缩后保存在本机，不会上传。
             </p>
           </section>
 
           <section className="sheet-section">
             <h2 className="sec-head">
               <span className="sec-num">02</span>
-              <span className="sec-name">封面</span>
-              <span className="sec-note">{cover ? '已自定义裁剪' : '默认用第 1 张'}</span>
-            </h2>
-
-            {photos.length > 0 ? (
-              <div className="moment-cover-row">
-                <button
-                  type="button"
-                  className="cover-option moment-cover-current"
-                  aria-label="裁剪封面"
-                  onClick={startCoverCrop}
-                >
-                  <img src={cover && cover.length > 0 ? cover : photos[0]} alt="" />
-                </button>
-                <div className="moment-cover-side">
-                  <div className="chips">
-                    <button type="button" className="chip" onClick={startCoverCrop}>
-                      裁剪封面
-                    </button>
-                    {cover ? (
-                      <button type="button" className="chip" onClick={() => setCover(null)}>
-                        恢复默认
-                      </button>
-                    ) : null}
-                  </div>
-                  <p className="hint">
-                    默认用第 1 张照片做封面，裁成方形后随感墙会用这一张。
-                  </p>
-                </div>
-              </div>
-            ) : (
-              <p className="hint">先从上面添加照片，再裁剪封面。</p>
-            )}
-          </section>
-
-          <section className="sheet-section">
-            <h2 className="sec-head">
-              <span className="sec-num">03</span>
-              <span className="sec-name">感受</span>
+              <span className="sec-name">文字</span>
+              <span className="sec-note">{note.trim() ? `${Array.from(note.trim()).length} 字` : '可只写文字'}</span>
             </h2>
             <div className="field">
               <label className="field-label" htmlFor="moment-note">
-                想说的话（选填）
+                想说的话（选了照片可留空）
               </label>
               <textarea
                 ref={noteRef}
@@ -448,14 +396,6 @@ export function MomentSheet({ initial, onClose, onSaved, onDelete }: Props) {
           src={photos[zoom]}
           name={photoSaveName(initial?.createdAt ?? Date.now(), zoom, photos[zoom])}
           onClose={() => setZoom(null)}
-        />
-      ) : null}
-
-      {coverCropSrc ? (
-        <CoverCropper
-          src={coverCropSrc}
-          onPick={handleCoverCropped}
-          onCancel={() => setCoverCropSrc(null)}
         />
       ) : null}
     </>
