@@ -87,6 +87,7 @@ import {
   restoreBackupState,
 } from './lib/backup-state';
 import { readStickerBackupState, restoreStickerBackupState } from './lib/sticker-store';
+import { readPhotoLayoutBackup, restorePhotoLayoutBackup } from './lib/photo-layout-store';
 import { useLayoutMode } from './lib/layout';
 import {
   dailyCompletionCounts,
@@ -1074,12 +1075,13 @@ export default function App() {
     try {
       const local = await collectLocal();
       const stickers = await readStickerBackupState();
+      const photoLayout = await readPhotoLayoutBackup();
       const chunks = splitBackup({
         ...local,
         deviceId: await getDeviceId(),
         deviceName: getDeviceName(),
         settings: readBackupSettings(),
-        extras: { ...readBackupExtras(), stickers },
+        extras: { ...readBackupExtras(), stickers, photoLayout },
       });
       const totalSize = chunks.reduce((sum, chunk) => sum + chunk.size, 0);
 
@@ -1209,6 +1211,13 @@ export default function App() {
           stateWarnings.push('随感贴纸恢复失败');
         }
       }
+      if (sheet.payload.extras?.photoLayout !== undefined) {
+        try {
+          await restorePhotoLayoutBackup(sheet.payload.extras.photoLayout);
+        } catch {
+          stateWarnings.push('随感照片摆位恢复失败');
+        }
+      }
       const refreshed = await syncAllFromStorage();
       const total = preview.total;
       const changed = total.inserted + total.updated + total.removed;
@@ -1273,6 +1282,13 @@ export default function App() {
           await restoreStickerBackupState(summary.extras.stickers);
         } catch {
           stateWarnings.push('随感贴纸恢复失败');
+        }
+      }
+      if (summary.extras?.photoLayout !== undefined) {
+        try {
+          await restorePhotoLayoutBackup(summary.extras.photoLayout);
+        } catch {
+          stateWarnings.push('随感照片摆位恢复失败');
         }
       }
       const refreshed = await syncAllFromStorage();

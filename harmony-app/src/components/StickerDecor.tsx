@@ -30,6 +30,9 @@ interface Props {
   layoutKey: string;
   filtering: boolean;
   decorating: boolean;
+  /** 是否有手动挪过位置的照片，用来显示「复位照片」 */
+  hasCustomPhotoLayout?: boolean;
+  onResetPhotoLayout?: () => void;
   onExitDecorating: () => void;
   onManageStickers: () => void;
 }
@@ -157,6 +160,8 @@ export function StickerDecor({
   layoutKey,
   filtering,
   decorating,
+  hasCustomPhotoLayout = false,
+  onResetPhotoLayout,
   onExitDecorating,
   onManageStickers,
 }: Props) {
@@ -746,6 +751,18 @@ export function StickerDecor({
               <span className="sticker-tray-count">{placed.length} 张</span>
             </div>
             <div className="sticker-tray-head-actions">
+              {hasCustomPhotoLayout && onResetPhotoLayout ? (
+                <button
+                  type="button"
+                  className="chip chip-compact"
+                  onClick={() => {
+                    onResetPhotoLayout();
+                    showTrayNote('照片已恢复默认排布');
+                  }}
+                >
+                  复位照片
+                </button>
+              ) : null}
               <button type="button" className="chip chip-compact" onClick={onManageStickers}>
                 管理贴纸
               </button>
@@ -799,7 +816,8 @@ export function StickerDecor({
             )}
           </div>
           <p className="sticker-tray-hint">
-            {trayNote ?? '点一张贴到画面上，拖动摆放；双指可缩放旋转，点中贴纸可微调。'}
+            {trayNote ??
+              '长按画面空白处可随时唤出这里；点一张贴到画面上，拖动摆放；双指可缩放旋转，点中贴纸可微调。'}
           </p>
         </div>,
         document.body,

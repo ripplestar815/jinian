@@ -5,8 +5,8 @@
  * - 纯文字随感是一张纸片卡，不占照片位；
  * - 单图随感仍以宽松的主图 / 小图行错落排布；
  * - 同一天的随感共用同一种图钉颜色，日期按本地自然日计算；
- * - 棉线不再按日期相连，而是按版面从上到下找最近的瓦片，形成纵向的垂线 / 分枝。
- * 所有尺寸、比例、倾斜、图钉和连线都由随感或瓦片 id 决定，刷新 / 搜索后不重排。
+ * - 不绘制连线；手动拖动过的瓦片在默认排布基础上保留偏移，彼此可自然覆盖。
+ * 所有尺寸、比例、倾斜和图钉都由随感或瓦片 id 决定，刷新 / 搜索后不重排。
  */
 
 export type MomentWallSize = 'small' | 'hero';
@@ -76,23 +76,6 @@ export interface MomentWallBlock<T extends MomentWallMoment = MomentWallMoment> 
 
 export interface MomentWallOptions {
   wide?: boolean;
-}
-
-export type MomentThreadColor = 'red' | 'blue';
-
-export interface MomentThreadLink {
-  from: string;
-  to: string;
-  color: MomentThreadColor;
-}
-
-/** 用于纵向连线的瓦片几何信息（相对照片墙左上角） */
-export interface MomentThreadNode {
-  id: string;
-  left: number;
-  top: number;
-  width: number;
-  height: number;
 }
 
 function hashString(text: string): number {
@@ -633,72 +616,4 @@ export function planMomentWall<T extends MomentWallMoment>(
   // 第一块 marginTop 保证为 0
   if (blocks[0]) blocks[0].marginTop = 0;
   return blocks;
-}
-
-/**
- * 纵向编织棉线：按瓦片实际位置分出上下层，只连接相邻两层。
- * - 下层瓦片先按横向位置对应到上层附近，再按行号奇偶交替交换相邻两根，
- *   形成一左一右、有节奏的斜向交叉；其余保持直落，错落但不打结；
- * - 每个下层瓦片只接一根线；上层瓦片可以接多个下层，形成分枝；
- * - 同一行的父瓦片按左右位置交替用红 / 蓝线，交叉处形成双色编织感。
- */
-export function planMomentThreads(nodes: readonly MomentThreadNode[]): MomentThreadLink[] {
-  if (nodes.length < 2) return [];
-  const sorted = [...nodes].sort((a, b) => a.top - b.top || a.left - b.left || a.id.localeCompare(b.id));
-  const rows: MomentThreadNode[][] = [];
-  for (const item of sorted) {
-    const current = rows[rows.length - 1];
-    if (!current) {
-      rows.push([item]);
-      continue;
-    }
-    const rowTop = Math.min(...current.map((node) => node.top));
-    // 同一行会有几像素的下沉 / 倾斜，超过这个落差才归到下一层
-    if (item.top - rowTop <= 36) current.push(item);
-    else rows.push([item]);
-  }
-
-  for (const row of rows) {
-    row.sort((a, b) => a.left + a.width / 2 - (b.left + b.width / 2) || a.id.localeCompare(b.id));
-  }
-
-  const links: MomentThreadLink[] = [];
-  const seen = new Set<string>();
-  for (let rowIndex = 0; rowIndex < rows.length - 1; rowIndex += 1) {
-    const upper = rows[rowIndex];
-    const lower = rows[rowIndex + 1];
-    if (upper.length === 0 || lower.length === 0) continue;
-
-    const targets = lower.map((_, lowerIndex) => {
-      if (upper.length <= 1) return 0;
-      if (lower.length <= 1) return Math.floor(upper.length / 2);
-      const mapped = Math.round(((lowerIndex + 0.5) / lower.length) * upper.length - 0.5);
-      return Math.min(upper.length - 1, Math.max(0, mapped));
-    });
-
-    // 奇偶层交替错开一对，让交叉位置左右移动，而不是所有线都叠在同一个地方
-    const start = rowIndex % 2 === 0 ? 0 : 1;
-    for (let index = start; index + 1 < lower.length; index += 2) {
-      if (targets[index] !== targets[index + 1]) {
-        const swap = targets[index];
-        targets[index] = targets[index + 1];
-        targets[index + 1] = swap;
-      }
-    }
-
-    lower.forEach((child, lowerIndex) => {
-      const parentIndex = targets[lowerIndex];
-      const parent = upper[parentIndex];
-      if (!parent) return;
-      const key = `${parent.id}|${child.id}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      links.push({
-        from: parent.id,
-        to: child.id,
-        color: parentIndex % 2 === 0 ? 'red' : 'blue',
-      });
-    });
-  }
-  return links;
 }

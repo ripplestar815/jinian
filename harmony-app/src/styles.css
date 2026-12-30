@@ -1460,7 +1460,7 @@ details.reminder > summary::-webkit-details-marker {
 
 .moment-tile:active {
   z-index: 3;
-  transform: translate(1px, 2px) rotate(var(--tilt, 0deg));
+  transform: translate(calc(var(--drag-x, 0px) + 1px), calc(var(--drag-y, 0px) + 2px)) rotate(var(--tilt, 0deg));
 }
 
 /* ---------- 随感 ---------- */
@@ -1580,6 +1580,7 @@ details.reminder > summary::-webkit-details-marker {
   padding: 16px 13px 18px;
   border: 3px solid var(--ink);
   border-radius: 14px 12px 15px 13px / 12px 15px 13px 14px;
+  isolation: isolate;
   color: var(--ink);
   background-color: var(--cork-bg);
   background-image:
@@ -1614,69 +1615,8 @@ details.reminder > summary::-webkit-details-marker {
     var(--shadow-card);
 }
 
-.moment-threads {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-  pointer-events: none;
-  filter: drop-shadow(0.8px 1.2px 0 rgba(43, 41, 39, 0.26));
-}
-
-.moment-thread path {
-  fill: none;
-  vector-effect: non-scaling-stroke;
-}
-
-.moment-thread-shadow {
-  stroke: rgba(43, 41, 39, 0.2);
-  stroke-width: 3.9;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.moment-thread-base {
-  stroke-width: 2.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.moment-thread-fiber {
-  stroke: rgba(255, 253, 246, 0.62);
-  stroke-width: 0.9;
-  stroke-linecap: round;
-  stroke-dasharray: 1.4 3.4;
-}
-
-.moment-thread-red .moment-thread-base {
-  stroke: #b45f51;
-}
-
-.moment-thread-blue .moment-thread-base {
-  stroke: #49698f;
-}
-
-:root[data-theme='dark'] .moment-thread-shadow {
-  stroke: rgba(0, 0, 0, 0.4);
-}
-
-:root[data-theme='dark'] .moment-thread-fiber {
-  stroke: rgba(255, 253, 246, 0.45);
-}
-
-:root[data-theme='dark'] .moment-thread-red .moment-thread-base {
-  stroke: #e08a7d;
-}
-
-:root[data-theme='dark'] .moment-thread-blue .moment-thread-base {
-  stroke: #86a9d3;
-}
-
 .moment-block {
   position: relative;
-  z-index: 1;
   display: flex;
   align-items: flex-start;
   width: 100%;
@@ -1725,10 +1665,19 @@ details.reminder > summary::-webkit-details-marker {
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transform: rotate(var(--tilt, 0deg));
+  transform: translate(var(--drag-x, 0px), var(--drag-y, 0px)) rotate(var(--tilt, 0deg));
   transform-origin: var(--pin-x, 50%) 0%;
   transition: transform var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out);
   -webkit-tap-highlight-color: transparent;
+}
+
+.moment-tile.is-dragging,
+.moment-tile.is-dragging:active {
+  z-index: 95000;
+  transition: none;
+  cursor: grabbing;
+  transform: translate(var(--drag-x, 0px), var(--drag-y, 0px)) rotate(var(--tilt, 0deg));
+  box-shadow: 10px 16px 0 rgba(43, 41, 39, 0.14), 0 16px 28px rgba(35, 20, 8, 0.36);
 }
 
 .moment-tile[data-size='hero'] {
@@ -1798,7 +1747,16 @@ details.reminder > summary::-webkit-details-marker {
   background: var(--pin-color, #e58d8d);
   box-shadow: 1.5px 2px 0 rgba(43, 41, 39, 0.18);
   filter: url(#rough-sm);
-  pointer-events: none;
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.moment-tile.is-dragging .moment-pin {
+  cursor: grabbing;
 }
 
 .moment-pin::before {
@@ -7135,10 +7093,19 @@ html[data-focus-immersive='on'] .focus-slot:not(.is-stashed) {
 }
 
 
-/* ---------- 随感页面容器 / 装饰按钮 ---------- */
+/* ---------- 随感页面容器 ---------- */
 
 .moments-page {
   position: relative;
+}
+
+.moments-gesture-hint {
+  margin-top: 4px;
+  font-family: var(--font-hand);
+  font-size: 11.5px;
+  line-height: 1.6;
+  letter-spacing: 0.03em;
+  color: var(--pencil);
 }
 
 .moments-page.is-decorating {
@@ -7147,23 +7114,10 @@ html[data-focus-immersive='on'] .focus-slot:not(.is-stashed) {
   -webkit-touch-callout: none;
 }
 
-.moments-decor-toggle {
-  min-height: 32px;
-  height: 32px;
-  padding: 0 10px;
-  border-width: 1.5px;
-  background: var(--marker-pink);
-}
-
-.moments-decor-toggle[aria-pressed='true'] {
-  background: var(--marker-yellow);
-}
-
 /* ---------- 多图随感簇与纯文字纸片 ---------- */
 
 .moment-block-cluster {
   position: relative;
-  z-index: 1;
   display: flex;
   flex-direction: column;
   align-items: stretch;
