@@ -943,8 +943,6 @@ export function SettingsView({
         </div>
       </section>
 
-      <StickerSettings />
-
       <section className="zone" id="settings-backup">
         <div className="zone-head">
           <span className="zone-name">数据</span>
@@ -1430,6 +1428,8 @@ export function SettingsView({
           </p>
         </div>
       </section>
+
+      <StickerSettings />
 
       <section className="zone">
         <div className="zone-head">

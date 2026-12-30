@@ -3,7 +3,7 @@ import type { CSSProperties } from 'react';
 import { formatMD, toISO } from '../lib/date';
 import { momentPhotos } from '../lib/moments';
 import { planMomentThreads, planMomentWall } from '../lib/moment-wall';
-import type { MomentThreadLink, MomentWallBlock, MomentWallTile } from '../lib/moment-wall';
+import type { MomentThreadLink, MomentThreadNode, MomentWallBlock, MomentWallTile } from '../lib/moment-wall';
 import { useStickerLibrary } from '../hooks/useStickerLibrary';
 import { MomentsIcon } from './Icons';
 import { StickerDecor } from './StickerDecor';
@@ -84,7 +84,6 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
   );
   const searchEmptyText = `没有找到包含「${query.trim()}」的随感`;
   const blocks = useMemo(() => planMomentWall(filtered, { wide }), [filtered, wide]);
-  const threadLinks = useMemo(() => planMomentThreads(blocks), [blocks]);
   const layoutKey = useMemo(
     () =>
       `${wide ? 'w' : 'n'}:${filtering ? query.trim() : ''}:${loading ? '1' : '0'}:${blocks
@@ -96,7 +95,7 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
   useLayoutEffect(() => {
     const wall = wallRef.current;
     const svg = threadSvgRef.current;
-    if (!wall || !svg || threadLinks.length === 0) {
+    if (!wall || !svg) {
       setThreads({ width: 0, height: 0, paths: [] });
       return;
     }
@@ -109,10 +108,19 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
         return;
       }
       const anchors = new Map<string, ThreadAnchor>();
+      const nodes: MomentThreadNode[] = [];
       wall.querySelectorAll<HTMLElement>('.moment-tile[data-tile-id]').forEach((tile) => {
         const id = tile.dataset.tileId;
         const pin = tile.querySelector<HTMLElement>('.moment-pin');
         if (!id || !pin) return;
+        const tileRect = tile.getBoundingClientRect();
+        nodes.push({
+          id,
+          left: tileRect.left - board.left,
+          top: tileRect.top - board.top,
+          width: tileRect.width,
+          height: tileRect.height,
+        });
         const rect = pin.getBoundingClientRect();
         anchors.set(id, {
           x: rect.left + rect.width / 2 - board.left,
@@ -120,8 +128,9 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
           radius: Math.min(rect.width, rect.height) / 2,
         });
       });
+      const links = planMomentThreads(nodes);
       const paths: ThreadPath[] = [];
-      for (const link of threadLinks) {
+      for (const link of links) {
         const from = anchors.get(link.from);
         const to = anchors.get(link.to);
         if (!from || !to) continue;
@@ -142,7 +151,7 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
       observer?.disconnect();
       window.removeEventListener('resize', schedule);
     };
-  }, [threadLinks, blocks, wide]);
+  }, [blocks, wide]);
 
   const renderTile = (tile: MomentWallTile<Moment>) => {
     const { moment, kind, size, width, aspect, tilt, pin, pinX, drop, showCaption } = tile;

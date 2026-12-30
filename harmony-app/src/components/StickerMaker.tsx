@@ -11,7 +11,7 @@ interface Props {
   onSaved: (sticker: CustomImageSticker) => Promise<void> | void;
 }
 
-type MakerTool = 'lasso' | 'wand' | 'erase' | 'restore';
+type MakerTool = 'lasso' | 'wand' | 'erase' | 'pan';
 
 interface Point {
   x: number;
@@ -30,16 +30,38 @@ interface Bounds {
   bottom: number;
 }
 
-const EDIT_MAX_EDGE = 720;
+interface MaskSnapshot {
+  width: number;
+  height: number;
+  alpha: Uint8ClampedArray;
+}
+
+interface PanState {
+  pointerId: number;
+  startX: number;
+  startY: number;
+  startLeft: number;
+  startTop: number;
+}
+
+const EDIT_MAX_EDGE = 840;
 const DIE_CUT_RADIUS = 6;
 const SAVE_MAX_EDGE = 512;
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 4;
+const ZOOM_STEP = 0.5;
+const UNDO_LIMIT = 12;
 
 const TOOL_HINTS: Record<MakerTool, string> = {
-  lasso: '沿着想留下的人像 / 风景轮廓画一圈并松手，圈内会变成贴纸；再换橡皮修边。',
-  wand: '点一下要抠掉的背景，相连的相近颜色会一起消失；容差越大去掉得越多。',
-  erase: '在预览上涂抹，擦掉不要的部分。',
-  restore: '在预览上涂抹，把擦掉的部分补回来。',
+  lasso: '放大后用套索沿着人像 / 风景轮廓慢慢画一圈并松手，圈内会变成贴纸；画错了可以点「撤回上一步」。',
+  wand: '放大后点一下要抠掉的背景，相连的相近颜色会一起消失；容差越大去掉得越多。',
+  erase: '放大后在预览上涂抹，擦掉不要的边缘；擦多了可以撤回上一步。',
+  pan: '放大后拖动画面查看细节；换回套索或魔棒时，落点会按放大后的位置精准计算。',
 };
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
 
 function loadImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -166,15 +188,22 @@ export function StickerMaker({ onClose, onSaved }: Props) {
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [zoom, setZoom] = useState(1);
+  const [stageSize, setStageSize] = useState<CanvasSize | null>(null);
+  const [historyCount, setHistoryCount] = useState(0);
+  const [panning, setPanning] = useState(false);
 
   const sheetRef = useRef<HTMLElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const previewRef = useRef<HTMLCanvasElement | null>(null);
   const workRef = useRef<HTMLCanvasElement | null>(null);
   const maskRef = useRef<HTMLCanvasElement | null>(null);
   const composedRef = useRef<HTMLCanvasElement | null>(null);
+  const historyRef = useRef<MaskSnapshot[]>([]);
   const lassoRef = useRef<Point[]>([]);
   const drawingRef = useRef<null | 'lasso' | 'brush'>(null);
+  const panRef = useRef<PanState | null>(null);
   const lastPointRef = useRef<Point | null>(null);
   const frameRef = useRef(0);
 
@@ -200,6 +229,76 @@ export function StickerMaker({ onClose, onSaved }: Props) {
     [],
   );
 
+  useLayoutEffect(() => {
+    const stage = stageRef.current;
+    if (!stage || !workSize) {
+      setStageSize(null);
+      return;
+    }
+    const measure = () => {
+      const width = stage.clientWidth;
+      const height = stage.clientHeight;
+      if (width <= 0 || height <= 0) return;
+      setStageSize((prev) =>
+        prev && prev.width === width && prev.height === height ? prev : { width, height },
+      );
+    };
+    measure();
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    observer?.observe(stage);
+    window.addEventListener('resize', measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [workSize]);
+
+  const clearHistory = () => {
+    historyRef.current = [];
+    setHistoryCount(0);
+  };
+
+  const pushHistory = () => {
+    const mask = maskRef.current;
+    if (!mask) return;
+    const ctx = mask.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return;
+    const width = mask.width;
+    const height = mask.height;
+    const pixels = ctx.getImageData(0, 0, width, height).data;
+    const alpha = new Uint8ClampedArray(width * height);
+    for (let index = 0, offset = 3; index < alpha.length; index += 1, offset += 4) {
+      alpha[index] = pixels[offset];
+    }
+    const history = historyRef.current;
+    history.push({ width, height, alpha });
+    if (history.length > UNDO_LIMIT) history.shift();
+    setHistoryCount(history.length);
+  };
+
+  function undoLastStep() {
+    const mask = maskRef.current;
+    const snapshot = historyRef.current.pop();
+    if (!mask || !snapshot || snapshot.width !== mask.width || snapshot.height !== mask.height) {
+      setHistoryCount(historyRef.current.length);
+      return;
+    }
+    const ctx = mask.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return;
+    const image = ctx.createImageData(snapshot.width, snapshot.height);
+    const data = image.data;
+    for (let index = 0, offset = 0; index < snapshot.alpha.length; index += 1, offset += 4) {
+      data[offset] = 255;
+      data[offset + 1] = 255;
+      data[offset + 2] = 255;
+      data[offset + 3] = snapshot.alpha[index];
+    }
+    ctx.putImageData(image, 0, 0);
+    setHistoryCount(historyRef.current.length);
+    setError(null);
+    refreshComposite();
+  }
+
   async function handleFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = '';
@@ -207,7 +306,11 @@ export function StickerMaker({ onClose, onSaved }: Props) {
     setBusy(true);
     setError(null);
     setWorkSize(null);
+    setStageSize(null);
+    setZoom(1);
+    setPanning(false);
     composedRef.current = null;
+    clearHistory();
     try {
       const dataUrl = await fileToPhoto(file, { maxEdge: EDIT_MAX_EDGE, quality: 0.92 });
       const image = await loadImage(dataUrl);
@@ -217,13 +320,13 @@ export function StickerMaker({ onClose, onSaved }: Props) {
       const work = document.createElement('canvas');
       work.width = width;
       work.height = height;
-      const workCtx = work.getContext('2d');
+      const workCtx = work.getContext('2d', { willReadFrequently: true });
       if (!workCtx) throw new Error('当前浏览器无法处理照片');
       workCtx.drawImage(image, 0, 0, width, height);
       const mask = document.createElement('canvas');
       mask.width = width;
       mask.height = height;
-      const maskCtx = mask.getContext('2d');
+      const maskCtx = mask.getContext('2d', { willReadFrequently: true });
       if (!maskCtx) throw new Error('当前浏览器无法处理照片');
       maskCtx.fillStyle = '#ffffff';
       maskCtx.fillRect(0, 0, width, height);
@@ -248,11 +351,12 @@ export function StickerMaker({ onClose, onSaved }: Props) {
     ctx.clearRect(0, 0, preview.width, preview.height);
     ctx.drawImage(composed, 0, 0);
     if (lasso && lasso.length > 1) {
+      const cssScale = preview.clientWidth > 0 ? preview.clientWidth / preview.width : 1;
       const path = smoothPath(lasso, false);
       ctx.save();
       ctx.strokeStyle = 'rgba(43, 41, 39, 0.86)';
-      ctx.lineWidth = 2.4;
-      ctx.setLineDash([7, 5]);
+      ctx.lineWidth = 2.4 / cssScale;
+      ctx.setLineDash([7 / cssScale, 5 / cssScale]);
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
       ctx.stroke(path);
@@ -282,6 +386,43 @@ export function StickerMaker({ onClose, onSaved }: Props) {
     if (!workSize) return;
     refreshComposite();
   }, [workSize]);
+
+  const displaySize =
+    workSize && stageSize
+      ? (() => {
+          const availableWidth = Math.max(64, stageSize.width - 20);
+          const availableHeight = Math.max(64, stageSize.height - 20);
+          const fit = Math.min(
+            availableWidth / workSize.width,
+            availableHeight / workSize.height,
+          );
+          const scale = fit * zoom;
+          return {
+            width: Math.max(1, Math.round(workSize.width * scale)),
+            height: Math.max(1, Math.round(workSize.height * scale)),
+          };
+        })()
+      : null;
+
+  function applyZoom(next: number) {
+    const target = Math.round(clamp(next, MIN_ZOOM, MAX_ZOOM) * 10) / 10;
+    if (target === zoom) return;
+    const stage = stageRef.current;
+    const centerX = stage ? (stage.scrollLeft + stage.clientWidth / 2) / zoom : 0;
+    const centerY = stage ? (stage.scrollTop + stage.clientHeight / 2) / zoom : 0;
+    setZoom(target);
+    window.requestAnimationFrame(() => {
+      const current = stageRef.current;
+      if (!current) return;
+      if (target <= MIN_ZOOM) {
+        current.scrollLeft = 0;
+        current.scrollTop = 0;
+      } else {
+        current.scrollLeft = centerX * target - current.clientWidth / 2;
+        current.scrollTop = centerY * target - current.clientHeight / 2;
+      }
+    });
+  }
 
   function pointFromEvent(event: ReactPointerEvent<HTMLCanvasElement>): Point | null {
     const canvas = previewRef.current;
@@ -352,11 +493,12 @@ export function StickerMaker({ onClose, onSaved }: Props) {
       if (y + 1 < height) tryPush(x, y + 1);
     }
 
+    pushHistory();
     maskCtx.putImageData(maskImage, 0, 0);
     refreshComposite();
   }
 
-  function drawBrush(from: Point, to: Point, erase: boolean) {
+  function eraseBrush(from: Point, to: Point) {
     const mask = maskRef.current;
     if (!mask) return;
     const ctx = mask.getContext('2d');
@@ -365,15 +507,9 @@ export function StickerMaker({ onClose, onSaved }: Props) {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.lineWidth = brush;
-    if (erase) {
-      ctx.globalCompositeOperation = 'destination-out';
-      ctx.strokeStyle = '#000000';
-      ctx.fillStyle = '#000000';
-    } else {
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.strokeStyle = '#ffffff';
-      ctx.fillStyle = '#ffffff';
-    }
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.strokeStyle = '#000000';
+    ctx.fillStyle = '#000000';
     ctx.beginPath();
     ctx.moveTo(from.x, from.y);
     ctx.lineTo(to.x, to.y);
@@ -386,6 +522,21 @@ export function StickerMaker({ onClose, onSaved }: Props) {
 
   function handlePointerDown(event: ReactPointerEvent<HTMLCanvasElement>) {
     if (!workSize || busy) return;
+    if (tool === 'pan') {
+      const stage = stageRef.current;
+      if (!stage) return;
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      panRef.current = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        startLeft: stage.scrollLeft,
+        startTop: stage.scrollTop,
+      };
+      setPanning(true);
+      return;
+    }
     const point = pointFromEvent(event);
     if (!point) return;
     event.preventDefault();
@@ -400,13 +551,23 @@ export function StickerMaker({ onClose, onSaved }: Props) {
       renderPreview(lassoRef.current);
       return;
     }
+    pushHistory();
     drawingRef.current = 'brush';
     lastPointRef.current = point;
-    drawBrush(point, point, tool === 'erase');
+    eraseBrush(point, point);
     scheduleBrushComposite();
   }
 
   function handlePointerMove(event: ReactPointerEvent<HTMLCanvasElement>) {
+    const pan = panRef.current;
+    if (pan && pan.pointerId === event.pointerId) {
+      const stage = stageRef.current;
+      if (!stage) return;
+      event.preventDefault();
+      stage.scrollLeft = pan.startLeft - (event.clientX - pan.startX);
+      stage.scrollTop = pan.startTop - (event.clientY - pan.startY);
+      return;
+    }
     const mode = drawingRef.current;
     if (!mode) return;
     const point = pointFromEvent(event);
@@ -423,13 +584,22 @@ export function StickerMaker({ onClose, onSaved }: Props) {
     }
     if (mode === 'brush') {
       const from = lastPointRef.current ?? point;
-      drawBrush(from, point, tool === 'erase');
+      eraseBrush(from, point);
       lastPointRef.current = point;
       scheduleBrushComposite();
     }
   }
 
   function handlePointerUp(event: ReactPointerEvent<HTMLCanvasElement>) {
+    const pan = panRef.current;
+    if (pan && pan.pointerId === event.pointerId) {
+      panRef.current = null;
+      setPanning(false);
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+      return;
+    }
     const mode = drawingRef.current;
     if (!mode) return;
     drawingRef.current = null;
@@ -444,6 +614,7 @@ export function StickerMaker({ onClose, onSaved }: Props) {
         const mask = maskRef.current;
         const ctx = mask?.getContext('2d');
         if (mask && ctx) {
+          pushHistory();
           ctx.clearRect(0, 0, mask.width, mask.height);
           ctx.fillStyle = '#ffffff';
           ctx.fill(smoothPath(points, true));
@@ -464,6 +635,7 @@ export function StickerMaker({ onClose, onSaved }: Props) {
     if (!mask) return;
     const ctx = mask.getContext('2d');
     if (!ctx) return;
+    pushHistory();
     ctx.globalCompositeOperation = 'source-over';
     ctx.clearRect(0, 0, mask.width, mask.height);
     ctx.fillStyle = '#ffffff';
@@ -475,9 +647,14 @@ export function StickerMaker({ onClose, onSaved }: Props) {
   function pickAnother() {
     setSource(null);
     setWorkSize(null);
+    setStageSize(null);
+    setZoom(1);
+    setPanning(false);
+    panRef.current = null;
     composedRef.current = null;
     workRef.current = null;
     maskRef.current = null;
+    clearHistory();
     setError(null);
     setName('');
     fileRef.current?.click();
@@ -489,7 +666,7 @@ export function StickerMaker({ onClose, onSaved }: Props) {
     if (!composed || !mask || !workSize) return;
     const bounds = maskBounds(mask);
     if (!bounds) {
-      setError('还没有留下内容：先用套索圈出人像 / 风景，或重置后再试');
+      setError('还没有留下内容：先用套索圈出人像 / 风景，或用魔棒去掉背景');
       return;
     }
     const margin = DIE_CUT_RADIUS + 3;
@@ -578,19 +755,28 @@ export function StickerMaker({ onClose, onSaved }: Props) {
                 <span>{busy ? '正在读取照片…' : '从相册选一张照片'}</span>
               </button>
               <p className="settings-hint">
-                把照片里的人像或风景抠成透明底贴纸：用套索圈出轮廓，或用魔棒点掉背景；
-                照片只在本机处理，不会上传。
+                把照片里的人像或风景抠成透明底贴纸：可以放大画布再用套索圈出轮廓，或用魔棒点掉背景；
+                画错了随时撤回上一步。照片只在本机处理，不会上传。
               </p>
             </div>
           ) : (
             <>
-              <div className="sticker-maker-stage">
+              <div
+                ref={stageRef}
+                className={`sticker-maker-stage${panning ? ' is-panning' : ''}`}
+                data-tool={tool}
+              >
                 {workSize ? (
                   <canvas
                     ref={previewRef}
                     className="sticker-maker-canvas"
                     width={workSize.width}
                     height={workSize.height}
+                    style={{
+                      width: displaySize ? `${displaySize.width}px` : '1px',
+                      height: displaySize ? `${displaySize.height}px` : '1px',
+                      visibility: displaySize ? 'visible' : 'hidden',
+                    }}
                     aria-label="贴纸抠图预览"
                     onPointerDown={handlePointerDown}
                     onPointerMove={handlePointerMove}
@@ -602,13 +788,46 @@ export function StickerMaker({ onClose, onSaved }: Props) {
                 )}
               </div>
 
+              <div className="sticker-maker-zoom" role="group" aria-label="画布缩放">
+                <span className="sticker-maker-zoom-label">画布</span>
+                <button
+                  type="button"
+                  className="chip chip-compact"
+                  disabled={busy || zoom <= MIN_ZOOM}
+                  aria-label="缩小画布"
+                  onClick={() => applyZoom(zoom - ZOOM_STEP)}
+                >
+                  −
+                </button>
+                <span className="sticker-maker-zoom-value" aria-live="polite">
+                  {Math.round(zoom * 100)}%
+                </span>
+                <button
+                  type="button"
+                  className="chip chip-compact"
+                  disabled={busy || zoom >= MAX_ZOOM}
+                  aria-label="放大画布"
+                  onClick={() => applyZoom(zoom + ZOOM_STEP)}
+                >
+                  ＋
+                </button>
+                <button
+                  type="button"
+                  className="chip chip-compact"
+                  disabled={busy || zoom <= MIN_ZOOM}
+                  onClick={() => applyZoom(MIN_ZOOM)}
+                >
+                  适应窗口
+                </button>
+              </div>
+
               <div className="sticker-maker-tools" role="group" aria-label="抠图工具">
                 {(
                   [
                     ['lasso', '套索'],
                     ['wand', '魔棒去背景'],
                     ['erase', '橡皮擦'],
-                    ['restore', '补回'],
+                    ['pan', '拖动画布'],
                   ] as Array<[MakerTool, string]>
                 ).map(([value, label]) => (
                   <button
@@ -637,7 +856,7 @@ export function StickerMaker({ onClose, onSaved }: Props) {
                   />
                 </label>
               ) : null}
-              {tool === 'erase' || tool === 'restore' ? (
+              {tool === 'erase' ? (
                 <label className="sticker-maker-slider">
                   <span>笔刷大小 {brush}px</span>
                   <input
@@ -654,10 +873,18 @@ export function StickerMaker({ onClose, onSaved }: Props) {
               <p className="settings-hint sticker-maker-hint">{TOOL_HINTS[tool]}</p>
 
               <div className="sticker-maker-row">
-                <button type="button" className="chip" onClick={resetMask}>
+                <button
+                  type="button"
+                  className="chip"
+                  disabled={historyCount === 0 || busy || saving}
+                  onClick={undoLastStep}
+                >
+                  撤回上一步{historyCount > 0 ? `（${historyCount}）` : ''}
+                </button>
+                <button type="button" className="chip" disabled={busy} onClick={resetMask}>
                   重置选区
                 </button>
-                <button type="button" className="chip" onClick={pickAnother}>
+                <button type="button" className="chip" disabled={busy} onClick={pickAnother}>
                   换一张照片
                 </button>
               </div>

@@ -7711,13 +7711,16 @@ html[data-focus-immersive='on'] .focus-slot:not(.is-stashed) {
 
 .sticker-maker-stage {
   display: flex;
-  align-items: center;
-  justify-content: center;
+  flex: 0 0 auto;
+  align-items: flex-start;
+  justify-content: flex-start;
   width: 100%;
-  min-height: 180px;
-  max-height: 46vh;
+  height: clamp(230px, 46vh, 460px);
   padding: 10px;
-  overflow: hidden;
+  overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
   border: 2px solid var(--ink);
   border-radius: var(--r-ctl);
   background-color: #f2ecdf;
@@ -7741,10 +7744,10 @@ html[data-focus-immersive='on'] .focus-slot:not(.is-stashed) {
 
 .sticker-maker-canvas {
   display: block;
-  max-width: 100%;
-  max-height: 42vh;
-  width: auto;
-  height: auto;
+  flex: 0 0 auto;
+  margin: auto;
+  max-width: none;
+  max-height: none;
   border-radius: 4px;
   cursor: crosshair;
   touch-action: none;
@@ -7752,10 +7755,44 @@ html[data-focus-immersive='on'] .focus-slot:not(.is-stashed) {
   -webkit-user-select: none;
 }
 
+.sticker-maker-stage[data-tool='pan'] .sticker-maker-canvas {
+  cursor: grab;
+}
+
+.sticker-maker-stage.is-panning .sticker-maker-canvas {
+  cursor: grabbing;
+}
+
 .sticker-maker-loading {
+  margin: auto;
   font-family: var(--font-hand);
   font-size: 14px;
   color: var(--pencil);
+}
+
+.sticker-maker-zoom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.sticker-maker-zoom-label {
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.sticker-maker-zoom-value {
+  min-width: 42px;
+  text-align: center;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-soft);
+}
+
+.sticker-maker-zoom .chip-compact {
+  min-height: 36px;
+  height: 36px;
 }
 
 .sticker-maker-tools {
@@ -7804,6 +7841,10 @@ html[data-focus-immersive='on'] .focus-slot:not(.is-stashed) {
 html[data-layout='expanded'] .sheet.sticker-maker {
   width: min(680px, calc(100vw - 96px));
   max-width: 680px;
+}
+
+html[data-layout='expanded'] .sticker-maker-stage {
+  height: clamp(280px, 52vh, 520px);
 }
 
 @media (min-width: 600px) {

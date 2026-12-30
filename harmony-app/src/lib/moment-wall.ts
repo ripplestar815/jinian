@@ -4,8 +4,9 @@
  * - 多图簇按顺序拼贴（手机 / 平板不同模板），照片阅读顺序保持时间与选图顺序；
  * - 纯文字随感是一张纸片卡，不占照片位；
  * - 单图随感仍以宽松的主图 / 小图行错落排布；
- * - 同一条多图随感用同一种低饱和棉线色，按 1→2→3 顺序串联；不跨随感连线。
- * 所有尺寸、比例、倾斜、图钉和连线颜色都由随感或瓦片 id 决定，刷新 / 搜索后不重排。
+ * - 同一天的随感共用同一种图钉颜色，日期按本地自然日计算；
+ * - 棉线不再按日期相连，而是按版面从上到下找最近的瓦片，形成纵向的垂线 / 分枝。
+ * 所有尺寸、比例、倾斜、图钉和连线都由随感或瓦片 id 决定，刷新 / 搜索后不重排。
  */
 
 export type MomentWallSize = 'small' | 'hero';
@@ -18,6 +19,8 @@ export interface MomentWallMoment {
   id: string;
   photos?: readonly string[];
   note?: string;
+  /** 创建时间戳，用于按本地自然日决定图钉颜色 */
+  createdAt?: number;
 }
 
 export interface MomentWallTile<T extends MomentWallMoment = MomentWallMoment> {
@@ -83,6 +86,15 @@ export interface MomentThreadLink {
   color: MomentThreadColor;
 }
 
+/** 用于纵向连线的瓦片几何信息（相对照片墙左上角） */
+export interface MomentThreadNode {
+  id: string;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
 function hashString(text: string): number {
   let hash = 2166136261;
   for (let index = 0; index < text.length; index += 1) {
@@ -104,6 +116,20 @@ function randOf(id: string, salt: string, mod: number): number {
 const PINS: MomentWallPin[] = ['red', 'yellow', 'green', 'blue'];
 const ALIGNS: MomentWallAlign[] = ['left', 'center', 'right'];
 const MAX_PHOTOS = 9;
+
+/** 本地自然日的连续序号，用来把同一天的随感映射到同一种图钉颜色 */
+function localDayNumber(timestamp: number): number {
+  const date = new Date(timestamp);
+  return Math.floor(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000);
+}
+
+function pinOfMoment(moment: MomentWallMoment): MomentWallPin {
+  if (typeof moment.createdAt === 'number' && Number.isFinite(moment.createdAt)) {
+    const day = localDayNumber(moment.createdAt);
+    return PINS[((day % PINS.length) + PINS.length) % PINS.length];
+  }
+  return PINS[randOf(moment.id, 'pin', PINS.length)];
+}
 
 function photosOf(moment: MomentWallMoment): string[] {
   if (!Array.isArray(moment.photos)) return [];
@@ -156,7 +182,7 @@ function makeTile<T extends MomentWallMoment>(moment: T, spec: TileSpec): Moment
     width: spec.width,
     aspect: spec.aspect,
     tilt: tiltOf(id, hero),
-    pin: PINS[randOf(id, 'pin', PINS.length)],
+    pin: pinOfMoment(moment),
     pinX: hero ? 44 + randOf(id, 'pinx', 13) : 38 + randOf(id, 'pinx', 25),
     drop: hero ? randOf(id, 'drop', 4) : randOf(id, 'drop', 7),
     showCaption: spec.showCaption,
@@ -610,38 +636,69 @@ export function planMomentWall<T extends MomentWallMoment>(
 }
 
 /**
- * 同组棉线：拉直，由首张（3 张以上时前两张）照片向同组其余照片放射；
- * 同组同色，不跨随感连线，线不会绕成一团。
+ * 纵向编织棉线：按瓦片实际位置分出上下层，只连接相邻两层。
+ * - 下层瓦片先按横向位置对应到上层附近，再按行号奇偶交替交换相邻两根，
+ *   形成一左一右、有节奏的斜向交叉；其余保持直落，错落但不打结；
+ * - 每个下层瓦片只接一根线；上层瓦片可以接多个下层，形成分枝；
+ * - 同一行的父瓦片按左右位置交替用红 / 蓝线，交叉处形成双色编织感。
  */
-export function planMomentThreads<T extends MomentWallMoment>(
-  blocks: readonly MomentWallBlock<T>[],
-): MomentThreadLink[] {
+export function planMomentThreads(nodes: readonly MomentThreadNode[]): MomentThreadLink[] {
+  if (nodes.length < 2) return [];
+  const sorted = [...nodes].sort((a, b) => a.top - b.top || a.left - b.left || a.id.localeCompare(b.id));
+  const rows: MomentThreadNode[][] = [];
+  for (const item of sorted) {
+    const current = rows[rows.length - 1];
+    if (!current) {
+      rows.push([item]);
+      continue;
+    }
+    const rowTop = Math.min(...current.map((node) => node.top));
+    // 同一行会有几像素的下沉 / 倾斜，超过这个落差才归到下一层
+    if (item.top - rowTop <= 36) current.push(item);
+    else rows.push([item]);
+  }
+
+  for (const row of rows) {
+    row.sort((a, b) => a.left + a.width / 2 - (b.left + b.width / 2) || a.id.localeCompare(b.id));
+  }
+
   const links: MomentThreadLink[] = [];
   const seen = new Set<string>();
-  let clusterIndex = 0;
+  for (let rowIndex = 0; rowIndex < rows.length - 1; rowIndex += 1) {
+    const upper = rows[rowIndex];
+    const lower = rows[rowIndex + 1];
+    if (upper.length === 0 || lower.length === 0) continue;
 
-  for (const block of blocks) {
-    if (block.kind !== 'cluster') continue;
-    const photos = block.tiles.filter((tile) => tile.kind === 'photo');
-    if (photos.length < 2) continue;
-    const color: MomentThreadColor = clusterIndex % 2 === 0 ? 'red' : 'blue';
-    clusterIndex += 1;
-    const add = (fromIndex: number, toIndex: number) => {
-      const from = photos[fromIndex]?.id;
-      const to = photos[toIndex]?.id;
-      if (!from || !to || from === to) return;
-      const key = from < to ? `${from}|${to}` : `${to}|${from}`;
+    const targets = lower.map((_, lowerIndex) => {
+      if (upper.length <= 1) return 0;
+      if (lower.length <= 1) return Math.floor(upper.length / 2);
+      const mapped = Math.round(((lowerIndex + 0.5) / lower.length) * upper.length - 0.5);
+      return Math.min(upper.length - 1, Math.max(0, mapped));
+    });
+
+    // 奇偶层交替错开一对，让交叉位置左右移动，而不是所有线都叠在同一个地方
+    const start = rowIndex % 2 === 0 ? 0 : 1;
+    for (let index = start; index + 1 < lower.length; index += 2) {
+      if (targets[index] !== targets[index + 1]) {
+        const swap = targets[index];
+        targets[index] = targets[index + 1];
+        targets[index + 1] = swap;
+      }
+    }
+
+    lower.forEach((child, lowerIndex) => {
+      const parentIndex = targets[lowerIndex];
+      const parent = upper[parentIndex];
+      if (!parent) return;
+      const key = `${parent.id}|${child.id}`;
       if (seen.has(key)) return;
       seen.add(key);
-      links.push({ from, to, color });
-    };
-
-    // 主放射点始终是第一张；4 张起第二张也作为副放射点，避免所有线都从一个点扇出去
-    add(0, 1);
-    for (let index = 2; index < photos.length; index += 1) {
-      const hubIndex = photos.length >= 4 && index % 2 === 1 ? 1 : 0;
-      add(hubIndex, index);
-    }
+      links.push({
+        from: parent.id,
+        to: child.id,
+        color: parentIndex % 2 === 0 ? 'red' : 'blue',
+      });
+    });
   }
   return links;
 }

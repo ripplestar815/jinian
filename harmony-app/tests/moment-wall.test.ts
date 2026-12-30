@@ -1,6 +1,6 @@
 // 随感照片墙：多图成簇拆卡、纯文字纸片、顺序与棉线（纯函数）
 import { planMomentThreads, planMomentWall } from '../src/lib/moment-wall.ts';
-import type { MomentWallBlock, MomentWallMoment } from '../src/lib/moment-wall.ts';
+import type { MomentThreadNode, MomentWallBlock, MomentWallMoment } from '../src/lib/moment-wall.ts';
 
 let failed = 0;
 
@@ -14,9 +14,18 @@ function check(name: string, actual: unknown, expected: unknown) {
   }
 }
 
-type Source = MomentWallMoment & { note: string };
+type Source = MomentWallMoment & { note: string; createdAt: number };
 
-const m = (id: string, photos: string[], note = ''): Source => ({ id, photos, note });
+let daySeed = 0;
+const m = (id: string, photos: string[], note = '', createdAt?: number): Source => {
+  daySeed += 1;
+  return {
+    id,
+    photos,
+    note,
+    createdAt: createdAt ?? new Date(2026, 11, 1 + (daySeed % 12), 12).getTime(),
+  };
+};
 
 const source: Source[] = [
   m('n1', [], '今天只写字，也值得记下来。'),
@@ -196,53 +205,145 @@ const wideTiles = wideBlocks.flatMap((block) => block.tiles);
   check('筛选后的子集仍稳定有序且不溢出', filtered.flatMap((block) => block.tiles.map((tile) => tile.id)), expectedTiles.slice(2, 10));
 }
 
-// ---- 棉线：拉直放射、同组同色红蓝两色、不跨随感 ----
+// ---- 图钉：同一天同色，相邻自然日不同色 ----
 {
-  const links = planMomentThreads(blocks);
-  const tileGroup = new Map<string, string>();
-  for (const tile of tiles) tileGroup.set(tile.id, tile.momentId);
-  const groupOrder = new Map<string, string[]>();
-  for (const tile of tiles) {
-    if (tile.kind !== 'photo') continue;
-    const list = groupOrder.get(tile.momentId) ?? [];
-    list.push(tile.id);
-    groupOrder.set(tile.momentId, list);
-  }
-  const clusters = blocks.filter((block) => block.kind === 'cluster');
+  const sameDayMorning = new Date(2026, 11, 30, 8, 15).getTime();
+  const sameDayNight = new Date(2026, 11, 30, 23, 40).getTime();
+  const nextDay = new Date(2026, 11, 31, 8, 15).getTime();
+  const dated = planMomentWall([
+    m('day-a', ['a'], '', sameDayMorning),
+    m('day-b', ['b1', 'b2'], '', sameDayNight),
+    m('day-c', [], '只写字', sameDayNight),
+    m('day-d', ['d'], '', nextDay),
+  ]);
+  const tilesOf = (id: string) => dated.flatMap((block) => block.tiles).filter((tile) => tile.momentId === id);
+  const pinA = tilesOf('day-a')[0].pin;
+  const pinB = tilesOf('day-b').map((tile) => tile.pin);
+  const pinC = tilesOf('day-c')[0].pin;
+  const pinD = tilesOf('day-d')[0].pin;
+  check('同一天不同随感与多图共用同色图钉', [pinB.every((pin) => pin === pinA), pinC === pinA], [true, true]);
+  check('同一条多图随感的每张照片图钉同色', new Set(tilesOf('day-b').map((tile) => tile.pin)).size, 1);
+  check('相邻两天用不同颜色的图钉', pinD !== pinA, true);
+}
 
-  check('连线重复计算一致', JSON.stringify(links), JSON.stringify(planMomentThreads(blocks)));
-  check('只有多图簇之间连线', clusters.reduce((sum, block) => sum + block.tiles.length - 1, 0), links.length);
-  check('每条线只连接同一条随感', links.every((link) => tileGroup.get(link.from) === tileGroup.get(link.to)), true);
-  check('没有自连线和重复边', new Set(links.map((link) => `${link.from}|${link.to}`)).size === links.length && links.every((link) => link.from !== link.to), true);
-  check('同组同色且只用红蓝两色', clusters.every((block) => {
-    const groupLinks = links.filter((link) => tileGroup.get(link.from) === block.groupId);
-    return groupLinks.length > 0 && groupLinks.every((link) => link.color === groupLinks[0].color) && groupLinks.every((link) => link.color === 'red' || link.color === 'blue');
-  }), true);
-  check('多组之间红蓝交替出现', new Set(links.map((link) => link.color)).size, 2);
-  check('同组内从首张（或前两张）放射到其余照片', clusters.every((block) => {
-    const ordered = groupOrder.get(block.groupId) ?? [];
-    const edges = links
-      .filter((link) => tileGroup.get(link.from) === block.groupId)
-      .map((link) => {
-        const a = ordered.indexOf(link.from);
-        const b = ordered.indexOf(link.to);
-        return a < b ? [a, b] : [b, a];
-      });
-    const expected: number[][] = [[0, 1]];
-    for (let index = 2; index < ordered.length; index += 1) {
-      const hub = ordered.length >= 4 && index % 2 === 1 ? 1 : 0;
-      expected.push([hub, index]);
+// ---- 棉线：按上下位置纵向相连，不按日期，不横连同一行 ----
+{
+  const node = (
+    id: string,
+    left: number,
+    top: number,
+    width = 100,
+    height = 100,
+  ): MomentThreadNode => ({ id, left, top, width, height });
+  const linkPairs = (nodes: MomentThreadNode[]) =>
+    planMomentThreads(nodes)
+      .map((link) => `${link.from}->${link.to}`)
+      .sort();
+
+  check('没有瓦片不画线', planMomentThreads([]).length, 0);
+  check('只有一个瓦片不画线', planMomentThreads([node('only', 0, 0)]).length, 0);
+
+  const oneRow = [
+    node('r1a', 0, 0),
+    node('r1b', 120, 4),
+    node('r1c', 240, 1),
+  ];
+  check('同一行左右相邻不横向连线', planMomentThreads(oneRow).length, 0);
+
+  const rows = [
+    node('a', 0, 0),
+    node('b', 110, 6),
+    node('c', 220, 2),
+    node('d', 8, 140),
+    node('e', 118, 146),
+    node('f', 228, 142),
+    node('g', 6, 282),
+    node('h', 116, 288),
+    node('i', 226, 284),
+  ];
+  const vertical = planMomentThreads(rows);
+  const byId = new Map(rows.map((item) => [item.id, item]));
+  check('上下层之间左右交替交叉，其余直落', linkPairs(rows), [
+    'a->e',
+    'b->d',
+    'c->f',
+    'd->g',
+    'e->i',
+    'f->h',
+  ]);
+  check('相邻层之间有斜向交叉，但不跨层乱连', (() => {
+    const cross = (a: MomentThreadNode, b: MomentThreadNode) => {
+      const ax = a.left + a.width / 2;
+      const ay = a.top + a.height / 2;
+      const bx = b.left + b.width / 2;
+      const by = b.top + b.height / 2;
+      return { ax, ay, bx, by };
+    };
+    const segments = vertical.map((link) => {
+      const from = cross(byId.get(link.from)!, byId.get(link.from)!);
+      const to = cross(byId.get(link.to)!, byId.get(link.to)!);
+      return { x1: from.ax, y1: from.ay, x2: to.bx, y2: to.by };
+    });
+    const ccw = (ax: number, ay: number, bx: number, by: number, cx: number, cy: number) =>
+      (cy - ay) * (bx - ax) - (by - ay) * (cx - ax);
+    const intersects = (s: typeof segments[number], t: typeof segments[number]) =>
+      ccw(s.x1, s.y1, s.x2, s.y2, t.x1, t.y1) * ccw(s.x1, s.y1, s.x2, s.y2, t.x2, t.y2) < 0 &&
+      ccw(t.x1, t.y1, t.x2, t.y2, s.x1, s.y1) * ccw(t.x1, t.y1, t.x2, t.y2, s.x2, s.y2) < 0;
+    let crossings = 0;
+    for (let a = 0; a < segments.length; a += 1) {
+      for (let b = a + 1; b < segments.length; b += 1) {
+        if (intersects(segments[a], segments[b])) crossings += 1;
+      }
     }
-    return JSON.stringify(edges) === JSON.stringify(expected);
+    return crossings;
+  })(), 2);
+  check('每条线都从上方瓦片连到下方瓦片', vertical.every((link) => {
+    const from = byId.get(link.from)!;
+    const to = byId.get(link.to)!;
+    return from.top < to.top && from.top + from.height <= to.top + 12;
   }), true);
-  check('单图与纯文字不拉线', links.every((link) => (groupOrder.get(tileGroup.get(link.from) ?? '')?.length ?? 0) >= 2), true);
+  check('每个下方瓦片最多只有一个上方连线', (() => {
+    const children = vertical.map((link) => link.to);
+    return new Set(children).size === children.length;
+  })(), true);
+  check('纵向连线重复计算一致', JSON.stringify(vertical), JSON.stringify(planMomentThreads(rows)));
+  check('没有自连线和重复边', new Set(vertical.map((link) => `${link.from}|${link.to}`)).size === vertical.length && vertical.every((link) => link.from !== link.to), true);
+  check('连线只用红蓝两色', vertical.every((link) => link.color === 'red' || link.color === 'blue'), true);
+  check('只有一个上层瓦片时左右两枝同色', (() => {
+    const branch = planMomentThreads([
+      node('branch-parent', 100, 0, 120, 100),
+      node('branch-left', 70, 140, 80, 100),
+      node('branch-right', 170, 144, 80, 100),
+    ]);
+    const colors = branch.filter((link) => link.from === 'branch-parent').map((link) => link.color);
+    return branch.length === 2 && colors.length === 2 && colors[0] === colors[1];
+  })(), true);
 
-  const wideLinks = planMomentThreads(wideBlocks);
-  check('宽屏同样只在同组内放射', wideLinks.length, links.length);
-  check('只有 1 张照片时不画线', planMomentThreads(planMomentWall([m('single', ['a'])])).length, 0);
-  check('纯文字不画线', planMomentThreads(planMomentWall([m('text', [], '只剩文字')])).length, 0);
-  check('2 张照片之间只有一条线', planMomentThreads(planMomentWall([m('pair', ['a', 'b'])])).length, 1);
-  check('2 张照片的线从第 1 张连到第 2 张', planMomentThreads(planMomentWall([m('pair', ['a', 'b'])])).map((link) => [link.from, link.to]), [['pair#p0', 'pair#p1']]);
+  check('一个上方瓦片可以分枝连到多个下方瓦片', linkPairs([
+    node('fan-parent', 100, 0, 120, 100),
+    node('fan-left', 70, 140, 80, 100),
+    node('fan-right', 170, 144, 80, 100),
+  ]), ['fan-parent->fan-left', 'fan-parent->fan-right']);
+  check('一个下方瓦片只接上层的一根线', linkPairs([
+    node('pick-a', 0, 0, 80, 100),
+    node('pick-b', 120, 0, 80, 100),
+    node('pick-child', 105, 140, 80, 100),
+  ]), ['pick-b->pick-child']);
+  check('三层竖向只会接到相邻上层，不跨层乱连', linkPairs([
+    node('chain-a', 50, 0),
+    node('chain-b', 50, 140),
+    node('chain-c', 50, 280),
+  ]), ['chain-a->chain-b', 'chain-b->chain-c']);
+  check('分枝与纵向连线在不同输入下红蓝都会出现', (() => {
+    const parents = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'].map((id, index) =>
+      node(id, index * 120, 0, 100, 100),
+    );
+    const children = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'].map((id, index) =>
+      node(id, index * 120 + 4, 140, 100, 100),
+    );
+    const colors = new Set(planMomentThreads([...parents, ...children]).map((link) => link.color));
+    return colors.size;
+  })(), 2);
 }
 
 if (failed > 0) {
