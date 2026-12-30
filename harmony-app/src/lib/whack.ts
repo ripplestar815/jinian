@@ -278,3 +278,20 @@ export function writeWhackBest(score: number): number {
   }
   return value;
 }
+
+/** 番茄小游戏音效默认开启，只有明确存过 off 才静音 */
+export function readWhackSound(): boolean {
+  try {
+    return localStorage.getItem(WHACK_SOUND_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+export function writeWhackSound(on: boolean): void {
+  try {
+    localStorage.setItem(WHACK_SOUND_KEY, on ? 'on' : 'off');
+  } catch {
+    /* 写不进去就只在本次会话里生效 */
+  }
+}

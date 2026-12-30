@@ -72,6 +72,11 @@ import {
   summarizeBackupText,
 } from './lib/backup';
 import type { BackupFileSummary, BackupPayload, ChunkAnalysis, RestorePlan } from './lib/backup';
+import {
+  readBackupExtras,
+  readBackupSettings,
+  restoreBackupState,
+} from './lib/backup-state';
 import { useLayoutMode } from './lib/layout';
 import {
   dailyCompletionCounts,
@@ -80,7 +85,7 @@ import {
   totalOf,
 } from './lib/stats';
 import { getDeviceId, getDeviceName } from './lib/device';
-import { readPreference, useTheme } from './lib/theme';
+import { useTheme } from './lib/theme';
 import { buildWidgetSnapshot } from './lib/widget-snapshot';
 import { createWidgetSnapshotSync } from './lib/widget-sync';
 import {
@@ -1019,7 +1024,8 @@ export default function App() {
         ...local,
         deviceId: await getDeviceId(),
         deviceName: getDeviceName(),
-        settings: { theme: readPreference() },
+        settings: readBackupSettings(),
+        extras: readBackupExtras(),
       });
       const totalSize = chunks.reduce((sum, chunk) => sum + chunk.size, 0);
 
@@ -1137,15 +1143,21 @@ export default function App() {
     setRestoreRefreshFailed(false);
     try {
       const preview = await applyRestore(sheet.payload, sheet.plan);
+      const stateWarnings = restoreBackupState(sheet.payload.settings, sheet.payload.extras);
       const refreshed = await syncAllFromStorage();
       const total = preview.total;
       const changed = total.inserted + total.updated + total.removed;
+      const hasState =
+        sheet.payload.settings !== undefined || sheet.payload.extras !== undefined;
       const resultText =
         changed > 0
           ? `新增 ${total.inserted} · 更新 ${total.updated} · 删除 ${total.removed}`
-          : '没有需要新增或更新的内容';
+          : hasState
+            ? '设置与偏好已恢复'
+            : '没有需要新增或更新的内容';
+      const warningText = stateWarnings.length ? `（${stateWarnings.join('；')}）` : '';
       if (!refreshed.ok) {
-        const base = `已写入本机：${resultText}`;
+        const base = `已写入本机：${resultText}${warningText}`;
         restoreFailureBaseRef.current = base;
         setRestoreError(
           `${base}，但刷新列表失败：${refreshed.error ?? '读取本地数据失败'}；可点“重新读取列表”重试。`,
@@ -1156,7 +1168,7 @@ export default function App() {
       markRestoreBusy(false);
       closeSheet();
       showToast(
-        changed > 0 ? `已导入：${resultText}` : '没有需要导入的新内容',
+        changed > 0 ? `已导入：${resultText}${warningText}` : `${resultText}${warningText}`,
         undefined,
         undefined,
         6000,
@@ -1190,16 +1202,21 @@ export default function App() {
         processed = done;
         setRestoreProgress({ done, total: files.length });
       });
+      const stateWarnings = restoreBackupState(summary.settings, summary.extras);
       const refreshed = await syncAllFromStorage();
       const total = summary.preview.total;
       const changed = total.inserted + total.updated + total.removed;
+      const hasState = summary.settings !== undefined || summary.extras !== undefined;
       const resultText =
         changed > 0
           ? `新增 ${total.inserted} · 更新 ${total.updated} · 删除 ${total.removed}`
-          : '没有需要新增或更新的内容';
+          : hasState
+            ? '设置与偏好已恢复'
+            : '没有需要新增或更新的内容';
+      const warningText = stateWarnings.length ? `（${stateWarnings.join('；')}）` : '';
       if (!refreshed.ok) {
         setRestoreProgress(null);
-        const base = `已导入 ${summary.files} 个文件：${resultText}`;
+        const base = `已导入 ${summary.files} 个文件：${resultText}${warningText}`;
         restoreFailureBaseRef.current = base;
         setRestoreError(
           `${base}，但刷新列表失败：${refreshed.error ?? '读取本地数据失败'}；数据已写入，可点“重新读取列表”重试。`,
@@ -1211,9 +1228,7 @@ export default function App() {
       markRestoreBusy(false);
       closeSheet();
       showToast(
-        changed > 0
-          ? `已导入 ${summary.files} 个文件：${resultText}`
-          : `已导入 ${summary.files} 个文件，没有需要新增或更新的内容`,
+        `已导入 ${summary.files} 个文件：${resultText}${warningText}`,
         undefined,
         undefined,
         7000,

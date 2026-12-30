@@ -5,7 +5,7 @@
  * whack / victory / melody / pet / timer / focus / read / typing / garden / hero /
  * question / cheer / flower / flag / party / drag）。
  *
- * 不接云端、不进备份、不改 IndexedDB；localStorage 只存一个小 JSON。
+ * 不接云端、不改 IndexedDB；localStorage 只存一个小 JSON，随备份导出与恢复。
  */
 
 import { useCallback, useEffect, useState } from 'react';
@@ -355,6 +355,14 @@ export function writeCatCompanion(data: CatCompanionData): void {
     memoryFallback = normalized;
     usingMemoryFallback = true;
   }
+}
+
+/** 从备份恢复偏好与累计专注次数，并通知挂件/设置页刷新 */
+export function restoreCatCompanion(input: unknown): void {
+  const normalized = normalizeCatCompanion(input);
+  writeCatCompanion(normalized);
+  if (!normalized.enabled) dragActive = false;
+  emit();
 }
 
 // ---------------------------------------------------------------------------

@@ -37,15 +37,15 @@ import {
 } from '../lib/dynamic-bg';
 import {
   MELODY_SONGS,
-  MELODY_UNLOCKED_KEY,
   createCustomMelodyId,
   lineFrequencies,
   lineHint,
   melodyHint,
-  parseUnlockedMelodies,
   readCustomMelodies,
+  readUnlockedMelodies,
   writeCustomMelodies,
 } from '../lib/melody';
+import { BACKUP_APPLIED_EVENT } from '../lib/backup-state';
 import type { MelodySong } from '../lib/melody';
 import { playHeatmapNote, unlockAudio } from '../lib/tone';
 import {
@@ -165,13 +165,7 @@ export function SettingsView({
   const [reminderOk, setReminderOk] = useState<string | null>(null);
   const [policyOpen, setPolicyOpen] = useState(false);
   const [melodyOpen, setMelodyOpen] = useState(false);
-  const [unlockedMelodies, setUnlockedMelodies] = useState<string[]>(() => {
-    try {
-      return parseUnlockedMelodies(localStorage.getItem(MELODY_UNLOCKED_KEY));
-    } catch {
-      return [];
-    }
-  });
+  const [unlockedMelodies, setUnlockedMelodies] = useState<string[]>(readUnlockedMelodies);
   const [whackSettings, setWhackSettings] = useState<WhackSettings>(() => readWhackSettings());
   const [customMelodies, setCustomMelodies] = useState<MelodySong[]>(() => readCustomMelodies());
   const [recorderOpen, setRecorderOpen] = useState(false);
@@ -301,6 +295,17 @@ export function SettingsView({
     },
     [],
   );
+
+  // 从备份恢复后刷新设置页里的乐谱与打地鼠配置
+  useEffect(() => {
+    const sync = () => {
+      setUnlockedMelodies(readUnlockedMelodies());
+      setCustomMelodies(readCustomMelodies());
+      setWhackSettings(readWhackSettings());
+    };
+    window.addEventListener(BACKUP_APPLIED_EVENT, sync);
+    return () => window.removeEventListener(BACKUP_APPLIED_EVENT, sync);
+  }, []);
 
   // 启动时的动态壁纸恢复是异步的，设置页可能先挂载；跟着状态事件同步
   useEffect(() => {
@@ -711,7 +716,7 @@ export function SettingsView({
                           恢复默认
                         </button>
                       </div>
-                      <p className="settings-hint">横屏、竖屏各一张，只在本机，不进备份。</p>
+                      <p className="settings-hint">横屏、竖屏各一张，随备份导出与恢复。</p>
                     </>
                   ) : (
                     <p className="settings-hint">不选就是默认点阵纸；两个方向可以各选一张。</p>
@@ -759,7 +764,7 @@ export function SettingsView({
                       onChange={setVeil}
                     />
                   </div>
-                  <p className="settings-hint">图片只存本机，不进备份。</p>
+                  <p className="settings-hint">图片随备份导出与恢复；不选图时使用默认点阵纸。</p>
                 </>
               ) : (
                 <>
@@ -983,7 +988,8 @@ export function SettingsView({
             </p>
           ) : null}
           <p className="settings-hint">
-            备份按年份分成多个文件，恢复时一次勾选全部。
+            备份包含日程、纪念日、随感、记录，以及主题、背景图、专注记录、乐谱、打地鼠、小猫和提醒偏好。
+            按年份分成多个文件，恢复时一次勾选全部。
           </p>
         </div>
       </section>
