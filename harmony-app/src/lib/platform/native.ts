@@ -396,6 +396,8 @@ export interface LaunchIntentPayload {
   /** 点纪念日卡片进来：切到「纪念」并打开对应那条 */
   openAnniversary?: boolean;
   anniversaryId?: string;
+  /** 点备份提醒进来：打开设置页的备份区域 */
+  openSettings?: boolean;
 }
 
 /**
@@ -412,6 +414,9 @@ export async function takeNativeLaunchIntent(): Promise<LaunchIntentPayload | nu
     );
     if (!ok || !message) return null;
     const data = JSON.parse(message) as LaunchIntentPayload;
+    if (data.openSettings === true) {
+      return { scheduleId: '', openSettings: true };
+    }
     if (data.openAnniversary === true) {
       return {
         scheduleId: '',

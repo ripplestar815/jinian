@@ -45,7 +45,16 @@ import {
   takeNativeLaunchIntent,
 } from './lib/platform/native';
 import type { LaunchIntentPayload, NativeWidgetForm } from './lib/platform/native';
-import { reminderPlanForSync, reminderPlanSignature } from './lib/reminders';
+import {
+  buildBackupReminderSlot,
+  reminderPlanForSync,
+  reminderPlanSignature,
+} from './lib/reminders';
+import {
+  ensureBackupTrackingSince,
+  markBackupExportComplete,
+  readBackupReminderStatus,
+} from './lib/backup-reminder';
 import {
   MELODY_UNLOCKED_KEY,
   parseUnlockedMelodies,
@@ -228,8 +237,26 @@ export default function App() {
   const [reminderSync, setReminderSync] = useState<ReminderSyncState | null>(null);
   /** 权限刚开启时递增，驱动提醒计划立即补同步 */
   const [reminderNonce, setReminderNonce] = useState(0);
+  /** 备份时间记录变化后递增，刷新设置页提示与备份提醒计划 */
+  const [backupClockNonce, setBackupClockNonce] = useState(0);
   /** 通知总开关 + 默认提醒时间（只用于新建日程） */
   const notifyPrefs = useNotifyPrefs();
+  const hasBackupData =
+    schedules.length +
+      anniversaries.length +
+      moments.length +
+      recordSections.length +
+      recordEntries.length >
+    0;
+  const backupReminder = useMemo(
+    () => readBackupReminderStatus(today),
+    [today, backupClockNonce],
+  );
+
+  useEffect(() => {
+    if (!ready || !hasBackupData) return;
+    if (ensureBackupTrackingSince()) setBackupClockNonce((n) => n + 1);
+  }, [ready, hasBackupData]);
   /** 已添加到桌面的卡片（设置页里给纪念日卡片换绑用） */
   const [widgetForms, setWidgetForms] = useState<NativeWidgetForm[]>([]);
   const refreshWidgetForms = useCallback(async () => {
@@ -349,6 +376,17 @@ export default function App() {
 
   // 提醒计划计算与签名防抖：仅当提醒条目实质变化、自然日切换或刚获得通知权限时才下发原生重排
   // 通知总开关关闭时下发空计划，由原生侧清空已登记的提醒
+  const backupReminderSlot = useMemo(() => {
+    if (!isNativePlatform() || !notifyPrefs.enabled || !ready || !hasBackupData) return null;
+    return buildBackupReminderSlot({
+      lastExportAt: backupReminder.lastExportAt,
+      trackingSince: backupReminder.trackingSince,
+      time: notifyPrefs.time,
+      hasData: hasBackupData,
+      today,
+    });
+  }, [ready, notifyPrefs.enabled, notifyPrefs.time, backupReminder, hasBackupData, today]);
+
   const reminderPlan = useMemo(() => {
     if (!isNativePlatform()) return null;
     return reminderPlanForSync(
@@ -356,8 +394,9 @@ export default function App() {
       notifyPrefs.enabled,
       today,
       ready ? anniversaries : [],
+      backupReminderSlot,
     );
-  }, [ready, schedules, anniversaries, today, notifyPrefs.enabled]);
+  }, [ready, schedules, anniversaries, today, notifyPrefs.enabled, backupReminderSlot]);
 
   useEffect(() => {
     if (!reminderPlan) return;
@@ -599,6 +638,19 @@ export default function App() {
    */
   useEffect(() => {
     const openFromLaunch = (payload: LaunchIntentPayload) => {
+      if (payload.openSettings) {
+        setSheet(null);
+        setSectionId(null);
+        setSelectedScheduleId(null);
+        setOverviewOpen(false);
+        scrolls.current.settings = 0;
+        if (viewRef.current !== 'settings') setView('settings');
+        if (mainRef.current) mainRef.current.scrollTop = 0;
+        window.setTimeout(() => {
+          document.getElementById('settings-backup')?.scrollIntoView({ block: 'start' });
+        }, 120);
+        return;
+      }
       if (payload.openAnniversary) {
         setSheet(null);
         setSectionId(null);
@@ -1045,6 +1097,8 @@ export default function App() {
           }
           throw e;
         }
+        markBackupExportComplete();
+        setBackupClockNonce((n) => n + 1);
         showToast(
           chunks.length > 1
             ? `已保存 ${chunks.length} 个备份文件（共约${formatSize(totalSize)}）`
@@ -1072,6 +1126,8 @@ export default function App() {
           await new Promise((resolve) => window.setTimeout(resolve, 200));
         }
       }
+      markBackupExportComplete();
+      setBackupClockNonce((n) => n + 1);
       showToast(
         chunks.length > 1
           ? `已导出 ${chunks.length} 个备份文件（共约${formatSize(totalSize)}）`
@@ -1450,6 +1506,7 @@ export default function App() {
                 entries: recordEntries.length,
               }}
               trashCount={trashCount}
+              backupReminder={backupReminder}
               onExport={exportBackup}
               onRestoreFiles={handleRestoreFiles}
               onOpenTrash={() => openSheet({ kind: 'trash' })}

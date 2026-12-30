@@ -1723,6 +1723,14 @@ details.reminder > summary::-webkit-details-marker {
   color: var(--pencil);
 }
 
+.backup-nudge {
+  padding: 10px 12px;
+  border: 1.5px dashed var(--rule);
+  border-radius: var(--r-ctl);
+  background: color-mix(in oklab, var(--marker-yellow) 22%, var(--paper-card));
+  color: var(--ink-soft);
+}
+
 .settings-block .btn-ghost {
   align-self: flex-start;
   margin-top: 2px;

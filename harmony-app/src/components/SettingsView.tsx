@@ -46,6 +46,9 @@ import {
   writeCustomMelodies,
 } from '../lib/melody';
 import { BACKUP_APPLIED_EVENT } from '../lib/backup-state';
+import { describeLastBackupExport } from '../lib/backup-reminder';
+import type { BackupReminderStatus } from '../lib/backup-reminder';
+import { toISO } from '../lib/date';
 import type { MelodySong } from '../lib/melody';
 import { playHeatmapNote, unlockAudio } from '../lib/tone';
 import {
@@ -74,6 +77,8 @@ interface Props {
     entries: number;
   };
   trashCount: number;
+  /** 上次完整导出时间与 30 天备份提醒状态 */
+  backupReminder: BackupReminderStatus;
   onExport: () => void;
   onRestoreFiles: (files: File[]) => void | Promise<void>;
   onOpenTrash: () => void;
@@ -118,6 +123,7 @@ const RECORDER_MAX_NOTES_PER_LINE = 16;
 export function SettingsView({
   counts,
   trashCount,
+  backupReminder,
   onExport,
   onRestoreFiles,
   onOpenTrash,
@@ -176,6 +182,9 @@ export function SettingsView({
   const recorderTimersRef = useRef<number[]>([]);
   const unlockedSongs = MELODY_SONGS.filter((song) => unlockedMelodies.includes(song.id));
   const whackLevel = WHACK_LEVELS.find((level) => level.id === whackSettings.level) ?? WHACK_LEVELS[1];
+  const hasBackupData =
+    counts.schedules + counts.anniversaries + counts.moments + counts.sections + counts.entries > 0;
+  const lastExportLabel = describeLastBackupExport(backupReminder, toISO(new Date()));
 
   function changeWhackSettings(next: WhackSettings) {
     setWhackSettings(writeWhackSettings(next));
@@ -933,7 +942,7 @@ export function SettingsView({
         </div>
       </section>
 
-      <section className="zone">
+      <section className="zone" id="settings-backup">
         <div className="zone-head">
           <span className="zone-name">数据</span>
           <span className="zone-note">只保存在本机</span>
@@ -959,9 +968,20 @@ export function SettingsView({
             <span>记录</span>
             <span className="settings-value">{counts.entries} 条</span>
           </div>
+          <div className="settings-row">
+            <span>上次完整导出</span>
+            <span className="settings-value">{lastExportLabel}</span>
+          </div>
           <button type="button" className="btn-ghost" onClick={onExport}>
             导出备份
           </button>
+          {backupReminder.overdue && hasBackupData ? (
+            <p className="settings-hint backup-nudge" role="status">
+              {backupReminder.neverExported
+                ? '还没有导出过备份。数据只存在这台手机上，花一分钟导出一份会更安心。'
+                : `距上次完整导出已经 ${backupReminder.daysSince} 天，花一分钟再导出一份吧，换机或卸载也不怕丢。`}
+            </p>
+          ) : null}
           <div className="settings-actions">
             <button
               type="button"
@@ -988,8 +1008,9 @@ export function SettingsView({
             </p>
           ) : null}
           <p className="settings-hint">
-            备份包含日程、纪念日、随感、记录，以及主题、背景图、专注记录、乐谱、打地鼠、小猫和提醒偏好。
-            按年份分成多个文件，恢复时一次勾选全部。
+            备份包含日程、纪念日、随感、记录（含记录里的照片），以及主题、背景图、专注记录、乐谱、打地鼠、小猫和提醒偏好。
+            按年份分成多个文件，恢复时一次勾选全部。超过 30 天没完整导出时，这里会提醒你
+            {reminderNative ? '；开启通知后，当天还会收到一条系统提醒' : ''}。
           </p>
         </div>
       </section>
@@ -1035,11 +1056,12 @@ export function SettingsView({
                   </div>
                   <p className="settings-hint">
                     只影响新建日程；已有日程仍用各自保存的提醒时间，可在编辑时单独修改。
+                    备份提醒也在当天这个时间发出。
                   </p>
                 </>
               ) : (
                 <p className="settings-hint">
-                  已关闭：所有日程都不再提醒，新建日程默认也不会开启提醒。
+                  已关闭：包括备份提醒在内的所有系统提醒都不再弹出，新建日程也不会默认开启提醒。
                 </p>
               )}
               <div className="settings-row">
