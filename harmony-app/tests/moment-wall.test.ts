@@ -1,5 +1,5 @@
-// 随感照片墙：软木板排布（大图 + 侧栏小图 / 三张小图行）、顺序、宽度与图钉（纯函数）
-import { planMomentWall } from '../src/lib/moment-wall.ts';
+// 随感照片墙：软木板排布（大图 + 侧栏小图 / 三张小图行）、顺序、宽度、图钉与连线（纯函数）
+import { planMomentThreads, planMomentWall } from '../src/lib/moment-wall.ts';
 
 let failed = 0;
 
@@ -160,6 +160,25 @@ const minInner = 252; // 320px 窄屏：284 内容宽 - 板边框 6 - 板内边�
   check('宽屏 1 条居中大图', [wideOne[0].align, wideOne[0].tiles[0].width, wideOne[0].tiles[0].showCaption], ['center', 40, true]);
   const wideTwo = planMomentWall(moments.slice(0, 2), { wide: true });
   check('宽屏 2 条居中一主一小', [wideTwo[0].kind, wideTwo[0].align, wideTwo[0].tiles.map((tile) => tile.size)], ['hero', 'center', ['hero', 'small']]);
+}
+
+// ---- 图钉连线：确定性、只连已有随感、红蓝都有、弯向受控 ----
+{
+  const links = planMomentThreads(blocks);
+  const ids = new Set(moments.map((moment) => moment.id));
+  check('连线重复计算一致', JSON.stringify(links), JSON.stringify(planMomentThreads(blocks)));
+  check('连线只连接已有随感', links.every((link) => ids.has(link.from) && ids.has(link.to)), true);
+  check('连线不连自己', links.every((link) => link.from !== link.to), true);
+  check('连线没有重复边', new Set(links.map((link) => (link.from < link.to ? `${link.from}|${link.to}` : `${link.to}|${link.from}`))).size, links.length);
+  check('连线同时有红蓝两色', [links.some((link) => link.color === 'red'), links.some((link) => link.color === 'blue')], [true, true]);
+  check('连线数量适中', links.length > 0 && links.length <= moments.length, true);
+  check('连线弯向受控', links.every((link) => Math.abs(link.bend) >= 0.45 && Math.abs(link.bend) <= 1), true);
+
+  const wideLinks = planMomentThreads(planMomentWall(moments, { wide: true }));
+  check('宽屏也有红蓝连线', [wideLinks.some((link) => link.color === 'red'), wideLinks.some((link) => link.color === 'blue')], [true, true]);
+
+  check('只有 1 条随感时不画线', planMomentThreads(planMomentWall(moments.slice(0, 1))).length, 0);
+  check('2 条随感之间也有一条线', planMomentThreads(planMomentWall(moments.slice(0, 2))).length, 1);
 }
 
 if (failed > 0) {

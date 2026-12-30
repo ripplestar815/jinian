@@ -1614,7 +1614,45 @@ details.reminder > summary::-webkit-details-marker {
     var(--shadow-card);
 }
 
+.moment-threads {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  filter: drop-shadow(0.7px 1.1px 0 rgba(43, 41, 39, 0.22));
+}
+
+.moment-thread {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.86;
+  vector-effect: non-scaling-stroke;
+}
+
+.moment-thread-red {
+  stroke: #c45353;
+}
+
+.moment-thread-blue {
+  stroke: #3f6699;
+}
+
+:root[data-theme='dark'] .moment-thread-red {
+  stroke: #dd7a7a;
+}
+
+:root[data-theme='dark'] .moment-thread-blue {
+  stroke: #7da3d4;
+}
+
 .moment-block {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: flex-start;
   width: 100%;

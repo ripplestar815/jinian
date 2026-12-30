@@ -48,6 +48,16 @@ export interface MomentWallOptions {
   wide?: boolean;
 }
 
+export type MomentThreadColor = 'red' | 'blue';
+
+export interface MomentThreadLink {
+  from: string;
+  to: string;
+  color: MomentThreadColor;
+  /** -1..1，控制线往哪边弯以及弯多少 */
+  bend: number;
+}
+
 function hashString(text: string): number {
   let hash = 2166136261;
   for (let index = 0; index < text.length; index += 1) {
@@ -390,4 +400,52 @@ export function planMomentWall<T extends { id: string }>(
   }
 
   return wide ? planWide(moments) : planCompact(moments);
+}
+
+/**
+ * 图钉连线：按块内相邻照片与块之间首尾连接，生成红蓝两色线；只做装饰，
+ * 连线端点用随感 id 关联，组件按图钉实际位置算曲线。
+ */
+export function planMomentThreads<T extends { id: string }>(
+  blocks: readonly MomentWallBlock<T>[],
+): MomentThreadLink[] {
+  const links: MomentThreadLink[] = [];
+  const seen = new Set<string>();
+
+  const add = (from: string, to: string, color: MomentThreadColor) => {
+    if (!from || !to || from === to) return;
+    const key = from < to ? `${from}|${to}` : `${to}|${from}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const hash = hashString(`${key}:thread`);
+    const sign = hash & 1 ? 1 : -1;
+    const magnitude = 0.45 + ((hash >>> 8) % 55) / 100;
+    links.push({
+      from,
+      to,
+      color,
+      bend: Math.round(sign * magnitude * 100) / 100,
+    });
+  };
+
+  blocks.forEach((block, blockIndex) => {
+    const ids = block.tiles.map((tile) => tile.moment.id);
+    if (block.kind === 'hero') {
+      const heroTarget = ids.length > 2 ? ids[2] : ids[1];
+      if (heroTarget) add(ids[0], heroTarget, 'red');
+      if (ids.length > 2) add(ids[1], ids[ids.length - 1], 'blue');
+    } else {
+      if (ids.length >= 3) add(ids[0], ids[2], 'red');
+      if (ids.length === 4) add(ids[1], ids[3], 'blue');
+      if (ids.length === 2) add(ids[0], ids[1], blockIndex % 2 === 0 ? 'blue' : 'red');
+    }
+  });
+
+  for (let index = 0; index + 1 < blocks.length; index += 1) {
+    const prev = blocks[index].tiles[blocks[index].tiles.length - 1]?.moment.id;
+    const next = blocks[index + 1].tiles[0]?.moment.id;
+    if (prev && next) add(prev, next, index % 2 === 0 ? 'blue' : 'red');
+  }
+
+  return links;
 }

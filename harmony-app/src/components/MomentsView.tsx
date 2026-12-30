@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { formatMD, toISO } from '../lib/date';
 import { coverPhoto, momentPhotos } from '../lib/moments';
-import { planMomentWall } from '../lib/moment-wall';
-import type { MomentWallTile } from '../lib/moment-wall';
+import { planMomentThreads, planMomentWall } from '../lib/moment-wall';
+import type { MomentThreadLink, MomentWallTile } from '../lib/moment-wall';
 import { MomentsIcon } from './Icons';
 import { ThemeToggle } from './ThemeToggle';
 import type { Moment } from '../types';
@@ -19,11 +19,58 @@ interface Props {
 
 const norm = (text: string) => text.replace(/\s+/g, '').toLowerCase();
 
+interface ThreadAnchor {
+  x: number;
+  y: number;
+  radius: number;
+}
+
+interface ThreadPath {
+  d: string;
+  color: MomentThreadLink['color'];
+}
+
+/** 从图钉边缘出发画一条微微弯曲的棉线，避免线头压到图钉上 */
+function threadPathOf(from: ThreadAnchor, to: ThreadAnchor, link: MomentThreadLink): string {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const distance = Math.hypot(dx, dy) || 1;
+  const normalX = -dy / distance;
+  const normalY = dx / distance;
+  const midX = (from.x + to.x) / 2;
+  const midY = (from.y + to.y) / 2;
+  const offset = link.bend * Math.min(30, 8 + distance * 0.14);
+  const controlX = midX + normalX * offset;
+  const controlY = midY + normalY * offset;
+
+  const rim = (center: ThreadAnchor, targetX: number, targetY: number) => {
+    const vx = targetX - center.x;
+    const vy = targetY - center.y;
+    const length = Math.hypot(vx, vy) || 1;
+    const reach = center.radius + 0.8;
+    return {
+      x: center.x + (vx / length) * reach,
+      y: center.y + (vy / length) * reach,
+    };
+  };
+
+  const start = rim(from, controlX, controlY);
+  const end = rim(to, controlX, controlY);
+  return `M ${start.x.toFixed(1)} ${start.y.toFixed(1)} Q ${controlX.toFixed(1)} ${controlY.toFixed(1)} ${end.x.toFixed(1)} ${end.y.toFixed(1)}`;
+}
+
 export function MomentsView({ moments, loading, wide = false, onOpen, onNew }: Props) {
   const photoCount = moments.reduce((sum, moment) => sum + momentPhotos(moment).length, 0);
   const [query, setQuery] = useState('');
   const keyword = query.trim().toLowerCase();
   const filtering = keyword.length > 0;
+  const wallRef = useRef<HTMLDivElement | null>(null);
+  const threadSvgRef = useRef<SVGSVGElement | null>(null);
+  const [threads, setThreads] = useState<{ width: number; height: number; paths: ThreadPath[] }>({
+    width: 0,
+    height: 0,
+    paths: [],
+  });
 
   /** 匹配随感文字；纯日期片段（12月 / 12-08 / 2026-12-08）也能命中创建日期 */
   const matchMoment = (moment: Moment) => {
@@ -33,10 +80,65 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew }: P
     if (!key) return false;
     return [formatMD(iso), iso, iso.slice(5)].some((dateText) => norm(dateText).includes(key));
   };
-  const filtered = filtering ? moments.filter(matchMoment) : moments;
+  const filtered = useMemo(
+    () => (filtering ? moments.filter(matchMoment) : moments),
+    [moments, query, filtering],
+  );
   const searchEmptyText = `没有找到包含「${query.trim()}」的随感`;
-  const blocks = planMomentWall(filtered, { wide });
+  const blocks = useMemo(() => planMomentWall(filtered, { wide }), [filtered, wide]);
+  const threadLinks = useMemo(() => planMomentThreads(blocks), [blocks]);
   const sparse = filtered.length <= 2;
+
+  useLayoutEffect(() => {
+    const wall = wallRef.current;
+    const svg = threadSvgRef.current;
+    if (!wall || !svg) {
+      setThreads({ width: 0, height: 0, paths: [] });
+      return;
+    }
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
+      const board = svg.getBoundingClientRect();
+      if (board.width === 0 || board.height === 0) {
+        setThreads({ width: 0, height: 0, paths: [] });
+        return;
+      }
+      const anchors = new Map<string, ThreadAnchor>();
+      wall.querySelectorAll<HTMLElement>('.moment-tile').forEach((tile) => {
+        const id = tile.dataset.momentId;
+        const pin = tile.querySelector<HTMLElement>('.moment-pin');
+        if (!id || !pin) return;
+        const rect = pin.getBoundingClientRect();
+        anchors.set(id, {
+          x: rect.left + rect.width / 2 - board.left,
+          y: rect.top + rect.height / 2 - board.top,
+          radius: Math.min(rect.width, rect.height) / 2,
+        });
+      });
+      const paths: ThreadPath[] = [];
+      for (const link of threadLinks) {
+        const from = anchors.get(link.from);
+        const to = anchors.get(link.to);
+        if (!from || !to) continue;
+        paths.push({ d: threadPathOf(from, to, link), color: link.color });
+      }
+      setThreads({ width: Math.round(board.width), height: Math.round(board.height), paths });
+    };
+    const schedule = () => {
+      if (frame) return;
+      frame = window.requestAnimationFrame(measure);
+    };
+    measure();
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(schedule) : null;
+    observer?.observe(wall);
+    window.addEventListener('resize', schedule);
+    return () => {
+      if (frame) window.cancelAnimationFrame(frame);
+      observer?.disconnect();
+      window.removeEventListener('resize', schedule);
+    };
+  }, [threadLinks, blocks, wide]);
 
   const renderTile = (tile: MomentWallTile<Moment>) => {
     const { moment, size, width, aspect, tilt, pin, pinX, drop, showCaption } = tile;
@@ -49,6 +151,7 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew }: P
         key={moment.id}
         type="button"
         className="moment-tile"
+        data-moment-id={moment.id}
         data-size={size}
         data-aspect={aspect}
         data-pin={pin}
@@ -142,7 +245,29 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew }: P
           </button>
         </div>
       ) : (
-        <div className={`moment-wall${sparse ? ' is-sparse' : ''}`} data-count={filtered.length}>
+        <div
+          ref={wallRef}
+          className={`moment-wall${sparse ? ' is-sparse' : ''}`}
+          data-count={filtered.length}
+        >
+          <svg
+            ref={threadSvgRef}
+            className="moment-threads"
+            aria-hidden="true"
+            focusable="false"
+            viewBox={threads.width > 0 ? `0 0 ${threads.width} ${threads.height}` : undefined}
+            preserveAspectRatio="none"
+          >
+            {threads.width > 0
+              ? threads.paths.map((path, index) => (
+                  <path
+                    key={`${path.color}-${index}`}
+                    className={`moment-thread moment-thread-${path.color}`}
+                    d={path.d}
+                  />
+                ))
+              : null}
+          </svg>
           {blocks.map((block, blockIndex) => {
             if (block.kind === 'hero') {
               const [hero, ...side] = block.tiles;
