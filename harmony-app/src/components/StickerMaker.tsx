@@ -36,12 +36,21 @@ interface MaskSnapshot {
   alpha: Uint8ClampedArray;
 }
 
+interface PinchState {
+  startDistance: number;
+  startZoom: number;
+  /** 捏合开始时双指中点下的画面归一化坐标，缩放后继续跟住手指 */
+  focalU: number;
+  focalV: number;
+}
+
 interface PanState {
-  pointerId: number;
-  startX: number;
-  startY: number;
+  pointers: Map<number, Point>;
+  mode: 'pan' | 'pinch';
+  startPointer: Point;
   startLeft: number;
   startTop: number;
+  pinch: PinchState | null;
 }
 
 const EDIT_MAX_EDGE = 840;
@@ -49,14 +58,13 @@ const DIE_CUT_RADIUS = 6;
 const SAVE_MAX_EDGE = 512;
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 4;
-const ZOOM_STEP = 0.5;
 const UNDO_LIMIT = 12;
 
 const TOOL_HINTS: Record<MakerTool, string> = {
-  lasso: '放大后用套索沿着人像 / 风景轮廓慢慢画一圈并松手，圈内会变成贴纸；画错了可以点「撤回上一步」。',
-  wand: '放大后点一下要抠掉的背景，相连的相近颜色会一起消失；容差越大去掉得越多。',
-  erase: '放大后在预览上涂抹，擦掉不要的边缘；擦多了可以撤回上一步。',
-  pan: '放大后拖动画面查看细节；换回套索或魔棒时，落点会按放大后的位置精准计算。',
+  pan: '默认工具：单指拖动画面，双指捏合放大 / 缩小查看细节；要抠图时再切到套索、魔棒或橡皮擦，落点会按当前缩放精准计算。',
+  lasso: '沿着人像 / 风景轮廓慢慢画一圈并松手，圈内会变成贴纸；需要放大细节时切回「拖动画布」双指捏合，画错了点「撤回上一步」。',
+  wand: '点一下要抠掉的背景，相连的相近颜色会一起消失；容差越大去掉得越多。放大细节请切回「拖动画布」双指捏合。',
+  erase: '在预览上涂抹，擦掉不要的边缘；擦多了可以点「撤回上一步」。',
 };
 
 function clamp(value: number, min: number, max: number): number {
@@ -181,7 +189,7 @@ function maskBounds(mask: HTMLCanvasElement): Bounds | null {
 export function StickerMaker({ onClose, onSaved }: Props) {
   const [source, setSource] = useState<string | null>(null);
   const [workSize, setWorkSize] = useState<CanvasSize | null>(null);
-  const [tool, setTool] = useState<MakerTool>('lasso');
+  const [tool, setTool] = useState<MakerTool>('pan');
   const [brush, setBrush] = useState(34);
   const [tolerance, setTolerance] = useState(46);
   const [name, setName] = useState('');
@@ -204,6 +212,8 @@ export function StickerMaker({ onClose, onSaved }: Props) {
   const lassoRef = useRef<Point[]>([]);
   const drawingRef = useRef<null | 'lasso' | 'brush'>(null);
   const panRef = useRef<PanState | null>(null);
+  const zoomRef = useRef(1);
+  const pinchFocusRef = useRef<{ u: number; v: number; x: number; y: number } | null>(null);
   const lastPointRef = useRef<Point | null>(null);
   const frameRef = useRef(0);
 
@@ -252,6 +262,11 @@ export function StickerMaker({ onClose, onSaved }: Props) {
       window.removeEventListener('resize', measure);
     };
   }, [workSize]);
+
+  function updateMakerZoom(next: number) {
+    zoomRef.current = next;
+    setZoom(next);
+  }
 
   const clearHistory = () => {
     historyRef.current = [];
@@ -307,8 +322,10 @@ export function StickerMaker({ onClose, onSaved }: Props) {
     setError(null);
     setWorkSize(null);
     setStageSize(null);
-    setZoom(1);
+    pinchFocusRef.current = null;
+    updateMakerZoom(1);
     setPanning(false);
+    panRef.current = null;
     composedRef.current = null;
     clearHistory();
     try {
@@ -332,7 +349,7 @@ export function StickerMaker({ onClose, onSaved }: Props) {
       maskCtx.fillRect(0, 0, width, height);
       workRef.current = work;
       maskRef.current = mask;
-      setTool('lasso');
+      setTool('pan');
       setSource(dataUrl);
       setWorkSize({ width, height });
     } catch (e) {
@@ -404,24 +421,52 @@ export function StickerMaker({ onClose, onSaved }: Props) {
         })()
       : null;
 
-  function applyZoom(next: number) {
-    const target = Math.round(clamp(next, MIN_ZOOM, MAX_ZOOM) * 10) / 10;
-    if (target === zoom) return;
+  /** 把双指中点下的画面锚点滚回手指下方 */
+  function syncPinchFocus() {
+    const focus = pinchFocusRef.current;
     const stage = stageRef.current;
-    const centerX = stage ? (stage.scrollLeft + stage.clientWidth / 2) / zoom : 0;
-    const centerY = stage ? (stage.scrollTop + stage.clientHeight / 2) / zoom : 0;
-    setZoom(target);
-    window.requestAnimationFrame(() => {
-      const current = stageRef.current;
-      if (!current) return;
-      if (target <= MIN_ZOOM) {
-        current.scrollLeft = 0;
-        current.scrollTop = 0;
-      } else {
-        current.scrollLeft = centerX * target - current.clientWidth / 2;
-        current.scrollTop = centerY * target - current.clientHeight / 2;
-      }
-    });
+    const canvas = previewRef.current;
+    if (!focus || !stage || !canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const anchorX = rect.left + focus.u * rect.width;
+    const anchorY = rect.top + focus.v * rect.height;
+    stage.scrollLeft += anchorX - focus.x;
+    stage.scrollTop += anchorY - focus.y;
+  }
+
+  /** 双指捏合时更新缩放，并在 DOM 更新后由 layout effect 跟住手指中点 */
+  function zoomAroundPoint(nextZoom: number, u: number, v: number, clientX: number, clientY: number) {
+    const target = Math.round(clamp(nextZoom, MIN_ZOOM, MAX_ZOOM) * 100) / 100;
+    pinchFocusRef.current = { u, v, x: clientX, y: clientY };
+    if (Math.abs(target - zoomRef.current) < 0.005) {
+      // 缩放已到上下限时，双指平移仍要让画面跟手
+      syncPinchFocus();
+      return;
+    }
+    updateMakerZoom(target);
+  }
+
+  useLayoutEffect(() => {
+    syncPinchFocus();
+  }, [zoom]);
+
+  function startPinch(pan: PanState) {
+    const canvas = previewRef.current;
+    if (!canvas) return;
+    const points = Array.from(pan.pointers.values());
+    if (points.length < 2) return;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const [first, second] = points;
+    const mid = { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 };
+    pan.mode = 'pinch';
+    pan.pinch = {
+      startDistance: Math.hypot(second.x - first.x, second.y - first.y) || 1,
+      startZoom: zoomRef.current,
+      focalU: (mid.x - rect.left) / rect.width,
+      focalV: (mid.y - rect.top) / rect.height,
+    };
   }
 
   function pointFromEvent(event: ReactPointerEvent<HTMLCanvasElement>): Point | null {
@@ -526,15 +571,28 @@ export function StickerMaker({ onClose, onSaved }: Props) {
       const stage = stageRef.current;
       if (!stage) return;
       event.preventDefault();
-      event.currentTarget.setPointerCapture(event.pointerId);
-      panRef.current = {
-        pointerId: event.pointerId,
-        startX: event.clientX,
-        startY: event.clientY,
-        startLeft: stage.scrollLeft,
-        startTop: stage.scrollTop,
-      };
-      setPanning(true);
+      const existing = panRef.current;
+      if (existing && existing.pointers.size >= 2) return;
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId);
+      } catch {
+        // 不支持指针捕获时仍可依靠正常事件
+      }
+      const point = { x: event.clientX, y: event.clientY };
+      if (!existing) {
+        panRef.current = {
+          pointers: new Map([[event.pointerId, point]]),
+          mode: 'pan',
+          startPointer: point,
+          startLeft: stage.scrollLeft,
+          startTop: stage.scrollTop,
+          pinch: null,
+        };
+        setPanning(true);
+        return;
+      }
+      existing.pointers.set(event.pointerId, point);
+      if (existing.pointers.size >= 2) startPinch(existing);
       return;
     }
     const point = pointFromEvent(event);
@@ -560,12 +618,21 @@ export function StickerMaker({ onClose, onSaved }: Props) {
 
   function handlePointerMove(event: ReactPointerEvent<HTMLCanvasElement>) {
     const pan = panRef.current;
-    if (pan && pan.pointerId === event.pointerId) {
+    if (pan && pan.pointers.has(event.pointerId)) {
       const stage = stageRef.current;
       if (!stage) return;
       event.preventDefault();
-      stage.scrollLeft = pan.startLeft - (event.clientX - pan.startX);
-      stage.scrollTop = pan.startTop - (event.clientY - pan.startY);
+      pan.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (pan.mode === 'pinch' && pan.pinch && pan.pointers.size >= 2) {
+        const [first, second] = Array.from(pan.pointers.values());
+        const distance = Math.hypot(second.x - first.x, second.y - first.y) || 1;
+        const nextZoom = pan.pinch.startZoom * (distance / pan.pinch.startDistance);
+        const mid = { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 };
+        zoomAroundPoint(nextZoom, pan.pinch.focalU, pan.pinch.focalV, mid.x, mid.y);
+        return;
+      }
+      stage.scrollLeft = pan.startLeft - (event.clientX - pan.startPointer.x);
+      stage.scrollTop = pan.startTop - (event.clientY - pan.startPointer.y);
       return;
     }
     const mode = drawingRef.current;
@@ -592,12 +659,27 @@ export function StickerMaker({ onClose, onSaved }: Props) {
 
   function handlePointerUp(event: ReactPointerEvent<HTMLCanvasElement>) {
     const pan = panRef.current;
-    if (pan && pan.pointerId === event.pointerId) {
-      panRef.current = null;
-      setPanning(false);
+    if (pan && pan.pointers.has(event.pointerId)) {
+      pan.pointers.delete(event.pointerId);
       if (event.currentTarget.hasPointerCapture(event.pointerId)) {
         event.currentTarget.releasePointerCapture(event.pointerId);
       }
+      const stage = stageRef.current;
+      if (pan.pointers.size === 0) {
+        panRef.current = null;
+        setPanning(false);
+        return;
+      }
+      if (pan.pointers.size === 1) {
+        // 双指松开一根后，剩下的手指继续平移画布，不跳回原位
+        pan.mode = 'pan';
+        pan.pinch = null;
+        pan.startPointer = Array.from(pan.pointers.values())[0];
+        pan.startLeft = stage?.scrollLeft ?? 0;
+        pan.startTop = stage?.scrollTop ?? 0;
+        return;
+      }
+      startPinch(pan);
       return;
     }
     const mode = drawingRef.current;
@@ -648,7 +730,8 @@ export function StickerMaker({ onClose, onSaved }: Props) {
     setSource(null);
     setWorkSize(null);
     setStageSize(null);
-    setZoom(1);
+    pinchFocusRef.current = null;
+    updateMakerZoom(1);
     setPanning(false);
     panRef.current = null;
     composedRef.current = null;
@@ -755,8 +838,9 @@ export function StickerMaker({ onClose, onSaved }: Props) {
                 <span>{busy ? '正在读取照片…' : '从相册选一张照片'}</span>
               </button>
               <p className="settings-hint">
-                把照片里的人像或风景抠成透明底贴纸：可以放大画布再用套索圈出轮廓，或用魔棒点掉背景；
-                画错了随时撤回上一步。照片只在本机处理，不会上传。
+                把照片里的人像或风景抠成透明底贴纸：默认是「拖动画布」，双指捏合可放大 / 缩小，
+                单指拖动查看细节；要抠图时再切到套索或魔棒，画错了随时撤回上一步。
+                照片只在本机处理，不会上传。
               </p>
             </div>
           ) : (
@@ -788,46 +872,24 @@ export function StickerMaker({ onClose, onSaved }: Props) {
                 )}
               </div>
 
-              <div className="sticker-maker-zoom" role="group" aria-label="画布缩放">
-                <span className="sticker-maker-zoom-label">画布</span>
+              <div className="sticker-maker-undo-row">
                 <button
                   type="button"
-                  className="chip chip-compact"
-                  disabled={busy || zoom <= MIN_ZOOM}
-                  aria-label="缩小画布"
-                  onClick={() => applyZoom(zoom - ZOOM_STEP)}
+                  className="chip sticker-maker-undo-btn"
+                  disabled={historyCount === 0 || busy || saving}
+                  onClick={undoLastStep}
                 >
-                  −
-                </button>
-                <span className="sticker-maker-zoom-value" aria-live="polite">
-                  {Math.round(zoom * 100)}%
-                </span>
-                <button
-                  type="button"
-                  className="chip chip-compact"
-                  disabled={busy || zoom >= MAX_ZOOM}
-                  aria-label="放大画布"
-                  onClick={() => applyZoom(zoom + ZOOM_STEP)}
-                >
-                  ＋
-                </button>
-                <button
-                  type="button"
-                  className="chip chip-compact"
-                  disabled={busy || zoom <= MIN_ZOOM}
-                  onClick={() => applyZoom(MIN_ZOOM)}
-                >
-                  适应窗口
+                  撤回上一步{historyCount > 0 ? `（${historyCount}）` : ''}
                 </button>
               </div>
 
               <div className="sticker-maker-tools" role="group" aria-label="抠图工具">
                 {(
                   [
+                    ['pan', '拖动画布'],
                     ['lasso', '套索'],
                     ['wand', '魔棒去背景'],
                     ['erase', '橡皮擦'],
-                    ['pan', '拖动画布'],
                   ] as Array<[MakerTool, string]>
                 ).map(([value, label]) => (
                   <button
@@ -873,14 +935,6 @@ export function StickerMaker({ onClose, onSaved }: Props) {
               <p className="settings-hint sticker-maker-hint">{TOOL_HINTS[tool]}</p>
 
               <div className="sticker-maker-row">
-                <button
-                  type="button"
-                  className="chip"
-                  disabled={historyCount === 0 || busy || saving}
-                  onClick={undoLastStep}
-                >
-                  撤回上一步{historyCount > 0 ? `（${historyCount}）` : ''}
-                </button>
                 <button type="button" className="chip" disabled={busy} onClick={resetMask}>
                   重置选区
                 </button>
