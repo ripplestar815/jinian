@@ -5,6 +5,7 @@ import {
   PHOTO_HANDLE_HOLD_MS,
   baseCenterFromRect,
   clampPhotoOffset,
+  clampStickerCenter,
   decidePhotoPress,
   edgeAutoScrollVelocity,
   photoTransformString,
@@ -149,6 +150,69 @@ function near(name: string, actual: number, expected: number, tolerance = 1e-6) 
     clampPhotoOffset({ ...base, offsetX: -999, offsetY: 0, wallWidth: 120 }),
     { x: -60, y: 0 },
   );
+}
+
+// ---- 3.1 木板边界：旋转后的真实包围盒也完整留在墙内 ----
+{
+  const width = 260;
+  const height = 190;
+  const pinXPct = 45;
+  const tiltDeg = 2.5;
+  const wallWidth = 360;
+  const wallHeight = 800;
+  const margin = 10;
+  const rad = (tiltDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const ox = (pinXPct / 100) * width;
+  const vx = width / 2 - ox;
+  const vy = height / 2;
+  const shiftY = sin * vx + cos * vy - vy;
+  const halfH = (Math.abs(width * sin) + Math.abs(height * cos)) / 2;
+  const top = clampPhotoOffset({
+    offsetX: 0,
+    offsetY: -9999,
+    baseCenterX: 180,
+    baseCenterY: 110,
+    tileWidth: width,
+    tileHeight: height,
+    wallWidth,
+    wallHeight,
+    margin,
+    tiltDeg,
+    pinXPct,
+  });
+  near('倾斜照片上边界不露出木板', 110 + top.y + shiftY - halfH, margin, 1e-6);
+  const bottom = clampPhotoOffset({
+    offsetX: 0,
+    offsetY: 9999,
+    baseCenterX: 180,
+    baseCenterY: 110,
+    tileWidth: width,
+    tileHeight: height,
+    wallWidth,
+    wallHeight,
+    margin,
+    tiltDeg,
+    pinXPct,
+  });
+  near('倾斜照片下边界不露出木板', 110 + bottom.y + shiftY + halfH, wallHeight - margin, 1e-6);
+}
+
+{
+  const wall: RectBox = { left: 40, top: 500, width: 360, height: 900 };
+  const rotation = 45;
+  const rad = (rotation * Math.PI) / 180;
+  const width = 80 * 1.5;
+  const height = 120 * 1.5;
+  const halfW = (width * Math.abs(Math.cos(rad)) + height * Math.abs(Math.sin(rad))) / 2;
+  const halfH = (width * Math.abs(Math.sin(rad)) + height * Math.abs(Math.cos(rad))) / 2;
+  const farBottom = clampStickerCenter(9999, 9999, 80, 120, 1.5, wall, rotation);
+  near('旋转贴纸右边界留在木板内', farBottom.x + halfW, wall.left + wall.width, 1e-6);
+  near('旋转贴纸下边界留在木板内', farBottom.y + halfH, wall.top + wall.height, 1e-6);
+  const farTop = clampStickerCenter(-9999, -9999, 80, 120, 1.5, wall, rotation);
+  near('旋转贴纸左边界留在木板内', farTop.x - halfW, wall.left, 1e-6);
+  near('旋转贴纸上边界留在木板内', farTop.y - halfH, wall.top, 1e-6);
 }
 
 // ---- 4. 变换字符串与 -0 规范化 ----

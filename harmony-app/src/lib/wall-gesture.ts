@@ -29,7 +29,7 @@ export const PHOTO_CARD_POINTER_SLOP_PX = 6;
 /** 桌面鼠标按住不动 350ms 也允许拿起 */
 export const PHOTO_CARD_POINTER_HOLD_MS = 350;
 /** 照片与软木板边缘保留的安全间距 */
-export const WALL_EDGE_MARGIN = 8;
+export const WALL_EDGE_MARGIN = 10;
 
 export type PhotoPressDecision = 'wait' | 'activate' | 'cancel';
 
@@ -73,35 +73,58 @@ export interface PhotoClampInput {
   /** 未加手动平移时卡片中心相对墙左上角的坐标 */
   baseCenterX: number;
   baseCenterY: number;
-  /** 未旋转时的布局宽高 */
+  /** 卡片未旋转时的布局宽高 */
   tileWidth: number;
   tileHeight: number;
   wallWidth: number;
   wallHeight: number;
   margin?: number;
+  /** 卡片倾斜角度与图钉横向位置：用来按旋转后的真实包围盒钳制，避免角部探出木板 */
+  tiltDeg?: number;
+  pinXPct?: number;
+  scale?: number;
 }
 
 /** 把手动偏移钳制在软木板可视范围内，返回偏移量（不是中心点） */
 export function clampPhotoOffset(input: PhotoClampInput): Point {
   const margin = input.margin ?? WALL_EDGE_MARGIN;
-  const halfW = Math.max(0, input.tileWidth) / 2;
-  const halfH = Math.max(0, input.tileHeight) / 2;
+  const tileWidth = Math.max(0, input.tileWidth);
+  const tileHeight = Math.max(0, input.tileHeight);
+  const scale = Math.max(0.1, input.scale ?? 1);
+  const tiltDeg = input.tiltDeg ?? 0;
+  const pinXPct = input.pinXPct ?? 50;
+  const rad = (tiltDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  // 绕图钉原点旋转后，真实包围盒的中心相对未旋转中心会偏移，半宽 / 半高也会变大
+  const originX = (pinXPct / 100) * tileWidth;
+  const vx = tileWidth / 2 - originX;
+  const vy = tileHeight / 2;
+  const rvx = cos * vx - sin * vy;
+  const rvy = sin * vx + cos * vy;
+  const shiftX = (rvx - vx) * scale;
+  const shiftY = (rvy - vy) * scale;
+  const halfW = (Math.abs(tileWidth * cos) + Math.abs(tileHeight * sin)) * scale / 2;
+  const halfH = (Math.abs(tileWidth * sin) + Math.abs(tileHeight * cos)) * scale / 2;
   const minCenterX = margin + halfW;
   const maxCenterX = input.wallWidth - margin - halfW;
   const minCenterY = margin + halfH;
   const maxCenterY = input.wallHeight - margin - halfH;
 
-  const rawCenterX = input.baseCenterX + input.offsetX;
-  const rawCenterY = input.baseCenterY + input.offsetY;
-  const centerX =
+  const rawVisualX = input.baseCenterX + input.offsetX + shiftX;
+  const rawVisualY = input.baseCenterY + input.offsetY + shiftY;
+  const visualX =
     minCenterX <= maxCenterX
-      ? clampNumber(rawCenterX, minCenterX, maxCenterX)
+      ? clampNumber(rawVisualX, minCenterX, maxCenterX)
       : input.wallWidth / 2;
-  const centerY =
+  const visualY =
     minCenterY <= maxCenterY
-      ? clampNumber(rawCenterY, minCenterY, maxCenterY)
+      ? clampNumber(rawVisualY, minCenterY, maxCenterY)
       : input.wallHeight / 2;
-  return { x: centerX - input.baseCenterX, y: centerY - input.baseCenterY };
+  return {
+    x: visualX - shiftX - input.baseCenterX,
+    y: visualY - shiftY - input.baseCenterY,
+  };
 }
 
 /**
@@ -215,13 +238,37 @@ export function clampStickerCenter(
   baseWidth: number,
   baseHeight: number,
   scale: number,
-  pageBox: RectBox,
+  box: RectBox,
+  rotationDeg = 0,
 ): Point {
-  const halfW = (baseWidth * scale) / 2;
-  const halfH = (baseHeight * scale) / 2;
+  const rad = (rotationDeg * Math.PI) / 180;
+  const cos = Math.abs(Math.cos(rad));
+  const sin = Math.abs(Math.sin(rad));
+  const width = baseWidth * scale;
+  const height = baseHeight * scale;
+  const halfW = (width * cos + height * sin) / 2;
+  const halfH = (width * sin + height * cos) / 2;
+  const insetX = Math.min(halfW, box.width / 2);
+  const insetY = Math.min(halfH, box.height / 2);
   return {
-    x: clampNumber(cx, Math.min(halfW, pageBox.width / 2), Math.max(pageBox.width - halfW, pageBox.width / 2)),
-    y: clampNumber(cy, Math.min(halfH, pageBox.height / 2), Math.max(pageBox.height - halfH, pageBox.height / 2)),
+    x: clampNumber(cx, box.left + insetX, box.left + box.width - insetX),
+    y: clampNumber(cy, box.top + insetY, box.top + box.height - insetY),
+  };
+}
+
+/** 图片底部是否在木板内 */
+export function readWallBox(page: HTMLElement): RectBox {
+  const pageRect = page.getBoundingClientRect();
+  const wall = page.querySelector<HTMLElement>('.moment-wall');
+  if (!wall) {
+    return { left: 0, top: 0, width: Math.max(1, pageRect.width), height: Math.max(1, pageRect.height) };
+  }
+  const rect = wall.getBoundingClientRect();
+  return {
+    left: rect.left - pageRect.left,
+    top: rect.top - pageRect.top,
+    width: Math.max(1, rect.width),
+    height: Math.max(1, rect.height),
   };
 }
 
@@ -230,12 +277,13 @@ export function clampStickerCenter(
  * 锚点存在且未被边界钳制时，与 placementFromStickerCenter 互为精确往返（不跳位）。
  */
 export function stickerCenterFromPlacement(
-  item: Pick<PlacedSticker, 'anchor' | 'rx' | 'ry' | 'fx' | 'fy' | 'scale'>,
+  item: Pick<PlacedSticker, 'anchor' | 'rx' | 'ry' | 'fx' | 'fy' | 'scale'> & { rotation?: number },
   anchors: ReadonlyMap<string, RectBox>,
   pageBox: RectBox,
   baseWidth: number,
   baseHeight: number,
   fallbackToPageFraction: boolean,
+  clampBox: RectBox = pageBox,
 ): Point | null {
   let cx = 0;
   let cy = 0;
@@ -253,7 +301,7 @@ export function stickerCenterFromPlacement(
       cy = anchor.top + item.ry * anchor.height;
     }
   }
-  return clampStickerCenter(cx, cy, baseWidth, baseHeight, item.scale, pageBox);
+  return clampStickerCenter(cx, cy, baseWidth, baseHeight, item.scale, clampBox, item.rotation ?? 0);
 }
 
 /** 由屏幕预览位姿生成要保存的 PlacedSticker */
@@ -330,6 +378,7 @@ export function previewFromDrag(
   baseWidth: number,
   baseHeight: number,
   pageBox: RectBox,
+  clampBox: RectBox = pageBox,
 ): StickerPose {
   const center = clampStickerCenter(
     baseline.center.x + (currentPointer.x - baseline.pointer.x),
@@ -337,7 +386,8 @@ export function previewFromDrag(
     baseWidth,
     baseHeight,
     baseline.scale,
-    pageBox,
+    clampBox,
+    baseline.rotation,
   );
   return {
     left: center.x,
@@ -353,6 +403,7 @@ export function previewFromPinch(
   baseWidth: number,
   baseHeight: number,
   pageBox: RectBox,
+  clampBox: RectBox = pageBox,
 ): StickerPose | null {
   const metrics = pinchMetrics(points);
   if (!metrics) return null;
@@ -366,7 +417,8 @@ export function previewFromPinch(
     baseWidth,
     baseHeight,
     scale,
-    pageBox,
+    clampBox,
+    rotation,
   );
   return { left: center.x, top: center.y, scale, rotation };
 }

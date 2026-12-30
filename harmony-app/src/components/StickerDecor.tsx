@@ -2,17 +2,14 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { PointerEvent as ReactPointerEvent, RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  BUILTIN_STICKERS,
   MAX_PLACED_STICKERS,
   STICKER_UPDATED_EVENT,
   resolveSticker,
   sanitizePlacedStickers,
   stickerBaseSize,
-  stickerVisibleInPicker,
 } from '../lib/stickers';
 import type {
   PlacedSticker,
-  StickerBuiltinPack,
   StickerDef,
   StickerLibraryState,
 } from '../lib/stickers';
@@ -30,6 +27,7 @@ import {
   placementFromStickerCenter,
   previewFromDrag,
   previewFromPinch,
+  readWallBox,
   stickerCenterFromPlacement,
   stickerTransformString,
 } from '../lib/wall-gesture';
@@ -43,9 +41,6 @@ interface Props {
   layoutKey: string;
   filtering: boolean;
   decorating: boolean;
-  /** 是否有手动挪过位置的照片，用来显示「复位照片」 */
-  hasCustomPhotoLayout?: boolean;
-  onResetPhotoLayout?: () => void;
   onExitDecorating: () => void;
   onManageStickers: () => void;
 }
@@ -86,18 +81,6 @@ interface GestureState {
   moved: boolean;
   ended: boolean;
   removeListeners: () => void;
-}
-
-type TrayTab = 'all' | 'custom' | StickerBuiltinPack;
-
-const TRAY_TABS: Array<{ value: TrayTab; label: string }> = [
-  { value: 'all', label: '全部' },
-  { value: 'doodle', label: '手绘' },
-  { value: 'custom', label: '我的' },
-];
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
 }
 
 function measureAnchors(page: HTMLElement): Map<string, Box> {
@@ -157,8 +140,6 @@ export function StickerDecor({
   layoutKey,
   filtering,
   decorating,
-  hasCustomPhotoLayout = false,
-  onResetPhotoLayout,
   onExitDecorating,
   onManageStickers,
 }: Props) {
@@ -166,7 +147,6 @@ export function StickerDecor({
   const [loaded, setLoaded] = useState(false);
   const [measured, setMeasured] = useState<MeasuredSticker[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [tab, setTab] = useState<TrayTab>('all');
   const [trayNote, setTrayNote] = useState<string | null>(null);
 
   const placedRef = useRef<PlacedSticker[]>([]);
@@ -188,6 +168,7 @@ export function StickerDecor({
       const page = pageRef.current;
       if (!page) return [];
       const pageBox = readPageBox(page);
+      const wallBox = readWallBox(page);
       const anchors = measureAnchors(page);
       const next: MeasuredSticker[] = [];
       for (const item of items) {
@@ -212,6 +193,7 @@ export function StickerDecor({
           base.width,
           base.height,
           !filtering,
+          wallBox,
         );
         if (!center) continue;
         next.push({
@@ -341,6 +323,7 @@ export function StickerDecor({
     const page = pageRef.current;
     if (!page) return null;
     const pageBox = readPageBox(page);
+    const clampBox = readWallBox(page);
     if (gesture.mode === 'pinch' && gesture.pointers.size >= 2) {
       const points = Array.from(gesture.pointers.values());
       return previewFromPinch(
@@ -356,6 +339,7 @@ export function StickerDecor({
         gesture.baseWidth,
         gesture.baseHeight,
         pageBox,
+        clampBox,
       );
     }
     const remaining = Array.from(gesture.pointers.values())[0] ?? gesture.startPointer;
@@ -370,6 +354,7 @@ export function StickerDecor({
       gesture.baseWidth,
       gesture.baseHeight,
       pageBox,
+      clampBox,
     );
   }, [pageRef]);
 
@@ -680,6 +665,7 @@ export function StickerDecor({
         return;
       }
       const pageRect = page.getBoundingClientRect();
+      const wallBox = readWallBox(page);
       const scroller = page.closest('.main') as HTMLElement | null;
       const scrollerRect = scroller?.getBoundingClientRect();
       const visibleCenterX = scrollerRect
@@ -689,24 +675,17 @@ export function StickerDecor({
         ? scrollerRect.top + Math.min(scrollerRect.height * 0.42, 300)
         : pageRect.top + Math.min(pageRect.height * 0.34, 260);
       const base = stickerBaseSize(def);
-      const halfW = base.width / 2;
-      const halfH = base.height / 2;
-      const pageWidth = Math.max(1, pageRect.width);
-      const pageHeight = Math.max(1, pageRect.height);
-      const start = {
-        x: clamp(
-          visibleCenterX - pageRect.left,
-          Math.min(halfW, pageWidth / 2),
-          Math.max(pageWidth - halfW, pageWidth / 2),
-        ),
-        y: clamp(
-          visibleCenterY - pageRect.top,
-          Math.min(halfH, pageHeight / 2),
-          Math.max(pageHeight - halfH, pageHeight / 2),
-        ),
-      };
       const maxZ = placedRef.current.reduce((max, item) => Math.max(max, item.z), 0);
       const rotation = Math.round((Math.random() * 10 - 5) * 10) / 10;
+      const start = clampStickerCenter(
+        visibleCenterX - pageRect.left,
+        visibleCenterY - pageRect.top,
+        base.width,
+        base.height,
+        1,
+        wallBox,
+        rotation,
+      );
       const baseItem: PlacedSticker = {
         id: newPlacedStickerId(),
         stickerId: def.id,
@@ -730,20 +709,40 @@ export function StickerDecor({
   const updateSelected = useCallback(
     (patch: Partial<PlacedSticker>) => {
       if (!selectedId) return;
-      const next = placedRef.current.map((item) =>
-        item.id === selectedId
-          ? {
-              ...item,
-              ...patch,
-              scale: clampNumber(patch.scale ?? item.scale, 0.3, 3.5),
-              rotation: normalizeStickerRotation(patch.rotation ?? item.rotation),
-            }
-          : item,
-      );
+      const page = pageRef.current;
+      const pageBox = page ? readPageBox(page) : null;
+      const wallBox = page ? readWallBox(page) : null;
+      const anchors = page ? measureAnchors(page) : null;
+      const current = measuredRef.current.find((entry) => entry.item.id === selectedId);
+      const next = placedRef.current.map((item) => {
+        if (item.id !== selectedId) return item;
+        const scale = clampNumber(patch.scale ?? item.scale, 0.3, 3.5);
+        const rotation = normalizeStickerRotation(patch.rotation ?? item.rotation);
+        const candidate: PlacedSticker = { ...item, ...patch, scale, rotation };
+        if (!pageBox || !wallBox || !anchors || !current) return candidate;
+        const center = clampStickerCenter(
+          current.left,
+          current.top,
+          current.baseWidth,
+          current.baseHeight,
+          scale,
+          wallBox,
+          rotation,
+        );
+        return placementFromStickerCenter(
+          candidate,
+          center.x,
+          center.y,
+          scale,
+          rotation,
+          anchors,
+          pageBox,
+        );
+      });
       applyPlaced(next);
       markSettling(selectedId);
     },
-    [applyPlaced, markSettling, selectedId],
+    [applyPlaced, markSettling, pageRef, selectedId],
   );
 
   const deleteSelected = useCallback(() => {
@@ -765,12 +764,7 @@ export function StickerDecor({
     : null;
   const selectedDef = selectedItem ? resolveSticker(selectedItem.stickerId, library) : null;
 
-  const trayList = useMemo(() => {
-    const visibleBuiltins = BUILTIN_STICKERS.filter((def) => stickerVisibleInPicker(def, library));
-    if (tab === 'custom') return library.custom.slice().reverse();
-    if (tab === 'all') return [...library.custom.slice().reverse(), ...visibleBuiltins];
-    return visibleBuiltins;
-  }, [library, tab]);
+  const trayList = useMemo(() => library.custom.slice().reverse(), [library]);
 
   return (
     <>
@@ -883,21 +877,9 @@ export function StickerDecor({
           <div className="sticker-tray-head">
             <div className="sticker-tray-title">
               <span>贴纸装饰</span>
-              <span className="sticker-tray-count">{placed.length} 张</span>
+              <span className="sticker-tray-count">{measured.length} 张</span>
             </div>
             <div className="sticker-tray-head-actions">
-              {hasCustomPhotoLayout && onResetPhotoLayout ? (
-                <button
-                  type="button"
-                  className="chip chip-compact"
-                  onClick={() => {
-                    onResetPhotoLayout();
-                    showTrayNote('照片已恢复默认排布');
-                  }}
-                >
-                  复位照片
-                </button>
-              ) : null}
               <button type="button" className="chip chip-compact" onClick={onManageStickers}>
                 管理贴纸
               </button>
@@ -907,32 +889,10 @@ export function StickerDecor({
             </div>
           </div>
 
-          <div className="sticker-tray-tabs" role="tablist" aria-label="贴纸分类">
-            {TRAY_TABS.map((item) => {
-              const empty = item.value === 'custom' && library.custom.length === 0;
-              return (
-                <button
-                  key={item.value}
-                  type="button"
-                  role="tab"
-                  className="chip chip-compact"
-                  aria-selected={tab === item.value}
-                  aria-pressed={tab === item.value}
-                  disabled={empty}
-                  onClick={() => setTab(item.value)}
-                >
-                  {item.label}
-                </button>
-              );
-            })}
-          </div>
-
           <div className="sticker-tray-grid" role="list" aria-label="选择贴纸">
             {trayList.length === 0 ? (
               <p className="sticker-tray-empty">
-                {tab === 'custom'
-                  ? '还没有照片贴纸，去「管理贴纸」里选一张照片抠出人像或风景吧。'
-                  : '手绘贴纸都在「管理贴纸」里藏起来了，可以重新打开显示。'}
+                还没有照片贴纸，点「管理贴纸」选一张照片抠出人像或风景吧。
               </p>
             ) : (
               trayList.map((def) => (

@@ -7,6 +7,8 @@ import { newImageStickerId } from '../lib/sticker-store';
 import type { CustomImageSticker } from '../lib/stickers';
 
 interface Props {
+  /** 传入已有照片贴纸时进入编辑模式，保存会更新原贴纸 */
+  editing?: CustomImageSticker;
   onClose: () => void;
   onSaved: (sticker: CustomImageSticker) => Promise<void> | void;
 }
@@ -141,7 +143,8 @@ function composeSticker(
   silhouette.height = height;
   const silCtx = silhouette.getContext('2d');
   if (silCtx) {
-    silCtx.drawImage(mask, 0, 0);
+    // 用实际裁剪后的像素生成剪影：重新编辑已透明的贴纸时，不会把透明区域也包成白块
+    silCtx.drawImage(cut, 0, 0);
     silCtx.globalCompositeOperation = 'source-in';
     silCtx.fillStyle = '#fffdf6';
     silCtx.fillRect(0, 0, width, height);
@@ -162,11 +165,15 @@ function composeSticker(
   return out;
 }
 
-function maskBounds(mask: HTMLCanvasElement): Bounds | null {
+function maskBounds(mask: HTMLCanvasElement, work?: HTMLCanvasElement): Bounds | null {
   const ctx = mask.getContext('2d', { willReadFrequently: true });
   if (!ctx) return null;
   const { width, height } = mask;
   const data = ctx.getImageData(0, 0, width, height).data;
+  const workData =
+    work && work.width === width && work.height === height
+      ? work.getContext('2d', { willReadFrequently: true })?.getImageData(0, 0, width, height).data
+      : null;
   let left = width;
   let top = height;
   let right = -1;
@@ -174,7 +181,7 @@ function maskBounds(mask: HTMLCanvasElement): Bounds | null {
   for (let y = 0; y < height; y += 1) {
     const row = y * width * 4;
     for (let x = 0; x < width; x += 1) {
-      if (data[row + x * 4 + 3] > 16) {
+      if (data[row + x * 4 + 3] > 16 && (!workData || workData[row + x * 4 + 3] > 16)) {
         if (x < left) left = x;
         if (x > right) right = x;
         if (y < top) top = y;
@@ -186,7 +193,7 @@ function maskBounds(mask: HTMLCanvasElement): Bounds | null {
   return { left, top, right, bottom };
 }
 
-export function StickerMaker({ onClose, onSaved }: Props) {
+export function StickerMaker({ editing, onClose, onSaved }: Props) {
   const [source, setSource] = useState<string | null>(null);
   const [workSize, setWorkSize] = useState<CanvasSize | null>(null);
   const [tool, setTool] = useState<MakerTool>('pan');
@@ -238,6 +245,58 @@ export function StickerMaker({ onClose, onSaved }: Props) {
     },
     [],
   );
+
+  useEffect(() => {
+    if (!editing) return;
+    let alive = true;
+    setBusy(true);
+    setError(null);
+    setWorkSize(null);
+    setStageSize(null);
+    pinchFocusRef.current = null;
+    updateMakerZoom(1);
+    setPanning(false);
+    panRef.current = null;
+    composedRef.current = null;
+    clearHistory();
+    loadImage(editing.src)
+      .then((image) => {
+        if (!alive) return;
+        const naturalWidth = image.naturalWidth || image.width || editing.width;
+        const naturalHeight = image.naturalHeight || image.height || editing.height;
+        const scale = Math.min(1, EDIT_MAX_EDGE / Math.max(naturalWidth, naturalHeight));
+        const width = Math.max(1, Math.round(naturalWidth * scale));
+        const height = Math.max(1, Math.round(naturalHeight * scale));
+        const work = document.createElement('canvas');
+        work.width = width;
+        work.height = height;
+        const workCtx = work.getContext('2d', { willReadFrequently: true });
+        if (!workCtx) throw new Error('当前浏览器无法处理照片');
+        workCtx.drawImage(image, 0, 0, width, height);
+        const mask = document.createElement('canvas');
+        mask.width = width;
+        mask.height = height;
+        const maskCtx = mask.getContext('2d', { willReadFrequently: true });
+        if (!maskCtx) throw new Error('当前浏览器无法处理照片');
+        maskCtx.fillStyle = '#ffffff';
+        maskCtx.fillRect(0, 0, width, height);
+        workRef.current = work;
+        maskRef.current = mask;
+        setName(editing.name);
+        setTool('pan');
+        setSource(editing.src);
+        setWorkSize({ width, height });
+      })
+      .catch((e) => {
+        if (alive) setError(e instanceof Error ? e.message : '读取贴纸失败，请重试');
+      })
+      .finally(() => {
+        if (alive) setBusy(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [editing]);
 
   useLayoutEffect(() => {
     const stage = stageRef.current;
@@ -747,7 +806,7 @@ export function StickerMaker({ onClose, onSaved }: Props) {
     const composed = composedRef.current;
     const mask = maskRef.current;
     if (!composed || !mask || !workSize) return;
-    const bounds = maskBounds(mask);
+    const bounds = maskBounds(mask, workRef.current ?? undefined);
     if (!bounds) {
       setError('还没有留下内容：先用套索圈出人像 / 风景，或用魔棒去掉背景');
       return;
@@ -774,13 +833,13 @@ export function StickerMaker({ onClose, onSaved }: Props) {
     const src = output.toDataURL('image/png');
     const now = Date.now();
     const sticker: CustomImageSticker = {
-      id: newImageStickerId(),
+      id: editing ? editing.id : newImageStickerId(),
       kind: 'image',
       name: name.trim().slice(0, 24) || '照片贴纸',
       src,
       width: outWidth,
       height: outHeight,
-      createdAt: now,
+      createdAt: editing ? editing.createdAt : now,
       updatedAt: now,
     };
     setSaving(true);
@@ -800,10 +859,10 @@ export function StickerMaker({ onClose, onSaved }: Props) {
         className="sheet sticker-maker"
         role="dialog"
         aria-modal="true"
-        aria-label="制作照片贴纸"
+        aria-label={editing ? '编辑照片贴纸' : '制作照片贴纸'}
       >
         <div className="sheet-head">
-          <span className="sheet-title">制作照片贴纸</span>
+          <span className="sheet-title">{editing ? '编辑照片贴纸' : '制作照片贴纸'}</span>
           <div className="sheet-head-actions">
             <button
               type="button"
@@ -969,7 +1028,7 @@ export function StickerMaker({ onClose, onSaved }: Props) {
 
         <div className="save-bar">
           <div className="preview">
-            {readyLabel(workSize)}
+            {readyLabel(workSize, Boolean(editing))}
           </div>
           <button
             type="button"
@@ -977,7 +1036,7 @@ export function StickerMaker({ onClose, onSaved }: Props) {
             disabled={!workSize || busy || saving}
             onClick={handleSave}
           >
-            {saving ? '保存中…' : '保存到贴纸库'}
+            {saving ? '保存中…' : editing ? '保存修改' : '保存到贴纸库'}
           </button>
         </div>
       </section>
@@ -986,7 +1045,7 @@ export function StickerMaker({ onClose, onSaved }: Props) {
   );
 }
 
-function readyLabel(size: CanvasSize | null): string {
-  if (!size) return '选择照片后预览';
-  return '透明底 PNG · 自动加暖白贴纸边';
+function readyLabel(size: CanvasSize | null, editing = false): string {
+  if (!size) return editing ? '正在读取贴纸…' : '选择照片后预览';
+  return editing ? '透明底 PNG · 保存后会更新原贴纸' : '透明底 PNG · 自动加暖白贴纸边';
 }

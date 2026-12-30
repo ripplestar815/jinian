@@ -108,10 +108,7 @@ export async function restoreStickerBackupState(value: unknown): Promise<boolean
   const custom = Array.from(merged.values())
     .sort((a, b) => a.createdAt - b.createdAt)
     .slice(-MAX_CUSTOM_STICKERS);
-  const library: StickerLibraryState = {
-    custom,
-    hiddenPacks: backup.library.hiddenPacks,
-  };
+  const library: StickerLibraryState = { custom };
   const placed = backup.placed.slice(0, MAX_PLACED_STICKERS);
   await setMeta(STICKER_LIBRARY_KEY, sanitizeLibraryState(library));
   await setMeta(STICKER_PLACED_KEY, sanitizePlacedStickers(placed));

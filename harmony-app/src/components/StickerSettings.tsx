@@ -1,8 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useStickerLibrary } from '../hooks/useStickerLibrary';
 import { formatSize } from '../lib/backup';
-import { BUILTIN_STICKERS, STICKER_PACK_OPTIONS } from '../lib/stickers';
-import type { CustomImageSticker, CustomStickerDef, StickerLibraryState } from '../lib/stickers';
+import type { CustomImageSticker, CustomStickerDef } from '../lib/stickers';
 import {
   deleteCustomStickerFromStore,
   loadPlacedStickers,
@@ -15,6 +14,7 @@ import { StickerPreview } from './StickerView';
 export function StickerSettings() {
   const library = useStickerLibrary();
   const [makerOpen, setMakerOpen] = useState(false);
+  const [editingSticker, setEditingSticker] = useState<CustomImageSticker | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -26,23 +26,22 @@ export function StickerSettings() {
   );
 
   async function handleImageSaved(sticker: CustomImageSticker) {
+    const exists = library.custom.some((item) => item.id === sticker.id);
     await saveStickerLibrary(upsertCustomSticker(library, sticker));
     setMakerOpen(false);
+    setEditingSticker(null);
     setError(null);
     setDeleteId(null);
-    setNotice('照片贴纸已保存，去随感页点「装饰」就能贴到画面上');
+    setNotice(
+      exists
+        ? '照片贴纸已更新'
+        : '照片贴纸已保存，去随感页长按空白处唤出贴纸托盘就能贴到画面上',
+    );
   }
 
-  async function togglePack(pack: StickerLibraryState['hiddenPacks'][number]) {
-    setError(null);
-    const hidden = library.hiddenPacks.includes(pack)
-      ? library.hiddenPacks.filter((item) => item !== pack)
-      : [...library.hiddenPacks, pack];
-    try {
-      await saveStickerLibrary({ ...library, hiddenPacks: hidden });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : '更新贴纸分类失败，请重试');
-    }
+  function closeMaker() {
+    setMakerOpen(false);
+    setEditingSticker(null);
   }
 
   async function removeCustom(item: CustomStickerDef) {
@@ -73,20 +72,27 @@ export function StickerSettings() {
 
       <div className="settings-block">
         <div className="settings-row">
-          <span>自定义照片贴纸</span>
+          <span>我的照片贴纸</span>
           <span className="settings-value">
             {library.custom.length} 张 · 约 {formatSize(customBytes)}
           </span>
         </div>
         <div className="settings-actions sticker-manage-actions">
-          <button type="button" className="chip" onClick={() => setMakerOpen(true)}>
+          <button
+            type="button"
+            className="chip"
+            onClick={() => {
+              setEditingSticker(null);
+              setMakerOpen(true);
+            }}
+          >
             从照片做贴纸
           </button>
         </div>
         <p className="settings-hint">
           选一张照片，在本机用套索或魔棒抠出人像、风景；默认拖动画布，双指捏合可放大 / 缩小查看细节，
-          画错了随时撤回上一步，自动加暖白贴纸边保存为透明贴纸。抠图只在本机处理，不联网、不上传。
-          随感页长按空白处就能唤出贴纸托盘，把贴纸贴到任意位置。
+          画错了随时撤回上一步，自动加暖白贴纸边保存为透明贴纸。做好的贴纸还能再点「编辑」调整。
+          抠图只在本机处理，不联网、不上传；随感页长按空白处就能唤出贴纸托盘。
         </p>
 
         {error ? (
@@ -113,6 +119,18 @@ export function StickerSettings() {
                 <div className="sticker-manage-card-actions">
                   <button
                     type="button"
+                    className="sticker-manage-link"
+                    disabled={busy}
+                    onClick={() => {
+                      setEditingSticker(item);
+                      setMakerOpen(true);
+                      setDeleteId(null);
+                    }}
+                  >
+                    编辑
+                  </button>
+                  <button
+                    type="button"
                     className={`sticker-manage-link is-delete${
                       deleteId === item.id ? ' is-confirm' : ''
                     }`}
@@ -132,45 +150,10 @@ export function StickerSettings() {
         )}
       </div>
 
-      <div className="settings-subhead">
-        <span>手绘贴纸</span>
-        <span className="settings-subhead-note">可控制是否出现在贴纸面板</span>
-      </div>
-      <div className="settings-block">
-        {STICKER_PACK_OPTIONS.map((pack) => {
-          const visible = !library.hiddenPacks.includes(pack.value);
-          const items = BUILTIN_STICKERS.filter((item) => item.pack === pack.value);
-          return (
-            <div className="sticker-pack-row" key={pack.value}>
-              <div className="sticker-pack-head">
-                <div className="sticker-pack-info">
-                  <span className="sticker-pack-name">{pack.label}</span>
-                  <span className="sticker-pack-note">{pack.note}</span>
-                </div>
-                <button
-                  type="button"
-                  className="chip chip-compact"
-                  aria-pressed={visible}
-                  onClick={() => void togglePack(pack.value)}
-                >
-                  {visible ? '已显示' : '已隐藏'}
-                </button>
-              </div>
-              <div className="sticker-pack-strip" aria-hidden="true">
-                {items.map((item) => (
-                  <span key={item.id} className="sticker-pack-thumb">
-                    <StickerPreview def={item} maxWidth={64} maxHeight={44} />
-                  </span>
-                ))}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
       {makerOpen ? (
         <StickerMaker
-          onClose={() => setMakerOpen(false)}
+          editing={editingSticker ?? undefined}
+          onClose={closeMaker}
           onSaved={handleImageSaved}
         />
       ) : null}

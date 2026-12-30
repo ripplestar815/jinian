@@ -1704,6 +1704,10 @@ details.reminder > summary::-webkit-details-marker {
     box-shadow 200ms ease;
 }
 
+.moment-tile.is-clamping-photo {
+  transition: none !important;
+}
+
 .moment-tile[data-size='hero'] {
   padding: 7px 7px 10px;
   box-shadow: 2px 3px 0 rgba(43, 41, 39, 0.18), 0 8px 18px rgba(35, 20, 8, 0.34);

@@ -150,17 +150,6 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
         .join('|')}`,
     [blocks, filtering, loading, query, wide],
   );
-  const activeCustomLayouts = useMemo(() => {
-    if (photoLayout.length === 0) return 0;
-    let count = 0;
-    for (const block of blocks) {
-      for (const tile of block.tiles) {
-        if (layoutMap.has(tile.id)) count += 1;
-      }
-    }
-    return count;
-  }, [blocks, layoutMap, photoLayout.length]);
-
   useEffect(() => {
     let alive = true;
     const sync = () => {
@@ -201,6 +190,85 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
       window.removeEventListener('resize', measure);
     };
   }, [loading, filtering, filtered.length, wide]);
+
+  /** 版面变化 / 首次加载后，把已保存的手动摆位重新钳制在木板内（旋转后的真实包围盒也完整留在墙内） */
+  useLayoutEffect(() => {
+    if (loading) return;
+    if (photoPressRef.current || activeVisualRef.current || photoCleanupsRef.current.size > 0) return;
+    const wall = wallRef.current;
+    if (!wall) return;
+    const entries = photoLayoutRef.current;
+    if (entries.length === 0) return;
+    const wallRect = wall.getBoundingClientRect();
+    if (wallRect.width <= 0 || wallRect.height <= 0) return;
+    const nextEntries = entries.map((entry) => ({ ...entry }));
+    let changed = false;
+    const tiles = Array.from(wall.querySelectorAll<HTMLElement>('.moment-tile[data-tile-id]'));
+    // 读取几何前关掉过渡，避免拿到动画中途的位置导致反复修正
+    tiles.forEach((el) => el.classList.add('is-clamping-photo'));
+    void wall.getBoundingClientRect();
+    tiles.forEach((el) => {
+      const id = el.dataset.tileId;
+      if (!id) return;
+      const index = nextEntries.findIndex((entry) => entry.id === id);
+      if (index < 0) return;
+      const entry = nextEntries[index];
+      const tileRect = el.getBoundingClientRect();
+      const tileWidth = el.offsetWidth || tileRect.width;
+      const tileHeight = el.offsetHeight || tileRect.height;
+      if (tileWidth <= 0 || tileHeight <= 0) return;
+      const tilt = parseFloat(el.style.getPropertyValue('--tilt')) || 0;
+      const pinX = parseFloat(el.style.getPropertyValue('--pin-x')) || 50;
+      const wallWidthNow = wallRect.width;
+      const current = photoOffsetPixels(entry, wallWidthNow);
+      const baseCenter = baseCenterFromRect({
+        rectLeft: tileRect.left,
+        rectTop: tileRect.top,
+        rectWidth: tileRect.width,
+        rectHeight: tileRect.height,
+        wallLeft: wallRect.left,
+        wallTop: wallRect.top,
+        offsetX: current.x,
+        offsetY: current.y,
+        width: tileWidth,
+        height: tileHeight,
+        pinXPct: pinX,
+        tiltDeg: tilt,
+      });
+      const clamped = clampPhotoOffset({
+        offsetX: current.x,
+        offsetY: current.y,
+        baseCenterX: baseCenter.x,
+        baseCenterY: baseCenter.y,
+        tileWidth,
+        tileHeight,
+        wallWidth: wallWidthNow,
+        wallHeight: wallRect.height,
+        tiltDeg: tilt,
+        pinXPct: pinX,
+        scale: 1,
+      });
+      if (Math.hypot(clamped.x - current.x, clamped.y - current.y) <= 0.5) return;
+      nextEntries[index] = {
+        ...entry,
+        x: clamped.x / wallWidthNow,
+        y: clamped.y / wallWidthNow,
+      };
+      changed = true;
+      el.style.transform = photoTransformString(clamped.x, clamped.y, tilt);
+      el.style.setProperty('--drag-x', `${clamped.x}px`);
+      el.style.setProperty('--drag-y', `${clamped.y}px`);
+    });
+    window.requestAnimationFrame(() => {
+      tiles.forEach((el) => el.classList.remove('is-clamping-photo'));
+    });
+    if (!changed) return;
+    const clean = sanitizePhotoLayouts(nextEntries);
+    photoLayoutRef.current = clean;
+    setPhotoLayout(clean);
+    void savePhotoLayouts(clean, false).catch(() => {});
+    window.requestAnimationFrame(notifyWallMoved);
+  }, [layoutKey, photoLayout, wallWidth, loading]);
 
   useEffect(
     () => () => {
@@ -263,6 +331,9 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
       tileHeight: session.tileHeight,
       wallWidth: session.wallWidth,
       wallHeight: session.wallHeight,
+      tiltDeg: session.tilt,
+      pinXPct: session.pinX,
+      scale: 1.035,
     });
     session.offsetX = next.x;
     session.offsetY = next.y;
@@ -356,6 +427,8 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
     session.wallTop = wallRect.top;
     session.wallWidth = wallWidthNow;
     session.wallHeight = wallRect.height;
+    session.tileWidth = tileWidth;
+    session.tileHeight = tileHeight;
     session.startScrollLeft = session.scroller ? session.scroller.scrollLeft : window.scrollX;
     session.startScrollTop = session.scroller ? session.scroller.scrollTop : window.scrollY;
     session.baseCenterX = baseCenter.x;
@@ -636,29 +709,6 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
     cancelBlankPress();
   }
 
-  function resetPhotoLayouts() {
-    // 复位前终止未完成的拖动，避免松手又把旧位置写回去
-    const active = photoPressRef.current;
-    if (active) {
-      active.ended = true;
-      disposePhotoSession(active);
-    }
-    const cleanups = Array.from(photoCleanupsRef.current.values());
-    cleanups.forEach((cleanup) => cleanup());
-    photoCleanupsRef.current.clear();
-    photoLayoutRef.current = [];
-    activeVisualRef.current = null;
-    wallRef.current?.querySelectorAll<HTMLElement>('.moment-tile').forEach((el) => {
-      el.classList.remove('is-dragging', 'is-dropping-photo');
-      el.classList.add('is-settling-photo');
-      el.style.transform = photoTransformString(0, 0, parseFloat(el.style.getPropertyValue('--tilt')) || 0);
-      window.setTimeout(() => el.classList.remove('is-settling-photo'), PHOTO_SETTLE_MS);
-    });
-    setPhotoLayout([]);
-    void savePhotoLayouts([], false).catch(() => {});
-    notifyWallMovedDuringSettle();
-  }
-
   const renderTile = (tile: MomentWallTile<Moment>) => {
     const { moment, kind, size, width, aspect, tilt, pin, pinX, drop, showCaption } = tile;
     const date = formatMD(toISO(new Date(moment.createdAt)));
@@ -896,8 +946,6 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
         layoutKey={layoutKey}
         filtering={filtering}
         decorating={decorating}
-        hasCustomPhotoLayout={activeCustomLayouts > 0}
-        onResetPhotoLayout={resetPhotoLayouts}
         onExitDecorating={() => setDecorating(false)}
         onManageStickers={() => onManageStickers?.()}
       />

@@ -1,16 +1,6 @@
 import type { CSSProperties } from 'react';
 
 /** 贴纸库与贴纸摆放的纯数据定义，不碰 IndexedDB / 浏览器存储 */
-export type StickerBuiltinPack = 'doodle';
-
-export interface BuiltinStickerDef {
-  id: string;
-  kind: 'builtin';
-  name: string;
-  pack: StickerBuiltinPack;
-  builtinId: string;
-}
-
 export interface CustomImageSticker {
   id: string;
   kind: 'image';
@@ -24,11 +14,10 @@ export interface CustomImageSticker {
 }
 
 export type CustomStickerDef = CustomImageSticker;
-export type StickerDef = BuiltinStickerDef | CustomImageSticker;
+export type StickerDef = CustomImageSticker;
 
 export interface StickerLibraryState {
   custom: CustomImageSticker[];
-  hiddenPacks: StickerBuiltinPack[];
 }
 
 export interface PlacedSticker {
@@ -58,31 +47,8 @@ export const STICKER_UPDATED_EVENT = 'quick-do:stickers-updated';
 export const MAX_CUSTOM_STICKERS = 80;
 export const MAX_PLACED_STICKERS = 120;
 
-export const STICKER_PACK_OPTIONS: Array<{ value: StickerBuiltinPack; label: string; note: string }> = [
-  { value: 'doodle', label: '手绘小物', note: '星星、爱心、叶子、云朵、小花…' },
-];
-
-export const BUILTIN_STICKERS: BuiltinStickerDef[] = [
-  { id: 'builtin:doodle-star', kind: 'builtin', pack: 'doodle', builtinId: 'star', name: '小星星' },
-  { id: 'builtin:doodle-heart', kind: 'builtin', pack: 'doodle', builtinId: 'heart', name: '红心' },
-  { id: 'builtin:doodle-leaf', kind: 'builtin', pack: 'doodle', builtinId: 'leaf', name: '叶子' },
-  { id: 'builtin:doodle-flower', kind: 'builtin', pack: 'doodle', builtinId: 'flower', name: '小花' },
-  { id: 'builtin:doodle-sun', kind: 'builtin', pack: 'doodle', builtinId: 'sun', name: '小太阳' },
-  { id: 'builtin:doodle-cloud', kind: 'builtin', pack: 'doodle', builtinId: 'cloud', name: '云朵' },
-  { id: 'builtin:doodle-moon', kind: 'builtin', pack: 'doodle', builtinId: 'moon', name: '月牙' },
-  { id: 'builtin:doodle-clover', kind: 'builtin', pack: 'doodle', builtinId: 'clover', name: '小幸运草' },
-  { id: 'builtin:doodle-sparkle', kind: 'builtin', pack: 'doodle', builtinId: 'sparkle', name: '闪光' },
-  { id: 'builtin:doodle-berry', kind: 'builtin', pack: 'doodle', builtinId: 'berry', name: '小果子' },
-];
-
-export const BUILTIN_BY_ID = new Map(BUILTIN_STICKERS.map((item) => [item.id, item]));
-
 export function defaultLibraryState(): StickerLibraryState {
-  return { custom: [], hiddenPacks: [] };
-}
-
-export function isStickerPack(value: unknown): value is StickerBuiltinPack {
-  return value === 'doodle';
+  return { custom: [] };
 }
 
 export function isImageStickerSrc(value: unknown): value is string {
@@ -94,7 +60,6 @@ export function isImageStickerSrc(value: unknown): value is string {
 }
 
 export function stickerBaseSize(def: StickerDef): { width: number; height: number } {
-  if (def.kind === 'builtin') return { width: 86, height: 86 };
   const maxEdge = 128;
   const width = Math.max(1, def.width);
   const height = Math.max(1, def.height);
@@ -105,31 +70,14 @@ export function stickerBaseSize(def: StickerDef): { width: number; height: numbe
   };
 }
 
-export function builtinPackOf(def: StickerDef): StickerBuiltinPack | null {
-  return def.kind === 'builtin' ? def.pack : null;
-}
-
-/** 找到可渲染的贴纸定义：内置的优先从静态表取，自定义的从库里取 */
+/** 只保留用户自己创建的照片贴纸；找不到时返回 null（旧的内置手绘贴纸自动停用） */
 export function resolveSticker(defId: string, library: StickerLibraryState): StickerDef | null {
-  const builtin = BUILTIN_BY_ID.get(defId);
-  if (builtin) return builtin;
   return library.custom.find((item) => item.id === defId) ?? null;
-}
-
-export function stickerVisibleInPicker(def: StickerDef, library: StickerLibraryState): boolean {
-  if (def.kind === 'builtin') return !library.hiddenPacks.includes(def.pack);
-  return true;
 }
 
 export function sanitizeLibraryState(value: unknown): StickerLibraryState {
   if (typeof value !== 'object' || value === null) return defaultLibraryState();
   const raw = value as Partial<StickerLibraryState>;
-  const hiddenPacks: StickerBuiltinPack[] = [];
-  if (Array.isArray(raw.hiddenPacks)) {
-    for (const pack of raw.hiddenPacks) {
-      if (isStickerPack(pack) && !hiddenPacks.includes(pack)) hiddenPacks.push(pack);
-    }
-  }
   const custom: CustomImageSticker[] = [];
   const seen = new Set<string>();
   if (Array.isArray(raw.custom)) {
@@ -138,7 +86,7 @@ export function sanitizeLibraryState(value: unknown): StickerLibraryState {
       const row = item as Partial<CustomImageSticker> & { kind?: unknown };
       if (row.kind !== 'image') continue;
       if (typeof row.id !== 'string' || row.id.length === 0 || row.id.length > 120) continue;
-      if (seen.has(row.id) || BUILTIN_BY_ID.has(row.id)) continue;
+      if (seen.has(row.id)) continue;
       if (!isImageStickerSrc(row.src)) continue;
       const createdAt = typeof row.createdAt === 'number' && Number.isFinite(row.createdAt) ? row.createdAt : Date.now();
       const updatedAt = typeof row.updatedAt === 'number' && Number.isFinite(row.updatedAt) ? row.updatedAt : createdAt;
@@ -159,7 +107,7 @@ export function sanitizeLibraryState(value: unknown): StickerLibraryState {
       if (custom.length >= MAX_CUSTOM_STICKERS) break;
     }
   }
-  return { custom, hiddenPacks };
+  return { custom };
 }
 
 export function sanitizePlacedStickers(value: unknown): PlacedSticker[] {
@@ -174,6 +122,7 @@ export function sanitizePlacedStickers(value: unknown): PlacedSticker[] {
     if (typeof row.id !== 'string' || row.id.length === 0 || row.id.length > 120) continue;
     if (seen.has(row.id)) continue;
     if (typeof row.stickerId !== 'string' || row.stickerId.length === 0 || row.stickerId.length > 120) continue;
+    if (row.stickerId.startsWith('builtin:')) continue;
     const anchor = typeof row.anchor === 'string' && row.anchor.length > 0 ? row.anchor.slice(0, 180) : 'page';
     seen.add(row.id);
     out.push({
