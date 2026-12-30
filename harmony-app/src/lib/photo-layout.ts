@@ -14,6 +14,8 @@ export interface PhotoLayoutEntry {
 
 export const PHOTO_LAYOUT_KEY = 'momentWall.photoLayouts';
 export const PHOTO_LAYOUT_UPDATED_EVENT = 'quick-do:photo-layout-updated';
+/** 照片在墙上被拖动或复位（尚未落库也可触发）：贴纸层据此跟随照片，不触发读库覆盖 */
+export const MOMENT_WALL_MOVED_EVENT = 'quick-do:moment-wall-moved';
 export const MAX_PHOTO_LAYOUTS = 300;
 const MAX_OFFSET = 100;
 const MAX_ORDER = 1_000_000;

@@ -21,6 +21,19 @@ import {
   newPlacedStickerId,
   savePlacedStickers,
 } from '../lib/sticker-store';
+import { MOMENT_WALL_MOVED_EVENT } from '../lib/photo-layout';
+import {
+  clampNumber,
+  clampStickerCenter,
+  normalizeStickerRotation,
+  pinchMetrics,
+  placementFromStickerCenter,
+  previewFromDrag,
+  previewFromPinch,
+  stickerCenterFromPlacement,
+  stickerTransformString,
+} from '../lib/wall-gesture';
+import type { Point, RectBox, StickerPose } from '../lib/wall-gesture';
 import { StickerPreview, StickerView } from './StickerView';
 
 interface Props {
@@ -37,12 +50,7 @@ interface Props {
   onManageStickers: () => void;
 }
 
-interface Box {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-}
+type Box = RectBox;
 
 interface MeasuredSticker {
   item: PlacedSticker;
@@ -51,14 +59,6 @@ interface MeasuredSticker {
   top: number;
   baseWidth: number;
   baseHeight: number;
-}
-
-interface PreviewState {
-  id: string;
-  left: number;
-  top: number;
-  scale: number;
-  rotation: number;
 }
 
 interface PointerPoint {
@@ -70,6 +70,11 @@ interface GestureState {
   id: string;
   mode: 'drag' | 'pinch';
   pointers: Map<number, PointerPoint>;
+  allPointerIds: Set<number>;
+  captureEl: HTMLElement | null;
+  el: HTMLElement;
+  baseWidth: number;
+  baseHeight: number;
   startPointer: PointerPoint;
   startCenter: Point;
   startMid: Point;
@@ -77,12 +82,10 @@ interface GestureState {
   startAngle: number;
   startScale: number;
   startRotation: number;
+  currentPose: StickerPose;
   moved: boolean;
-}
-
-interface Point {
-  x: number;
-  y: number;
+  ended: boolean;
+  removeListeners: () => void;
 }
 
 type TrayTab = 'all' | 'custom' | StickerBuiltinPack;
@@ -115,43 +118,37 @@ function measureAnchors(page: HTMLElement): Map<string, Box> {
   return map;
 }
 
-function anchorPriority(name: string): number {
-  if (name.startsWith('tile:')) return 4;
-  if (name.startsWith('block:')) return 3;
-  if (name === 'search') return 2;
-  if (name === 'header') return 1;
-  return 0;
+function readPageBox(page: HTMLElement): Box {
+  const rect = page.getBoundingClientRect();
+  return { left: 0, top: 0, width: Math.max(1, rect.width), height: Math.max(1, rect.height) };
 }
 
-/** 找离落点最近的内容锚点：优先瓦片，其次块，再到搜索栏 / 页头 */
-function pickAnchor(
-  anchors: Map<string, Box>,
-  cx: number,
-  cy: number,
-  pageBox: Box,
-): { name: string; box: Box } {
-  let best: { name: string; box: Box; distance: number; priority: number } | null = null;
-  for (const [name, box] of anchors.entries()) {
-    const dx = cx < box.left ? box.left - cx : cx > box.left + box.width ? cx - (box.left + box.width) : 0;
-    const dy = cy < box.top ? box.top - cy : cy > box.top + box.height ? cy - (box.top + box.height) : 0;
-    const distance = Math.hypot(dx, dy);
-    const priority = anchorPriority(name);
+function releaseCapture(element: HTMLElement | null, pointerId: number): void {
+  if (!element) return;
+  try {
+    if (element.hasPointerCapture(pointerId)) element.releasePointerCapture(pointerId);
+  } catch {
+    // 指针已释放或捕获已失效时忽略
+  }
+}
+
+function measuredEqual(a: readonly MeasuredSticker[], b: readonly MeasuredSticker[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const x = a[i];
+    const y = b[i];
     if (
-      !best ||
-      distance < best.distance - 0.75 ||
-      (Math.abs(distance - best.distance) <= 0.75 && priority > best.priority)
+      x.item !== y.item ||
+      x.def !== y.def ||
+      x.left !== y.left ||
+      x.top !== y.top ||
+      x.baseWidth !== y.baseWidth ||
+      x.baseHeight !== y.baseHeight
     ) {
-      best = { name, box, distance, priority };
+      return false;
     }
   }
-  return best ? { name: best.name, box: best.box } : { name: 'page', box: pageBox };
-}
-
-function normalizeRotation(value: number): number {
-  let next = value % 360;
-  if (next > 180) next -= 360;
-  if (next < -180) next += 360;
-  return Math.round(next * 10) / 10;
+  return true;
 }
 
 export function StickerDecor({
@@ -169,30 +166,100 @@ export function StickerDecor({
   const [loaded, setLoaded] = useState(false);
   const [measured, setMeasured] = useState<MeasuredSticker[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [preview, setPreview] = useState<PreviewState | null>(null);
   const [tab, setTab] = useState<TrayTab>('all');
   const [trayNote, setTrayNote] = useState<string | null>(null);
 
   const placedRef = useRef<PlacedSticker[]>([]);
   const measuredRef = useRef<MeasuredSticker[]>([]);
-  const previewRef = useRef<PreviewState | null>(null);
-  const pageBoxRef = useRef<Box>({ left: 0, top: 0, width: 1, height: 1 });
+  /** 正在拖拽的贴纸预览位姿：只在活跃手势期间存在，供任何插入的 React 渲染对齐同一 transform */
+  const activePoseRef = useRef<Map<string, StickerPose>>(new Map());
+  const layerRef = useRef<HTMLDivElement | null>(null);
   const gestureRef = useRef<GestureState | null>(null);
+  const gestureListenersRef = useRef<(() => void) | null>(null);
   const frameRef = useRef(0);
   const noteTimerRef = useRef<number | undefined>(undefined);
+  const settleTimersRef = useRef<Map<string, number>>(new Map());
+  const lastGestureEndRef = useRef(0);
+  const decoratingRef = useRef(decorating);
+  decoratingRef.current = decorating;
 
-  const applyPlaced = useCallback((next: PlacedSticker[]) => {
-    const clean = sanitizePlacedStickers(next);
-    placedRef.current = clean;
-    setPlaced(clean);
-    void savePlacedStickers(clean, false).catch(() => {});
-  }, []);
+  const computeMeasuredList = useCallback(
+    (items: readonly PlacedSticker[], override?: { id: string; pose: StickerPose }): MeasuredSticker[] => {
+      const page = pageRef.current;
+      if (!page) return [];
+      const pageBox = readPageBox(page);
+      const anchors = measureAnchors(page);
+      const next: MeasuredSticker[] = [];
+      for (const item of items) {
+        const def = resolveSticker(item.stickerId, library);
+        if (!def) continue;
+        const base = stickerBaseSize(def);
+        if (override && override.id === item.id) {
+          next.push({
+            item,
+            def,
+            left: override.pose.left,
+            top: override.pose.top,
+            baseWidth: base.width,
+            baseHeight: base.height,
+          });
+          continue;
+        }
+        const center = stickerCenterFromPlacement(
+          item,
+          anchors,
+          pageBox,
+          base.width,
+          base.height,
+          !filtering,
+        );
+        if (!center) continue;
+        next.push({
+          item,
+          def,
+          left: center.x,
+          top: center.y,
+          baseWidth: base.width,
+          baseHeight: base.height,
+        });
+      }
+      return next;
+    },
+    [filtering, library, pageRef],
+  );
 
-  const showTrayNote = useCallback((message: string) => {
-    setTrayNote(message);
-    window.clearTimeout(noteTimerRef.current);
-    noteTimerRef.current = window.setTimeout(() => setTrayNote(null), 3200);
-  }, []);
+  /** 同步把 placed 与 measured 一起提交，彻底消除「先回到旧位置一帧再跳回」的闪帧 */
+  const applyPlaced = useCallback(
+    (next: PlacedSticker[], override?: { id: string; pose: StickerPose }) => {
+      const clean = sanitizePlacedStickers(next);
+      placedRef.current = clean;
+      const nextMeasured = computeMeasuredList(clean, override);
+      measuredRef.current = nextMeasured;
+      setPlaced(clean);
+      setMeasured(nextMeasured);
+      void savePlacedStickers(clean, false).catch(() => {});
+    },
+    [computeMeasuredList],
+  );
+
+  const measureSync = useCallback(() => {
+    frameRef.current = 0;
+    const next = computeMeasuredList(placedRef.current);
+    if (!measuredEqual(next, measuredRef.current)) {
+      measuredRef.current = next;
+      setMeasured(next);
+    }
+  }, [computeMeasuredList]);
+
+  const scheduleMeasure = useCallback(() => {
+    if (frameRef.current) return;
+    frameRef.current = window.requestAnimationFrame(measureSync);
+  }, [measureSync]);
+
+  // 布局相关变更在浏览器绘制前同步测好，绝不把旧坐标画到屏幕上
+  useLayoutEffect(() => {
+    measureSync();
+  }, [measureSync, layoutKey, placed, loaded, library]);
 
   useEffect(() => {
     let alive = true;
@@ -216,155 +283,392 @@ export function StickerDecor({
     };
   }, []);
 
-  useEffect(
-    () => () => {
-      window.clearTimeout(noteTimerRef.current);
-      if (frameRef.current) {
-        window.cancelAnimationFrame(frameRef.current);
-        frameRef.current = 0;
-      }
-    },
-    [],
-  );
-
-  useEffect(() => {
-    if (!decorating) {
-      setSelectedId(null);
-      setPreview(null);
-      previewRef.current = null;
-      gestureRef.current = null;
-    }
-  }, [decorating]);
-
-  const applyPreview = useCallback((next: PreviewState | null) => {
-    previewRef.current = next;
-    setPreview(next);
-  }, []);
-
-  const measure = useCallback(() => {
-    frameRef.current = 0;
-    const page = pageRef.current;
-    if (!page) return;
-    const pageRect = page.getBoundingClientRect();
-    const pageBox: Box = {
-      left: 0,
-      top: 0,
-      width: Math.max(1, pageRect.width),
-      height: Math.max(1, pageRect.height),
-    };
-    pageBoxRef.current = pageBox;
-    const anchors = measureAnchors(page);
-    const next: MeasuredSticker[] = [];
-
-    for (const item of placedRef.current) {
-      const def = resolveSticker(item.stickerId, library);
-      if (!def) continue;
-      const base = stickerBaseSize(def);
-      const halfW = (base.width * item.scale) / 2;
-      const halfH = (base.height * item.scale) / 2;
-      let cx = 0;
-      let cy = 0;
-
-      if (item.anchor === 'page') {
-        cx = item.rx * pageBox.width;
-        cy = item.ry * pageBox.height;
-      } else {
-        const anchor = anchors.get(item.anchor);
-        if (!anchor) {
-          if (filtering) continue;
-          cx = item.fx * pageBox.width;
-          cy = item.fy * pageBox.height;
-        } else {
-          cx = anchor.left + item.rx * anchor.width;
-          cy = anchor.top + item.ry * anchor.height;
-        }
-      }
-
-      cx = clamp(cx, Math.min(halfW, pageBox.width / 2), Math.max(pageBox.width - halfW, pageBox.width / 2));
-      cy = clamp(cy, Math.min(halfH, pageBox.height / 2), Math.max(pageBox.height - halfH, pageBox.height / 2));
-      next.push({
-        item,
-        def,
-        left: cx,
-        top: cy,
-        baseWidth: base.width,
-        baseHeight: base.height,
-      });
-    }
-
-    measuredRef.current = next;
-    setMeasured(next);
-  }, [filtering, library, pageRef]);
-
-  const scheduleMeasure = useCallback(() => {
-    if (frameRef.current) return;
-    frameRef.current = window.requestAnimationFrame(measure);
-  }, [measure]);
-
-  useLayoutEffect(() => {
-    scheduleMeasure();
-  }, [scheduleMeasure, layoutKey, placed, loaded, library]);
-
   useEffect(() => {
     const page = pageRef.current;
     if (!page) return;
     const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleMeasure) : null;
     observer?.observe(page);
     window.addEventListener('resize', scheduleMeasure);
+    // 照片在墙上被拖动或复位时，贴在照片上的贴纸跟着走（事件已在 rAF 内发出，当帧同步测量做到零帧差）
+    window.addEventListener(MOMENT_WALL_MOVED_EVENT, measureSync);
     return () => {
       observer?.disconnect();
       window.removeEventListener('resize', scheduleMeasure);
+      window.removeEventListener(MOMENT_WALL_MOVED_EVENT, measureSync);
     };
-  }, [pageRef, scheduleMeasure]);
+  }, [pageRef, measureSync, scheduleMeasure]);
 
-  const makePlacedAt = useCallback(
-    (
-      base: PlacedSticker,
-      center: Point,
-      scale: number,
-      rotation: number,
-      page: HTMLElement,
-    ): PlacedSticker => {
-      const pageRect = page.getBoundingClientRect();
-      const pageBox: Box = {
-        left: 0,
-        top: 0,
-        width: Math.max(1, pageRect.width),
-        height: Math.max(1, pageRect.height),
-      };
-      const anchors = measureAnchors(page);
-      const picked = pickAnchor(anchors, center.x, center.y, pageBox);
-      let rx: number;
-      let ry: number;
-      if (picked.name === 'page') {
-        rx = center.x / pageBox.width;
-        ry = center.y / pageBox.height;
-      } else {
-        rx = (center.x - picked.box.left) / Math.max(1, picked.box.width);
-        ry = (center.y - picked.box.top) / Math.max(1, picked.box.height);
-      }
-      return {
-        ...base,
-        anchor: picked.name,
-        rx: clamp(rx, -20, 20),
-        ry: clamp(ry, -20, 20),
-        fx: clamp(center.x / pageBox.width, 0, 1),
-        fy: clamp(center.y / pageBox.height, 0, 1),
-        scale: clamp(scale, 0.3, 3.5),
-        rotation: normalizeRotation(rotation),
-      };
+  const clearSettleTimer = useCallback((id: string) => {
+    const prev = settleTimersRef.current.get(id);
+    if (prev) {
+      window.clearTimeout(prev);
+      settleTimersRef.current.delete(id);
+    }
+  }, []);
+
+  const markSettling = useCallback(
+    (id: string) => {
+      clearSettleTimer(id);
+      const node = layerRef.current?.querySelector<HTMLElement>(
+        `[data-sticker-id="${CSS.escape(id)}"]`,
+      );
+      if (!node) return;
+      node.classList.remove('is-dragging');
+      node.classList.add('is-settling');
+      const timer = window.setTimeout(() => {
+        node.classList.remove('is-settling');
+        settleTimersRef.current.delete(id);
+      }, 190);
+      settleTimersRef.current.set(id, timer);
     },
-    [],
+    [clearSettleTimer],
   );
 
-  const clampPreviewCenter = useCallback((x: number, y: number, w: number, h: number): Point => {
-    const pageBox = pageBoxRef.current;
-    const halfW = w / 2;
-    const halfH = h / 2;
-    return {
-      x: clamp(x, Math.min(halfW, pageBox.width / 2), Math.max(pageBox.width - halfW, pageBox.width / 2)),
-      y: clamp(y, Math.min(halfH, pageBox.height / 2), Math.max(pageBox.height - halfH, pageBox.height / 2)),
+  const detachGestureListeners = useCallback(() => {
+    if (gestureListenersRef.current) {
+      const remove = gestureListenersRef.current;
+      gestureListenersRef.current = null;
+      remove();
+    }
+  }, []);
+
+  const restoreScrimTouchAction = useCallback(() => {
+    const scrim = pageRef.current?.querySelector<HTMLElement>('.sticker-scrim');
+    if (scrim) scrim.style.touchAction = '';
+  }, [pageRef]);
+
+  const computePoseForGesture = useCallback((gesture: GestureState): StickerPose | null => {
+    const page = pageRef.current;
+    if (!page) return null;
+    const pageBox = readPageBox(page);
+    if (gesture.mode === 'pinch' && gesture.pointers.size >= 2) {
+      const points = Array.from(gesture.pointers.values());
+      return previewFromPinch(
+        {
+          mid: gesture.startMid,
+          distance: gesture.startDistance,
+          angle: gesture.startAngle,
+          center: gesture.startCenter,
+          scale: gesture.startScale,
+          rotation: gesture.startRotation,
+        },
+        points,
+        gesture.baseWidth,
+        gesture.baseHeight,
+        pageBox,
+      );
+    }
+    const remaining = Array.from(gesture.pointers.values())[0] ?? gesture.startPointer;
+    return previewFromDrag(
+      {
+        pointer: gesture.startPointer,
+        center: gesture.startCenter,
+        scale: gesture.startScale,
+        rotation: gesture.startRotation,
+      },
+      remaining,
+      gesture.baseWidth,
+      gesture.baseHeight,
+      pageBox,
+    );
+  }, [pageRef]);
+
+  /** 拖动中只写这一张贴纸节点的 transform，不触发任何 React 重渲染 */
+  const writePoseToDom = useCallback((gesture: GestureState, pose: StickerPose) => {
+    gesture.currentPose = pose;
+    activePoseRef.current.set(gesture.id, pose);
+    gesture.el.style.transform = stickerTransformString(pose.left, pose.top, pose.rotation, pose.scale);
+  }, []);
+
+  const rebaseDrag = useCallback((gesture: GestureState) => {
+    const pointer = Array.from(gesture.pointers.values())[0] ?? gesture.startPointer;
+    gesture.mode = 'drag';
+    gesture.startPointer = { x: pointer.x, y: pointer.y };
+    gesture.startCenter = { x: gesture.currentPose.left, y: gesture.currentPose.top };
+    gesture.startScale = gesture.currentPose.scale;
+    gesture.startRotation = gesture.currentPose.rotation;
+  }, []);
+
+  const rebasePinch = useCallback((gesture: GestureState) => {
+    const metrics = pinchMetrics(Array.from(gesture.pointers.values()));
+    if (!metrics) return;
+    gesture.mode = 'pinch';
+    gesture.startMid = metrics.mid;
+    gesture.startDistance = metrics.distance;
+    gesture.startAngle = metrics.angle;
+    gesture.startCenter = { x: gesture.currentPose.left, y: gesture.currentPose.top };
+    gesture.startScale = gesture.currentPose.scale;
+    gesture.startRotation = gesture.currentPose.rotation;
+  }, []);
+
+  const addPointerToGesture = useCallback(
+    (pointerId: number, x: number, y: number) => {
+      const gesture = gestureRef.current;
+      if (!gesture || gesture.ended || !decoratingRef.current) return;
+      if (gesture.pointers.has(pointerId)) return;
+      if (gesture.pointers.size >= 2) return; // 最多两根手指参与缩放旋转，多余手指忽略
+      gesture.pointers.set(pointerId, { x, y });
+      gesture.allPointerIds.add(pointerId);
+      try {
+        gesture.captureEl?.setPointerCapture(pointerId);
+      } catch {
+        // window 监听兜底
+      }
+      const scrim = pageRef.current?.querySelector<HTMLElement>('.sticker-scrim');
+      if (scrim) scrim.style.touchAction = 'none';
+      rebasePinch(gesture);
+      gesture.moved = true;
+      const pose = computePoseForGesture(gesture);
+      if (pose) writePoseToDom(gesture, pose);
+    },
+    [computePoseForGesture, pageRef, rebasePinch, writePoseToDom],
+  );
+
+  const finishGesture = useCallback(
+    (cancelled: boolean) => {
+      const gesture = gestureRef.current;
+      if (!gesture || gesture.ended) return;
+      gesture.ended = true;
+      detachGestureListeners();
+      for (const id of gesture.allPointerIds) releaseCapture(gesture.captureEl, id);
+      restoreScrimTouchAction();
+      if (gestureRef.current === gesture) gestureRef.current = null;
+      lastGestureEndRef.current = performance.now();
+      gesture.el.classList.remove('is-dragging');
+      activePoseRef.current.delete(gesture.id);
+
+      const committedEntry = measuredRef.current.find((entry) => entry.item.id === gesture.id);
+      const pose = gesture.currentPose;
+
+      if (cancelled || !gesture.moved) {
+        // 取消或原地轻点：回到已保存坐标；取消已移动的情况用平滑过渡滑回去
+        if (committedEntry) {
+          gesture.el.style.transform = stickerTransformString(
+            committedEntry.left,
+            committedEntry.top,
+            committedEntry.item.rotation,
+            committedEntry.item.scale,
+          );
+        }
+        if (cancelled && gesture.moved) markSettling(gesture.id);
+        return;
+      }
+
+      const page = pageRef.current;
+      const base = placedRef.current.find((item) => item.id === gesture.id);
+      if (!page || !base || !committedEntry) {
+        if (committedEntry) {
+          gesture.el.style.transform = stickerTransformString(
+            committedEntry.left,
+            committedEntry.top,
+            committedEntry.item.rotation,
+            committedEntry.item.scale,
+          );
+        }
+        return;
+      }
+
+      const pageBox = readPageBox(page);
+      const anchors = measureAnchors(page);
+      const placedItem = placementFromStickerCenter(
+        base,
+        pose.left,
+        pose.top,
+        pose.scale,
+        pose.rotation,
+        anchors,
+        pageBox,
+      );
+      const cleanNext = sanitizePlacedStickers(
+        placedRef.current.map((item) => (item.id === placedItem.id ? placedItem : item)),
+      );
+      const savedItem = cleanNext.find((item) => item.id === gesture.id) ?? placedItem;
+      const exactPose: StickerPose = {
+        left: pose.left,
+        top: pose.top,
+        scale: savedItem.scale,
+        rotation: savedItem.rotation,
+      };
+      // 先把 DOM 写成最终精确字符串，再一次性提交 placed + measured；React 渲染结果与 DOM 一致，不会回跳
+      gesture.el.style.transform = stickerTransformString(
+        exactPose.left,
+        exactPose.top,
+        exactPose.rotation,
+        exactPose.scale,
+      );
+      applyPlaced(cleanNext, { id: gesture.id, pose: exactPose });
+    },
+    [applyPlaced, detachGestureListeners, markSettling, pageRef, restoreScrimTouchAction],
+  );
+
+  useEffect(() => {
+    if (!decorating) {
+      if (gestureRef.current) finishGesture(true);
+      setSelectedId(null);
+      activePoseRef.current.clear();
+    }
+  }, [decorating, finishGesture]);
+
+  // 装饰模式下点击贴纸之外的空白（非工具栏）：
+  // 若正有手势在进行，把这一指加入手势支持「第二根手指落在画面任何位置都能双指缩放」；否则由 scrim 取消选中
+  useEffect(() => {
+    if (!decorating) return;
+    const onWindowPointerDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('.sticker-tray, button, input, select, textarea, a, label')) return;
+      const gesture = gestureRef.current;
+      if (gesture && !gesture.ended) {
+        event.preventDefault();
+        addPointerToGesture(event.pointerId, event.clientX, event.clientY);
+      }
     };
+    window.addEventListener('pointerdown', onWindowPointerDown);
+    return () => window.removeEventListener('pointerdown', onWindowPointerDown);
+  }, [addPointerToGesture, decorating]);
+
+  useEffect(
+    () => () => {
+      window.clearTimeout(noteTimerRef.current);
+      if (frameRef.current) window.cancelAnimationFrame(frameRef.current);
+      if (gestureRef.current) finishGesture(true);
+      detachGestureListeners();
+      settleTimersRef.current.forEach((timer) => window.clearTimeout(timer));
+      settleTimersRef.current.clear();
+    },
+    [detachGestureListeners, finishGesture],
+  );
+
+  const startGesture = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>, id: string) => {
+      if (!decorating || (event.pointerType === 'mouse' && event.button !== 0)) return;
+      event.stopPropagation();
+      event.preventDefault();
+
+      const existing = gestureRef.current;
+      if (existing && !existing.ended) {
+        if (existing.id === id) addPointerToGesture(event.pointerId, event.clientX, event.clientY);
+        return;
+      }
+
+      const measuredItem = measuredRef.current.find((entry) => entry.item.id === id);
+      if (!measuredItem) return;
+      const el = event.currentTarget;
+      clearSettleTimer(id);
+      el.classList.remove('is-settling');
+      el.classList.add('is-dragging');
+
+      try {
+        el.setPointerCapture(event.pointerId);
+      } catch {
+        // window 监听兜底
+      }
+
+      const point = { x: event.clientX, y: event.clientY };
+      const initialPose: StickerPose = {
+        left: measuredItem.left,
+        top: measuredItem.top,
+        scale: measuredItem.item.scale,
+        rotation: measuredItem.item.rotation,
+      };
+      const gesture: GestureState = {
+        id,
+        mode: 'drag',
+        pointers: new Map([[event.pointerId, point]]),
+        allPointerIds: new Set([event.pointerId]),
+        captureEl: el,
+        el,
+        baseWidth: measuredItem.baseWidth,
+        baseHeight: measuredItem.baseHeight,
+        startPointer: point,
+        startCenter: { x: initialPose.left, y: initialPose.top },
+        startMid: point,
+        startDistance: 0,
+        startAngle: 0,
+        startScale: initialPose.scale,
+        startRotation: initialPose.rotation,
+        currentPose: initialPose,
+        moved: false,
+        ended: false,
+        removeListeners: () => {},
+      };
+      activePoseRef.current.set(id, initialPose);
+
+      const onPointerMove = (ev: PointerEvent) => {
+        const current = gestureRef.current;
+        if (!current || current.ended || !current.pointers.has(ev.pointerId)) return;
+        if (ev.cancelable) ev.preventDefault();
+        current.pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+        const pose = computePoseForGesture(current);
+        if (!pose) return;
+        if (Math.hypot(pose.left - current.startCenter.x, pose.top - current.startCenter.y) > 1.5) {
+          current.moved = true;
+        }
+        if (current.mode === 'pinch') current.moved = true;
+        writePoseToDom(current, pose);
+      };
+      const onTouchMove = (ev: TouchEvent) => {
+        const current = gestureRef.current;
+        if (current && !current.ended && ev.cancelable) ev.preventDefault();
+      };
+      const onPointerUp = (ev: PointerEvent) => {
+        const current = gestureRef.current;
+        if (!current || current.ended || !current.pointers.has(ev.pointerId)) return;
+        // 用松手瞬间的最新坐标再算一次位姿，杜绝最后一小段位移丢失造成松手位移跳
+        current.pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+        const pose = computePoseForGesture(current);
+        if (pose) writePoseToDom(current, pose);
+        current.pointers.delete(ev.pointerId);
+        if (current.pointers.size >= 1) {
+          // 双指松开一根，剩下那根手指继续拖动：以当前位置做新基准，不跳变
+          rebaseDrag(current);
+          return;
+        }
+        finishGesture(false);
+      };
+      const onPointerCancel = (ev: PointerEvent) => {
+        const current = gestureRef.current;
+        if (!current || current.ended || !current.pointers.has(ev.pointerId)) return;
+        finishGesture(true);
+      };
+      const onWindowBlur = () => {
+        if (gestureRef.current === gesture && !gesture.ended) finishGesture(true);
+      };
+
+      gesture.removeListeners = () => {
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('touchmove', onTouchMove);
+        window.removeEventListener('pointerup', onPointerUp);
+        window.removeEventListener('pointercancel', onPointerCancel);
+        window.removeEventListener('blur', onWindowBlur);
+      };
+      window.addEventListener('pointermove', onPointerMove, { passive: false });
+      window.addEventListener('touchmove', onTouchMove, { passive: false });
+      window.addEventListener('pointerup', onPointerUp);
+      window.addEventListener('pointercancel', onPointerCancel);
+      window.addEventListener('blur', onWindowBlur);
+      gestureListenersRef.current = () => gesture.removeListeners();
+      gestureRef.current = gesture;
+
+      const scrim = pageRef.current?.querySelector<HTMLElement>('.sticker-scrim');
+      if (scrim) scrim.style.touchAction = 'none';
+      setSelectedId(id);
+    },
+    [addPointerToGesture, clearSettleTimer, computePoseForGesture, decorating, finishGesture, pageRef, rebaseDrag, writePoseToDom],
+  );
+
+  const makePlacedAt = useCallback(
+    (base: PlacedSticker, center: Point, scale: number, rotation: number, page: HTMLElement): PlacedSticker => {
+      const pageBox = readPageBox(page);
+      const anchors = measureAnchors(page);
+      return placementFromStickerCenter(base, center.x, center.y, scale, rotation, anchors, pageBox);
+    },
+    [pageRef],
+  );
+
+  const showTrayNote = useCallback((message: string) => {
+    setTrayNote(message);
+    window.clearTimeout(noteTimerRef.current);
+    noteTimerRef.current = window.setTimeout(() => setTrayNote(null), 3200);
   }, []);
 
   const addSticker = useCallback(
@@ -420,26 +724,35 @@ export function StickerDecor({
       setSelectedId(placedItem.id);
       setTrayNote(null);
     },
-    [applyPlaced, clampPreviewCenter, makePlacedAt, pageRef, showTrayNote],
+    [applyPlaced, makePlacedAt, pageRef, showTrayNote],
   );
 
   const updateSelected = useCallback(
     (patch: Partial<PlacedSticker>) => {
       if (!selectedId) return;
       const next = placedRef.current.map((item) =>
-        item.id === selectedId ? { ...item, ...patch } : item,
+        item.id === selectedId
+          ? {
+              ...item,
+              ...patch,
+              scale: clampNumber(patch.scale ?? item.scale, 0.3, 3.5),
+              rotation: normalizeStickerRotation(patch.rotation ?? item.rotation),
+            }
+          : item,
       );
       applyPlaced(next);
+      markSettling(selectedId);
     },
-    [applyPlaced, selectedId],
+    [applyPlaced, markSettling, selectedId],
   );
 
   const deleteSelected = useCallback(() => {
     if (!selectedId) return;
+    if (gestureRef.current?.id === selectedId) finishGesture(true);
     applyPlaced(placedRef.current.filter((item) => item.id !== selectedId));
+    activePoseRef.current.delete(selectedId);
     setSelectedId(null);
-    applyPreview(null);
-  }, [applyPreview, applyPlaced, selectedId]);
+  }, [applyPlaced, finishGesture, selectedId]);
 
   const bringSelectedToFront = useCallback(() => {
     if (!selectedId) return;
@@ -447,190 +760,8 @@ export function StickerDecor({
     updateSelected({ z: maxZ + 1 });
   }, [selectedId, updateSelected]);
 
-  const startGesture = useCallback(
-    (event: ReactPointerEvent<HTMLDivElement>, id: string) => {
-      if (!decorating) return;
-      const measuredItem = measuredRef.current.find((entry) => entry.item.id === id);
-      if (!measuredItem) return;
-      event.stopPropagation();
-      event.preventDefault();
-      event.currentTarget.setPointerCapture(event.pointerId);
-      setSelectedId(id);
-      const point = { x: event.clientX, y: event.clientY };
-      const existing = gestureRef.current;
-      if (!existing || existing.id !== id) {
-        const pointers = new Map<number, PointerPoint>([[event.pointerId, point]]);
-        gestureRef.current = {
-          id,
-          mode: 'drag',
-          pointers,
-          startPointer: point,
-          startCenter: { x: measuredItem.left, y: measuredItem.top },
-          startMid: point,
-          startDistance: 0,
-          startAngle: 0,
-          startScale: measuredItem.item.scale,
-          startRotation: measuredItem.item.rotation,
-          moved: false,
-        };
-        return;
-      }
-
-      existing.pointers.set(event.pointerId, point);
-      if (existing.pointers.size === 2) {
-        const current =
-          previewRef.current && previewRef.current.id === id
-            ? previewRef.current
-            : {
-                id,
-                left: measuredItem.left,
-                top: measuredItem.top,
-                scale: measuredItem.item.scale,
-                rotation: measuredItem.item.rotation,
-              };
-        const points = Array.from(existing.pointers.values());
-        const dx = points[1].x - points[0].x;
-        const dy = points[1].y - points[0].y;
-        existing.mode = 'pinch';
-        existing.startCenter = { x: current.left, y: current.top };
-        existing.startScale = current.scale;
-        existing.startRotation = current.rotation;
-        existing.startDistance = Math.hypot(dx, dy) || 1;
-        existing.startAngle = Math.atan2(dy, dx);
-        existing.startMid = { x: (points[0].x + points[1].x) / 2, y: (points[0].y + points[1].y) / 2 };
-        existing.moved = true;
-      }
-    },
-    [decorating],
-  );
-
-  const moveGesture = useCallback(
-    (event: ReactPointerEvent<HTMLDivElement>) => {
-      const gesture = gestureRef.current;
-      if (!gesture || !gesture.pointers.has(event.pointerId)) return;
-      const measuredItem = measuredRef.current.find((entry) => entry.item.id === gesture.id);
-      if (!measuredItem) return;
-      event.preventDefault();
-      gesture.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-
-      if (gesture.mode === 'drag' || gesture.pointers.size < 2) {
-        const dx = event.clientX - gesture.startPointer.x;
-        const dy = event.clientY - gesture.startPointer.y;
-        if (Math.abs(dx) > 2 || Math.abs(dy) > 2) gesture.moved = true;
-        const center = clampPreviewCenter(
-          gesture.startCenter.x + dx,
-          gesture.startCenter.y + dy,
-          measuredItem.baseWidth * gesture.startScale,
-          measuredItem.baseHeight * gesture.startScale,
-        );
-        applyPreview({
-          id: gesture.id,
-          left: center.x,
-          top: center.y,
-          scale: gesture.startScale,
-          rotation: gesture.startRotation,
-        });
-        return;
-      }
-
-      const points = Array.from(gesture.pointers.values());
-      const dx = points[1].x - points[0].x;
-      const dy = points[1].y - points[0].y;
-      const distance = Math.hypot(dx, dy) || 1;
-      const angle = Math.atan2(dy, dx);
-      const mid = { x: (points[0].x + points[1].x) / 2, y: (points[0].y + points[1].y) / 2 };
-      const scale = clamp(gesture.startScale * (distance / gesture.startDistance), 0.3, 3.5);
-      const rotation = normalizeRotation(
-        gesture.startRotation + ((angle - gesture.startAngle) * 180) / Math.PI,
-      );
-      const center = clampPreviewCenter(
-        gesture.startCenter.x + (mid.x - gesture.startMid.x),
-        gesture.startCenter.y + (mid.y - gesture.startMid.y),
-        measuredItem.baseWidth * scale,
-        measuredItem.baseHeight * scale,
-      );
-      gesture.moved = true;
-      applyPreview({
-        id: gesture.id,
-        left: center.x,
-        top: center.y,
-        scale,
-        rotation,
-      });
-    },
-    [applyPreview, clampPreviewCenter],
-  );
-
-  const endGesture = useCallback(
-    (event: ReactPointerEvent<HTMLDivElement>) => {
-      const gesture = gestureRef.current;
-      if (!gesture || !gesture.pointers.has(event.pointerId)) return;
-      gesture.pointers.delete(event.pointerId);
-
-      if (gesture.pointers.size >= 1) {
-        // 双指松开一根后，剩下的手指继续拖动
-        const remaining = Array.from(gesture.pointers.entries())[0];
-        const live =
-          previewRef.current && previewRef.current.id === gesture.id
-            ? previewRef.current
-            : null;
-        const measuredItem = measuredRef.current.find((entry) => entry.item.id === gesture.id);
-        gesture.mode = 'drag';
-        gesture.startPointer = { x: remaining[1].x, y: remaining[1].y };
-        gesture.startCenter = live
-          ? { x: live.left, y: live.top }
-          : measuredItem
-            ? { x: measuredItem.left, y: measuredItem.top }
-            : gesture.startCenter;
-        gesture.startScale = live ? live.scale : measuredItem?.item.scale ?? gesture.startScale;
-        gesture.startRotation = live ? live.rotation : measuredItem?.item.rotation ?? gesture.startRotation;
-        return;
-      }
-
-      const finalPreview =
-        previewRef.current && previewRef.current.id === gesture.id ? previewRef.current : null;
-      gestureRef.current = null;
-      const page = pageRef.current;
-      if (gesture.moved && finalPreview && page) {
-        const base = placedRef.current.find((item) => item.id === gesture.id);
-        if (base) {
-          const placedItem = makePlacedAt(
-            base,
-            { x: finalPreview.left, y: finalPreview.top },
-            finalPreview.scale,
-            finalPreview.rotation,
-            page,
-          );
-          applyPlaced(placedRef.current.map((item) => (item.id === gesture.id ? placedItem : item)));
-        }
-      }
-      applyPreview(null);
-    },
-    [applyPlaced, applyPreview, makePlacedAt, pageRef],
-  );
-
-  const visibleStickers = useMemo(
-    () =>
-      measured.map((entry) => {
-        if (preview && preview.id === entry.item.id) {
-          return {
-            ...entry,
-            left: preview.left,
-            top: preview.top,
-            item: {
-              ...entry.item,
-              scale: preview.scale,
-              rotation: preview.rotation,
-            },
-          };
-        }
-        return entry;
-      }),
-    [measured, preview],
-  );
-
   const selectedItem = selectedId
-    ? placedRef.current.find((item) => item.id === selectedId) ?? null
+    ? placed.find((item) => item.id === selectedId) ?? null
     : null;
   const selectedDef = selectedItem ? resolveSticker(selectedItem.stickerId, library) : null;
 
@@ -646,17 +777,22 @@ export function StickerDecor({
       {decorating ? (
         <div
           className="sticker-scrim"
-          onPointerDown={() => {
+          onPointerDown={(event) => {
+            if (gestureRef.current && !gestureRef.current.ended) return;
+            if (performance.now() - lastGestureEndRef.current < 220) return;
             setSelectedId(null);
-            applyPreview(null);
-            gestureRef.current = null;
           }}
         />
       ) : null}
 
-      <div className={`sticker-layer${decorating ? ' is-decorating' : ''}`}>
-        {visibleStickers.map((entry) => {
-          const { item, def, left, top, baseWidth, baseHeight } = entry;
+      <div className={`sticker-layer${decorating ? ' is-decorating' : ''}`} ref={layerRef}>
+        {measured.map((entry) => {
+          const { item, def, baseWidth, baseHeight } = entry;
+          const live = activePoseRef.current.get(item.id);
+          const cx = live ? live.left : entry.left;
+          const cy = live ? live.top : entry.top;
+          const rotation = live ? live.rotation : item.rotation;
+          const scale = live ? live.scale : item.scale;
           const isSelected = decorating && selectedId === item.id;
           return (
             <div
@@ -664,17 +800,16 @@ export function StickerDecor({
               className={`sticker-node${isSelected ? ' is-selected' : ''}`}
               data-sticker-id={item.id}
               style={{
-                left: `${left}px`,
-                top: `${top}px`,
+                left: 0,
+                top: 0,
+                marginLeft: `${-baseWidth / 2}px`,
+                marginTop: `${-baseHeight / 2}px`,
                 width: `${baseWidth}px`,
                 height: `${baseHeight}px`,
                 zIndex: Math.max(1, Math.round(item.z)),
-                transform: `translate(-50%, -50%) rotate(${item.rotation}deg) scale(${item.scale})`,
+                transform: stickerTransformString(cx, cy, rotation, scale),
               }}
               onPointerDown={(event) => startGesture(event, item.id)}
-              onPointerMove={moveGesture}
-              onPointerUp={endGesture}
-              onPointerCancel={endGesture}
             >
               <StickerView def={def} />
               {isSelected ? <span className="sticker-selection-ring" aria-hidden="true" /> : null}
@@ -693,7 +828,7 @@ export function StickerDecor({
                   type="button"
                   className="sticker-tool-btn"
                   aria-label="缩小贴纸"
-                  onClick={() => updateSelected({ scale: clamp(selectedItem.scale - 0.12, 0.3, 3.5) })}
+                  onClick={() => updateSelected({ scale: selectedItem.scale - 0.12 })}
                 >
                   小
                 </button>
@@ -701,7 +836,7 @@ export function StickerDecor({
                   type="button"
                   className="sticker-tool-btn"
                   aria-label="放大贴纸"
-                  onClick={() => updateSelected({ scale: clamp(selectedItem.scale + 0.12, 0.3, 3.5) })}
+                  onClick={() => updateSelected({ scale: selectedItem.scale + 0.12 })}
                 >
                   大
                 </button>
@@ -710,7 +845,7 @@ export function StickerDecor({
                   className="sticker-tool-btn"
                   aria-label="向左旋转贴纸"
                   onClick={() =>
-                    updateSelected({ rotation: normalizeRotation(selectedItem.rotation - 12) })
+                    updateSelected({ rotation: selectedItem.rotation - 12 })
                   }
                 >
                   ↺
@@ -720,7 +855,7 @@ export function StickerDecor({
                   className="sticker-tool-btn"
                   aria-label="向右旋转贴纸"
                   onClick={() =>
-                    updateSelected({ rotation: normalizeRotation(selectedItem.rotation + 12) })
+                    updateSelected({ rotation: selectedItem.rotation + 12 })
                   }
                 >
                   ↻

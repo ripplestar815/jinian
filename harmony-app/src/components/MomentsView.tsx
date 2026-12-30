@@ -5,6 +5,7 @@ import { momentPhotos } from '../lib/moments';
 import { planMomentWall } from '../lib/moment-wall';
 import type { MomentWallBlock, MomentWallTile } from '../lib/moment-wall';
 import {
+  MOMENT_WALL_MOVED_EVENT,
   PHOTO_LAYOUT_UPDATED_EVENT,
   nextPhotoOrder,
   photoLayoutMap,
@@ -14,6 +15,15 @@ import {
 } from '../lib/photo-layout';
 import type { PhotoLayoutEntry } from '../lib/photo-layout';
 import { loadPhotoLayouts, savePhotoLayouts } from '../lib/photo-layout-store';
+import {
+  PHOTO_CARD_HOLD_MS,
+  PHOTO_HANDLE_HOLD_MS,
+  baseCenterFromRect,
+  clampPhotoOffset,
+  decidePhotoPress,
+  edgeAutoScrollVelocity,
+  photoTransformString,
+} from '../lib/wall-gesture';
 import { useStickerLibrary } from '../hooks/useStickerLibrary';
 import { MomentsIcon } from './Icons';
 import { StickerDecor } from './StickerDecor';
@@ -32,36 +42,41 @@ interface Props {
 }
 
 const norm = (text: string) => text.replace(/\s+/g, '').toLowerCase();
-const PHOTO_LONG_PRESS_MS = 360;
 const BLANK_LONG_PRESS_MS = 430;
 const PRESS_CANCEL_PX = 8;
-const WALL_EDGE_MARGIN = 5;
-const DRAGGING_Z_INDEX = 95_000;
-
-interface WallBox {
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-  width: number;
-  height: number;
-}
+const PHOTO_SETTLE_MS = 210;
 
 interface PhotoPressSession {
   tileId: string;
   pointerId: number;
-  pinEl: HTMLElement;
+  pointerType: string;
+  onHandle: boolean;
+  pinX: number;
+  tilt: number;
+  captureEl: HTMLElement;
   tileEl: HTMLElement;
   wallEl: HTMLElement;
+  scroller: HTMLElement | null;
+  downX: number;
+  downY: number;
   startX: number;
   startY: number;
   lastX: number;
   lastY: number;
+  startedAt: number;
   timer: number;
+  autoScrollRaf: number;
+  followRaf: number;
+  settleTimer: number;
   activated: boolean;
   moved: boolean;
-  wallBox: WallBox | null;
+  ended: boolean;
+  wallLeft: number;
+  wallTop: number;
   wallWidth: number;
+  wallHeight: number;
+  startScrollLeft: number;
+  startScrollTop: number;
   baseCenterX: number;
   baseCenterY: number;
   startOffsetX: number;
@@ -70,6 +85,7 @@ interface PhotoPressSession {
   offsetY: number;
   tileWidth: number;
   tileHeight: number;
+  removeListeners: () => void;
 }
 
 interface BlankPressSession {
@@ -77,10 +93,6 @@ interface BlankPressSession {
   startX: number;
   startY: number;
   timer: number;
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
 }
 
 function flippedAlign(align: MomentWallBlock<Moment>['align']): MomentWallBlock<Moment>['align'] {
@@ -104,7 +116,6 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
   const [decorating, setDecorating] = useState(false);
   const [photoLayout, setPhotoLayout] = useState<PhotoLayoutEntry[]>([]);
   const [wallWidth, setWallWidth] = useState(0);
-  const [draggingTileId, setDraggingTileId] = useState<string | null>(null);
   const keyword = query.trim().toLowerCase();
   const filtering = keyword.length > 0;
   const pageRef = useRef<HTMLDivElement | null>(null);
@@ -112,8 +123,10 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
   const photoLayoutRef = useRef<PhotoLayoutEntry[]>([]);
   const photoPressRef = useRef<PhotoPressSession | null>(null);
   const blankPressRef = useRef<BlankPressSession | null>(null);
-  const suppressClickRef = useRef(false);
-  const suppressClickTimerRef = useRef<number | undefined>(undefined);
+  const suppressClickUntilRef = useRef(0);
+  /** 拖动或松手回落期间 DOM 上的权威偏移，避免其他 React 重渲染把位置写回旧值 */
+  const activeVisualRef = useRef<{ tileId: string; x: number; y: number } | null>(null);
+  const photoCleanupsRef = useRef<Map<PhotoPressSession, () => void>>(new Map());
 
   /** 匹配随感文字；纯日期片段（12月 / 12-08 / 2026-12-08）也能命中创建日期 */
   const matchMoment = (moment: Moment) => {
@@ -176,7 +189,7 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
       return;
     }
     const measure = () => {
-      const next = Math.round(wall.getBoundingClientRect().width);
+      const next = wall.getBoundingClientRect().width;
       setWallWidth((prev) => (prev === next ? prev : next));
     };
     measure();
@@ -191,179 +204,223 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
 
   useEffect(
     () => () => {
-      window.clearTimeout(suppressClickTimerRef.current);
-      const photoPress = photoPressRef.current;
-      if (photoPress) window.clearTimeout(photoPress.timer);
+      const cleanups = Array.from(photoCleanupsRef.current.values());
+      cleanups.forEach((cleanup) => cleanup());
+      photoCleanupsRef.current.clear();
+      photoPressRef.current = null;
       const blankPress = blankPressRef.current;
       if (blankPress) window.clearTimeout(blankPress.timer);
-      photoPressRef.current = null;
       blankPressRef.current = null;
     },
     [],
   );
 
-  function cancelPhotoPress(session: PhotoPressSession, restorePosition: boolean) {
-    window.clearTimeout(session.timer);
-    if (photoPressRef.current === session) photoPressRef.current = null;
-    releasePointerCapture(session.pinEl, session.pointerId);
-    if (session.activated) {
-      if (restorePosition) {
-        const existing = photoLayoutRef.current.find((item) => item.id === session.tileId);
-        const offset = photoOffsetPixels(existing, session.wallWidth || wallWidth || 1);
-        session.tileEl.style.setProperty('--drag-x', `${offset.x}px`);
-        session.tileEl.style.setProperty('--drag-y', `${offset.y}px`);
+  function writePhotoOffset(session: PhotoPressSession, x: number, y: number) {
+    activeVisualRef.current = { tileId: session.tileId, x, y };
+    session.tileEl.style.transform = photoTransformString(x, y, session.tilt);
+    session.tileEl.style.setProperty('--drag-x', `${x}px`);
+    session.tileEl.style.setProperty('--drag-y', `${y}px`);
+  }
+
+  function notifyWallMoved() {
+    window.dispatchEvent(new Event(MOMENT_WALL_MOVED_EVENT));
+  }
+
+  /** 位置过渡动画期间每帧广播，让贴在照片上的贴纸跟照片一起平滑移动 */
+  function notifyWallMovedDuringSettle() {
+    const startedAt = performance.now();
+    const step = () => {
+      notifyWallMoved();
+      if (performance.now() - startedAt < PHOTO_SETTLE_MS) {
+        window.requestAnimationFrame(step);
       }
-      setDraggingTileId(null);
+    };
+    window.requestAnimationFrame(step);
+  }
+
+  function scheduleStickerFollow(session: PhotoPressSession) {
+    if (session.followRaf || session.ended) return;
+    session.followRaf = window.requestAnimationFrame(() => {
+      session.followRaf = 0;
+      notifyWallMoved();
+    });
+  }
+
+  function flushPhotoPosition(session: PhotoPressSession) {
+    const scroller = session.scroller;
+    const scrollLeft = scroller ? scroller.scrollLeft : window.scrollX;
+    const scrollTop = scroller ? scroller.scrollTop : window.scrollY;
+    const rawX =
+      session.startOffsetX + (session.lastX - session.startX) + (scrollLeft - session.startScrollLeft);
+    const rawY =
+      session.startOffsetY + (session.lastY - session.startY) + (scrollTop - session.startScrollTop);
+    const next = clampPhotoOffset({
+      offsetX: rawX,
+      offsetY: rawY,
+      baseCenterX: session.baseCenterX,
+      baseCenterY: session.baseCenterY,
+      tileWidth: session.tileWidth,
+      tileHeight: session.tileHeight,
+      wallWidth: session.wallWidth,
+      wallHeight: session.wallHeight,
+    });
+    session.offsetX = next.x;
+    session.offsetY = next.y;
+    if (Math.hypot(next.x - session.startOffsetX, next.y - session.startOffsetY) > 0.5) {
+      session.moved = true;
     }
+    writePhotoOffset(session, next.x, next.y);
+    scheduleStickerFollow(session);
+  }
+
+  function startAutoScrollLoop(session: PhotoPressSession) {
+    const tick = () => {
+      session.autoScrollRaf = 0;
+      if (session.ended || !session.activated || photoPressRef.current !== session) return;
+      const scroller = session.scroller;
+      const box = scroller
+        ? scroller.getBoundingClientRect()
+        : { top: 0, bottom: window.innerHeight };
+      const velocity = edgeAutoScrollVelocity(session.lastY, box.top, box.bottom);
+      if (Math.abs(velocity) >= 0.25) {
+        if (scroller) {
+          const before = scroller.scrollTop;
+          const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+          const target = Math.min(maxScroll, Math.max(0, before + velocity));
+          if (target !== before) {
+            scroller.scrollTop = target;
+            flushPhotoPosition(session);
+          }
+        }
+      }
+      session.autoScrollRaf = window.requestAnimationFrame(tick);
+    };
+    session.autoScrollRaf = window.requestAnimationFrame(tick);
+  }
+
+  function disposePhotoSession(session: PhotoPressSession) {
+    window.clearTimeout(session.timer);
+    window.clearTimeout(session.settleTimer);
+    if (session.autoScrollRaf) window.cancelAnimationFrame(session.autoScrollRaf);
+    if (session.followRaf) window.cancelAnimationFrame(session.followRaf);
+    session.autoScrollRaf = 0;
+    session.followRaf = 0;
+    session.timer = 0;
+    session.settleTimer = 0;
+    session.removeListeners();
+    releasePointerCapture(session.captureEl, session.pointerId);
+    session.tileEl.classList.remove('is-dragging', 'is-dropping-photo', 'is-settling-photo');
+    session.tileEl.style.touchAction = '';
+    if (photoPressRef.current === session) photoPressRef.current = null;
+    photoCleanupsRef.current.delete(session);
   }
 
   function activatePhotoDrag(session: PhotoPressSession) {
-    if (photoPressRef.current !== session || session.activated) return;
+    if (photoPressRef.current !== session || session.activated || session.ended) return;
     const wallRect = session.wallEl.getBoundingClientRect();
     const tileRect = session.tileEl.getBoundingClientRect();
-    if (wallRect.width <= 0 || wallRect.height <= 0 || tileRect.width <= 0 || tileRect.height <= 0) {
-      cancelPhotoPress(session, false);
+    const tileWidth = session.tileEl.offsetWidth || tileRect.width;
+    const tileHeight = session.tileEl.offsetHeight || tileRect.height;
+    if (wallRect.width <= 0 || wallRect.height <= 0 || tileWidth <= 0 || tileHeight <= 0) {
+      disposePhotoSession(session);
+      session.ended = true;
       return;
     }
-    const wallWidthNow = Math.max(1, wallRect.width);
+    const wallWidthNow = wallRect.width;
     const existing = photoLayoutRef.current.find((item) => item.id === session.tileId);
     const existingPx = photoOffsetPixels(existing, wallWidthNow);
-    const currentCenterX = tileRect.left + tileRect.width / 2;
-    const currentCenterY = tileRect.top + tileRect.height / 2;
-    session.activated = true;
-    session.wallWidth = wallWidthNow;
-    session.wallBox = {
-      left: wallRect.left,
-      top: wallRect.top,
-      right: wallRect.right,
-      bottom: wallRect.bottom,
-      width: wallRect.width,
-      height: wallRect.height,
-    };
-    session.tileWidth = tileRect.width;
-    session.tileHeight = tileRect.height;
-    session.baseCenterX = currentCenterX - existingPx.x;
-    session.baseCenterY = currentCenterY - existingPx.y;
-    session.startOffsetX = existingPx.x;
-    session.startOffsetY = existingPx.y;
-    session.offsetX = existingPx.x;
-    session.offsetY = existingPx.y;
-    // 触发前的少量抖动不算拖动，从抬起瞬间的位置开始跟手
-    session.startX = session.lastX;
-    session.startY = session.lastY;
-    session.tileEl.style.setProperty('--drag-x', `${existingPx.x}px`);
-    session.tileEl.style.setProperty('--drag-y', `${existingPx.y}px`);
-    setDraggingTileId(session.tileId);
-  }
+    const previousVisual = activeVisualRef.current;
+    const visualStart =
+      previousVisual && previousVisual.tileId === session.tileId
+        ? { x: previousVisual.x, y: previousVisual.y }
+        : existingPx;
+    const baseCenter = baseCenterFromRect({
+      rectLeft: tileRect.left,
+      rectTop: tileRect.top,
+      rectWidth: tileRect.width,
+      rectHeight: tileRect.height,
+      wallLeft: wallRect.left,
+      wallTop: wallRect.top,
+      offsetX: visualStart.x,
+      offsetY: visualStart.y,
+      width: tileWidth,
+      height: tileHeight,
+      pinXPct: session.pinX,
+      tiltDeg: session.tilt,
+    });
 
-  function beginPhotoPress(event: ReactPointerEvent<HTMLSpanElement>, tileId: string) {
-    if (decorating || event.button !== 0 || photoPressRef.current) return;
-    const pinEl = event.currentTarget;
-    const tileEl = pinEl.closest<HTMLElement>('.moment-tile');
-    const wallEl = wallRef.current;
-    if (!tileEl || !wallEl) return;
-    try {
-      pinEl.setPointerCapture(event.pointerId);
-    } catch {
-      // 不支持指针捕获时仍可依靠正常冒泡
-    }
-    const session: PhotoPressSession = {
-      tileId,
-      pointerId: event.pointerId,
-      pinEl,
-      tileEl,
-      wallEl,
-      startX: event.clientX,
-      startY: event.clientY,
-      lastX: event.clientX,
-      lastY: event.clientY,
-      timer: 0,
-      activated: false,
-      moved: false,
-      wallBox: null,
-      wallWidth: 0,
-      baseCenterX: 0,
-      baseCenterY: 0,
-      startOffsetX: 0,
-      startOffsetY: 0,
-      offsetX: 0,
-      offsetY: 0,
-      tileWidth: 0,
-      tileHeight: 0,
-    };
-    session.timer = window.setTimeout(() => activatePhotoDrag(session), PHOTO_LONG_PRESS_MS);
-    photoPressRef.current = session;
-  }
-
-  function movePhotoPress(event: ReactPointerEvent<HTMLSpanElement>) {
-    const session = photoPressRef.current;
-    if (!session || session.pointerId !== event.pointerId) return;
-    session.lastX = event.clientX;
-    session.lastY = event.clientY;
-    if (!session.activated) {
-      const moved = Math.hypot(event.clientX - session.startX, event.clientY - session.startY);
-      if (moved > PRESS_CANCEL_PX) cancelPhotoPress(session, false);
-      return;
-    }
-    event.preventDefault();
-    const box = session.wallBox;
-    if (!box) return;
-    const dx = event.clientX - session.startX;
-    const dy = event.clientY - session.startY;
-    const rawCenterX = session.baseCenterX + session.startOffsetX + dx;
-    const rawCenterY = session.baseCenterY + session.startOffsetY + dy;
-    const halfW = session.tileWidth / 2;
-    const halfH = session.tileHeight / 2;
-    const minX = box.left + WALL_EDGE_MARGIN + halfW;
-    const maxX = box.right - WALL_EDGE_MARGIN - halfW;
-    const minY = box.top + WALL_EDGE_MARGIN + halfH;
-    const maxY = box.bottom - WALL_EDGE_MARGIN - halfH;
-    const centerX = minX <= maxX ? clamp(rawCenterX, minX, maxX) : (box.left + box.right) / 2;
-    const centerY = minY <= maxY ? clamp(rawCenterY, minY, maxY) : (box.top + box.bottom) / 2;
-    session.offsetX = centerX - session.baseCenterX;
-    session.offsetY = centerY - session.baseCenterY;
-    if (Math.hypot(session.offsetX - session.startOffsetX, session.offsetY - session.startOffsetY) > 0.5) {
-      session.moved = true;
-    }
-    session.tileEl.style.setProperty('--drag-x', `${session.offsetX}px`);
-    session.tileEl.style.setProperty('--drag-y', `${session.offsetY}px`);
-  }
-
-  function finishPhotoPress(event: ReactPointerEvent<HTMLSpanElement>, cancelled: boolean) {
-    const session = photoPressRef.current;
-    if (!session || session.pointerId !== event.pointerId) return;
     window.clearTimeout(session.timer);
-    photoPressRef.current = null;
-    releasePointerCapture(session.pinEl, session.pointerId);
-    if (!session.activated) return;
-    setDraggingTileId(null);
-    if (cancelled) {
-      const existing = photoLayoutRef.current.find((item) => item.id === session.tileId);
-      const offset = photoOffsetPixels(existing, session.wallWidth || wallWidth || 1);
-      session.tileEl.style.setProperty('--drag-x', `${offset.x}px`);
-      session.tileEl.style.setProperty('--drag-y', `${offset.y}px`);
-      return;
-    }
-    // 长按抬起过就算没有移动，也不要误触打开详情
-    suppressClickRef.current = true;
-    window.clearTimeout(suppressClickTimerRef.current);
-    suppressClickTimerRef.current = window.setTimeout(() => {
-      suppressClickRef.current = false;
-    }, 260);
-    if (!session.moved) {
-      const existing = photoLayoutRef.current.find((item) => item.id === session.tileId);
-      const offset = photoOffsetPixels(existing, session.wallWidth || wallWidth || 1);
-      session.tileEl.style.setProperty('--drag-x', `${offset.x}px`);
-      session.tileEl.style.setProperty('--drag-y', `${offset.y}px`);
-      return;
-    }
-    event.preventDefault();
+    session.timer = 0;
+    session.activated = true;
+    session.wallLeft = wallRect.left;
+    session.wallTop = wallRect.top;
+    session.wallWidth = wallWidthNow;
+    session.wallHeight = wallRect.height;
+    session.startScrollLeft = session.scroller ? session.scroller.scrollLeft : window.scrollX;
+    session.startScrollTop = session.scroller ? session.scroller.scrollTop : window.scrollY;
+    session.baseCenterX = baseCenter.x;
+    session.baseCenterY = baseCenter.y;
+    session.startOffsetX = visualStart.x;
+    session.startOffsetY = visualStart.y;
+    session.offsetX = visualStart.x;
+    session.offsetY = visualStart.y;
+    // startX/startY 保持按下瞬间的坐标：从激活那一像素起位移 1:1 跟手，既不吃掉首段移动也不产生跳变
+    suppressClickUntilRef.current = performance.now() + 600;
 
+    session.tileEl.style.touchAction = 'none';
+    // 同步加类，下一行写的 transform 立刻就是无 transition 直出，首段拖动绝不橡皮筋滞后
+    session.tileEl.classList.remove('is-dropping-photo', 'is-settling-photo');
+    session.tileEl.classList.add('is-dragging');
+    writePhotoOffset(session, visualStart.x, visualStart.y);
+    notifyWallMoved();
+    startAutoScrollLoop(session);
+  }
+
+  function finishPhotoPress(session: PhotoPressSession, cancelled: boolean, endX?: number, endY?: number) {
+    if (session.ended) return;
+    if (!session.activated) {
+      session.ended = true;
+      disposePhotoSession(session);
+      return;
+    }
+    if (!cancelled && Number.isFinite(endX) && Number.isFinite(endY)) {
+      session.lastX = endX as number;
+      session.lastY = endY as number;
+      flushPhotoPosition(session);
+    }
+    session.ended = true;
+    suppressClickUntilRef.current = performance.now() + 400;
+
+    const tileEl = session.tileEl;
+    const restoreX = session.startOffsetX;
+    const restoreY = session.startOffsetY;
+    const finalX = session.offsetX;
+    const finalY = session.offsetY;
+    const wallWidthNow = session.wallWidth;
+
+    if (cancelled || !session.moved) {
+      disposePhotoSession(session);
+      tileEl.classList.add('is-settling-photo');
+      writePhotoOffset(session, restoreX, restoreY);
+      const settleCleanup = () => {
+        window.clearTimeout(timerId);
+        tileEl.classList.remove('is-settling-photo');
+        if (activeVisualRef.current?.tileId === session.tileId) activeVisualRef.current = null;
+        photoCleanupsRef.current.delete(session);
+        notifyWallMoved();
+      };
+      const timerId = window.setTimeout(settleCleanup, PHOTO_SETTLE_MS);
+      photoCleanupsRef.current.set(session, settleCleanup);
+      notifyWallMovedDuringSettle();
+      return;
+    }
+
+    // 正常落点：先在同一帧把最终 transform 与存档状态一起对齐，再让 scale 平滑落回 1
     const existing = photoLayoutRef.current.find((item) => item.id === session.tileId);
     const entry: PhotoLayoutEntry = {
       id: session.tileId,
-      x: session.offsetX / session.wallWidth,
-      y: session.offsetY / session.wallWidth,
+      x: finalX / wallWidthNow,
+      y: finalY / wallWidthNow,
       order: existing?.order ?? nextPhotoOrder(photoLayoutRef.current),
     };
     const nextEntries = sanitizePhotoLayouts(
@@ -372,10 +429,165 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
         : [...photoLayoutRef.current, entry],
     );
     photoLayoutRef.current = nextEntries;
+
+    disposePhotoSession(session);
+    tileEl.classList.add('is-dropping-photo');
+    writePhotoOffset(session, finalX, finalY);
+
+    const settleCleanup = () => {
+      window.clearTimeout(timerId);
+      tileEl.classList.remove('is-dropping-photo');
+      if (activeVisualRef.current?.tileId === session.tileId) activeVisualRef.current = null;
+      photoCleanupsRef.current.delete(session);
+      notifyWallMoved();
+    };
+    const timerId = window.setTimeout(settleCleanup, PHOTO_SETTLE_MS);
+    photoCleanupsRef.current.set(session, settleCleanup);
+
+    setWallWidth((prev) => (prev === wallWidthNow ? prev : wallWidthNow));
     setPhotoLayout(nextEntries);
     void savePhotoLayouts(nextEntries, false).catch(() => {
       // 写入失败时本次会话仍保留位置，下次加载回到上次成功保存的状态
     });
+    window.requestAnimationFrame(notifyWallMoved);
+  }
+
+  function beginPhotoPress(
+    event: ReactPointerEvent<HTMLElement>,
+    tileId: string,
+    pinX: number,
+    tilt: number,
+    onHandle: boolean,
+  ) {
+    if (decorating || (event.pointerType === 'mouse' && event.button !== 0) || photoPressRef.current) return;
+    const tileEl = event.currentTarget.closest<HTMLElement>('.moment-tile') ?? (event.currentTarget as HTMLElement);
+    const wallEl = wallRef.current;
+    if (!tileEl || !wallEl) return;
+    event.stopPropagation();
+    cancelBlankPress();
+    suppressClickUntilRef.current = 0;
+
+    const scroller = (pageRef.current?.closest('.main') as HTMLElement | null) ?? null;
+    const captureEl = onHandle ? (event.currentTarget as HTMLElement) : tileEl;
+    try {
+      captureEl.setPointerCapture(event.pointerId);
+    } catch {
+      // 有 window 级监听兜底，不支持捕获时也能完整跟手
+    }
+
+    const session: PhotoPressSession = {
+      tileId,
+      pointerId: event.pointerId,
+      pointerType: event.pointerType,
+      onHandle,
+      pinX,
+      tilt,
+      captureEl,
+      tileEl,
+      wallEl,
+      scroller,
+      downX: event.clientX,
+      downY: event.clientY,
+      startX: event.clientX,
+      startY: event.clientY,
+      lastX: event.clientX,
+      lastY: event.clientY,
+      startedAt: performance.now(),
+      timer: 0,
+      autoScrollRaf: 0,
+      followRaf: 0,
+      settleTimer: 0,
+      activated: false,
+      moved: false,
+      ended: false,
+      wallLeft: 0,
+      wallTop: 0,
+      wallWidth: 1,
+      wallHeight: 1,
+      startScrollLeft: 0,
+      startScrollTop: 0,
+      baseCenterX: 0,
+      baseCenterY: 0,
+      startOffsetX: 0,
+      startOffsetY: 0,
+      offsetX: 0,
+      offsetY: 0,
+      tileWidth: 0,
+      tileHeight: 0,
+      removeListeners: () => {},
+    };
+
+    const onPointerMove = (ev: PointerEvent) => {
+      if (session.ended || ev.pointerId !== session.pointerId) return;
+      session.lastX = ev.clientX;
+      session.lastY = ev.clientY;
+      if (!session.activated) {
+        const decision = decidePhotoPress({
+          elapsedMs: performance.now() - session.startedAt,
+          distancePx: Math.hypot(ev.clientX - session.downX, ev.clientY - session.downY),
+          pointerType: session.pointerType,
+          onHandle: session.onHandle,
+        });
+        if (decision === 'cancel') {
+          suppressClickUntilRef.current = performance.now() + 350;
+          session.ended = true;
+          disposePhotoSession(session);
+          return;
+        }
+        if (decision === 'activate') activatePhotoDrag(session);
+      }
+      if (session.activated) {
+        if (ev.cancelable) ev.preventDefault();
+        flushPhotoPosition(session);
+      }
+    };
+    const onTouchMove = (ev: TouchEvent) => {
+      // 长按激活后阻止浏览器把后续滑动判成页面滚动（避免 pointercancel 把拖动打断）
+      if (!session.ended && session.activated && ev.cancelable) ev.preventDefault();
+    };
+    const onPointerUp = (ev: PointerEvent) => {
+      if (session.ended || ev.pointerId !== session.pointerId) return;
+      finishPhotoPress(session, false, ev.clientX, ev.clientY);
+    };
+    const onPointerCancel = (ev: PointerEvent) => {
+      if (session.ended || ev.pointerId !== session.pointerId) return;
+      finishPhotoPress(session, true);
+    };
+    const onWindowBlur = () => {
+      if (!session.ended) finishPhotoPress(session, true);
+    };
+    const onDragStart = (ev: DragEvent) => ev.preventDefault();
+
+    session.removeListeners = () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerCancel);
+      window.removeEventListener('blur', onWindowBlur);
+      tileEl.removeEventListener('dragstart', onDragStart);
+    };
+    window.addEventListener('pointermove', onPointerMove, { passive: false });
+    window.addEventListener('touchmove', onTouchMove, { passive: false });
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerCancel);
+    window.addEventListener('blur', onWindowBlur);
+    tileEl.addEventListener('dragstart', onDragStart);
+
+    // 触屏需要长按计时器；鼠标/触控笔直接按位移阈值即拖
+    if (event.pointerType === 'touch') {
+      const holdMs = onHandle ? PHOTO_HANDLE_HOLD_MS : PHOTO_CARD_HOLD_MS;
+      session.timer = window.setTimeout(() => {
+        if (session.ended || session.activated || photoPressRef.current !== session) return;
+        activatePhotoDrag(session);
+      }, holdMs);
+    }
+    const cleanup = () => {
+      session.ended = true;
+      disposePhotoSession(session);
+      photoCleanupsRef.current.delete(session);
+    };
+    photoCleanupsRef.current.set(session, cleanup);
+    photoPressRef.current = session;
   }
 
   function cancelBlankPress() {
@@ -425,9 +637,26 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
   }
 
   function resetPhotoLayouts() {
+    // 复位前终止未完成的拖动，避免松手又把旧位置写回去
+    const active = photoPressRef.current;
+    if (active) {
+      active.ended = true;
+      disposePhotoSession(active);
+    }
+    const cleanups = Array.from(photoCleanupsRef.current.values());
+    cleanups.forEach((cleanup) => cleanup());
+    photoCleanupsRef.current.clear();
     photoLayoutRef.current = [];
+    activeVisualRef.current = null;
+    wallRef.current?.querySelectorAll<HTMLElement>('.moment-tile').forEach((el) => {
+      el.classList.remove('is-dragging', 'is-dropping-photo');
+      el.classList.add('is-settling-photo');
+      el.style.transform = photoTransformString(0, 0, parseFloat(el.style.getPropertyValue('--tilt')) || 0);
+      window.setTimeout(() => el.classList.remove('is-settling-photo'), PHOTO_SETTLE_MS);
+    });
     setPhotoLayout([]);
     void savePhotoLayouts([], false).catch(() => {});
+    notifyWallMovedDuringSettle();
   }
 
   const renderTile = (tile: MomentWallTile<Moment>) => {
@@ -436,18 +665,13 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
     const note = moment.note.trim();
     const isNote = kind === 'note';
     const saved = layoutMap.get(tile.id);
-    const isDragging = draggingTileId === tile.id;
-    const activeSession = isDragging && photoPressRef.current?.tileId === tile.id && photoPressRef.current.activated
-      ? photoPressRef.current
-      : null;
-    const offset = activeSession
-      ? { x: activeSession.offsetX, y: activeSession.offsetY }
-      : photoOffsetPixels(saved, wallWidth);
+    const visual = activeVisualRef.current?.tileId === tile.id ? activeVisualRef.current : null;
+    const offset = visual ? { x: visual.x, y: visual.y } : photoOffsetPixels(saved, wallWidth);
     return (
       <button
         key={tile.id}
         type="button"
-        className={`moment-tile${isDragging ? ' is-dragging' : ''}`}
+        className="moment-tile"
         data-tile-id={tile.id}
         data-moment-id={tile.momentId}
         data-kind={kind}
@@ -463,18 +687,19 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
             '--drop': `${drop}px`,
             '--drag-x': `${offset.x}px`,
             '--drag-y': `${offset.y}px`,
-            ...(isDragging ? { zIndex: DRAGGING_Z_INDEX } : saved ? { zIndex: photoZIndex(saved) } : {}),
+            '--tile-z': saved ? String(photoZIndex(saved)) : undefined,
+            transform: photoTransformString(offset.x, offset.y, tilt),
           } as CSSProperties
         }
-        aria-label={
-          isNote
-            ? `${note || '随感文字'}，${date}，长按图钉可移动`
-            : `${note || '随感照片'}，${date}，长按图钉可移动`
-        }
+        aria-label={`${note || (isNote ? '随感文字' : '随感照片')}，${date}，拖图钉或长按卡片移动`}
+        onPointerDown={(event) => beginPhotoPress(event, tile.id, pinX, tilt, false)}
+        onContextMenu={(event) => {
+          if (photoPressRef.current?.tileId === tile.id) event.preventDefault();
+        }}
         onClick={(event) => {
-          if (suppressClickRef.current) {
+          if (performance.now() < suppressClickUntilRef.current) {
             event.preventDefault();
-            suppressClickRef.current = false;
+            event.stopPropagation();
             return;
           }
           onOpen(moment);
@@ -482,19 +707,12 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
       >
         <span
           className="moment-pin"
+          data-pin-handle="true"
           aria-hidden="true"
-          onPointerDown={(event) => beginPhotoPress(event, tile.id)}
-          onPointerMove={movePhotoPress}
-          onPointerUp={(event) => finishPhotoPress(event, false)}
-          onPointerCancel={(event) => finishPhotoPress(event, true)}
-          onContextMenu={(event) => event.preventDefault()}
-          onLostPointerCapture={(event) => {
-            const session = photoPressRef.current;
-            if (session && session.pointerId === event.pointerId) {
-              cancelPhotoPress(session, session.activated);
-            }
-          }}
-        />
+          onPointerDown={(event) => beginPhotoPress(event, tile.id, pinX, tilt, true)}
+        >
+          <span className="moment-pin-dot" />
+        </span>
         {isNote ? (
           <span className="moment-note-card">
             <span className="moment-note-card-text">{note}</span>
@@ -504,7 +722,7 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
           <>
             <span className="moment-tile-photo">
               {tile.photo ? (
-                <img src={tile.photo} alt="" loading="lazy" decoding="async" />
+                <img src={tile.photo} alt="" draggable={false} loading="lazy" decoding="async" />
               ) : (
                 <MomentsIcon className="moment-photo-fallback" />
               )}
@@ -620,7 +838,7 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
         </div>
         <h1 className="head-title">随感</h1>
         <div className="head-sub">相册里的碎片，和当时想说的话</div>
-        <div className="moments-gesture-hint">长按图钉挪照片 · 长按空白处贴纸</div>
+        <div className="moments-gesture-hint">拖图钉或长按照片挪动 · 长按空白处贴纸</div>
         <div className="head-rule" />
       </header>
 
