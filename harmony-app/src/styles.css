@@ -7859,3 +7859,169 @@ html[data-layout='expanded'] .sticker-maker-stage {
     bottom: calc(16px + env(safe-area-inset-bottom));
   }
 }
+
+/* ---------- 设置页标签切换（手写标签 + 马克笔高亮） ---------- */
+
+.settings-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  margin: 6px calc(-1 * var(--pad)) 0;
+  padding: 4px 12px 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: var(--paper);
+  border-bottom: 1.5px dashed var(--rule);
+}
+
+.settings-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.settings-tab {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  flex: 1 1 auto;
+  min-width: max-content;
+  min-height: 44px;
+  padding: 11px 5px 15px;
+  background: none;
+  border: 0;
+  border-radius: var(--r-chip);
+  font-family: var(--font-hand);
+  font-size: 14px;
+  letter-spacing: 0.01em;
+  line-height: 1.25;
+  color: var(--pencil);
+  text-align: center;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: color var(--dur-fast) linear, background-color var(--dur-fast) linear;
+}
+
+.settings-tab:active {
+  background: rgba(92, 104, 128, 0.07);
+}
+
+.settings-tab:focus-visible {
+  outline: 2px dashed var(--ink);
+  outline-offset: -2px;
+}
+
+.settings-tab.active {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+/* 选中态：一道微斜的马克笔黄高亮（与页头标题高亮同色），从左往右划出来 */
+.settings-tab.active::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 7px;
+  height: 6px;
+  background: var(--marker-yellow);
+  border-radius: 5px 3px 6px 4px / 3px 6px 4px 5px;
+  transform-origin: left center;
+  animation: settings-marker-in var(--dur-base) var(--ease-out) both;
+}
+
+@keyframes settings-marker-in {
+  from {
+    opacity: 0.35;
+    transform: rotate(-1.6deg) scaleX(0.25);
+  }
+  to {
+    opacity: 0.95;
+    transform: rotate(-1.6deg) scaleX(1);
+  }
+}
+
+.settings-tabpanel {
+  animation: settings-panel-in 180ms var(--ease-out) both;
+}
+
+.settings-tabpanel > .zone:first-child {
+  margin-top: 12px;
+}
+
+.settings-tabpanel .zone {
+  scroll-margin-top: 66px;
+}
+
+@keyframes settings-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-tab.active::after,
+  .settings-tabpanel {
+    animation: none;
+  }
+}
+/* ---------- 贴纸托盘内直接做贴纸 ---------- */
+
+.sticker-tray-empty-card {
+  flex: 1 1 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 6px 4px;
+  text-align: center;
+}
+
+.sticker-tray-make-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  min-width: 200px;
+  height: 44px;
+  padding: 0 20px;
+  font-size: 14px;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.sticker-tray-empty-card .sticker-tray-empty {
+  max-width: 380px;
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.sticker-tray-add {
+  justify-content: center;
+  border-color: var(--pencil);
+  color: var(--ink);
+  user-select: none;
+}
+
+.sticker-tray-add-plus {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border: 1.5px solid var(--ink);
+  border-radius: 50%;
+  background: var(--marker-yellow);
+  color: var(--ink);
+  font-size: 22px;
+  line-height: 1;
+}

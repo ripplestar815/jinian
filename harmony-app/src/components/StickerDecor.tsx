@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { PointerEvent as ReactPointerEvent, RefObject } from 'react';
+import type {
+  ChangeEvent,
+  KeyboardEvent as ReactKeyboardEvent,
+  PointerEvent as ReactPointerEvent,
+  RefObject,
+} from 'react';
 import { createPortal } from 'react-dom';
 import {
   MAX_PLACED_STICKERS,
@@ -9,6 +14,7 @@ import {
   stickerBaseSize,
 } from '../lib/stickers';
 import type {
+  CustomImageSticker,
   PlacedSticker,
   StickerDef,
   StickerLibraryState,
@@ -17,6 +23,8 @@ import {
   loadPlacedStickers,
   newPlacedStickerId,
   savePlacedStickers,
+  saveStickerLibrary,
+  upsertCustomSticker,
 } from '../lib/sticker-store';
 import { MOMENT_WALL_MOVED_EVENT } from '../lib/photo-layout';
 import {
@@ -33,6 +41,7 @@ import {
 } from '../lib/wall-gesture';
 import type { Point, RectBox, StickerPose } from '../lib/wall-gesture';
 import { StickerPreview, StickerView } from './StickerView';
+import { StickerMaker } from './StickerMaker';
 
 interface Props {
   pageRef: RefObject<HTMLDivElement | null>;
@@ -659,10 +668,10 @@ export function StickerDecor({
   const addSticker = useCallback(
     (def: StickerDef) => {
       const page = pageRef.current;
-      if (!page) return;
+      if (!page) return false;
       if (placedRef.current.length >= MAX_PLACED_STICKERS) {
         showTrayNote(`最多摆 ${MAX_PLACED_STICKERS} 张贴纸，先删掉一些吧`);
-        return;
+        return false;
       }
       const pageRect = page.getBoundingClientRect();
       const wallBox = readWallBox(page);
@@ -702,9 +711,53 @@ export function StickerDecor({
       applyPlaced([...placedRef.current, placedItem]);
       setSelectedId(placedItem.id);
       setTrayNote(null);
+      return true;
     },
     [applyPlaced, makePlacedAt, pageRef, showTrayNote],
   );
+
+  const [trayMakerFile, setTrayMakerFile] = useState<File | null>(null);
+  const [pendingPlaceId, setPendingPlaceId] = useState<string | null>(null);
+
+  const handleTrayFileChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
+    const input = event.target;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    setTrayNote(null);
+    setTrayMakerFile(file);
+  }, []);
+
+  const handleMakeKeyDown = useCallback((event: ReactKeyboardEvent<HTMLLabelElement>) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    event.currentTarget.querySelector<HTMLInputElement>('input[type="file"]')?.click();
+  }, []);
+
+  const closeTrayMaker = useCallback(() => {
+    setTrayMakerFile(null);
+  }, []);
+
+  const handleTrayMakerSaved = useCallback(
+    async (sticker: CustomImageSticker) => {
+      // 先入库；若失败抛给工坊弹窗显示错误且不关窗，成功后再关窗并等新库数据到达
+      await saveStickerLibrary(upsertCustomSticker(library, sticker));
+      setTrayMakerFile(null);
+      setPendingPlaceId(sticker.id);
+    },
+    [library],
+  );
+
+  // 等 useStickerLibrary 刷新到包含新贴纸的那次渲染后再贴出，避免旧闭包 resolveSticker 找不到新 id
+  useEffect(() => {
+    if (!pendingPlaceId) return;
+    const def = library.custom.find((item) => item.id === pendingPlaceId);
+    if (!def) return;
+    setPendingPlaceId(null);
+    if (addSticker(def)) {
+      setTrayNote('新贴纸已贴到画面中央，可直接拖动或双指调整');
+    }
+  }, [pendingPlaceId, library, addSticker]);
 
   const updateSelected = useCallback(
     (patch: Partial<PlacedSticker>) => {
@@ -812,7 +865,7 @@ export function StickerDecor({
         })}
       </div>
 
-      {decorating ? createPortal(
+      {decorating && !trayMakerFile ? createPortal(
         <div className="sticker-tray" role="region" aria-label="贴纸装饰">
           {selectedItem && selectedDef ? (
             <div className="sticker-selected-bar">
@@ -891,31 +944,76 @@ export function StickerDecor({
 
           <div className="sticker-tray-grid" role="list" aria-label="选择贴纸">
             {trayList.length === 0 ? (
-              <p className="sticker-tray-empty">
-                还没有照片贴纸，点「管理贴纸」选一张照片抠出人像或风景吧。
-              </p>
-            ) : (
-              trayList.map((def) => (
-                <button
-                  key={def.id}
-                  type="button"
-                  className="sticker-tray-item"
-                  aria-label={`添加贴纸：${def.name}`}
-                  title={def.name}
-                  onClick={() => addSticker(def)}
+              <div className="sticker-tray-empty-card">
+                <label
+                  className="btn-primary sticker-tray-make-btn"
+                  tabIndex={0}
+                  onKeyDown={handleMakeKeyDown}
                 >
-                  <StickerPreview def={def} maxWidth={78} maxHeight={54} />
-                  <span className="sticker-tray-item-name">{def.name}</span>
-                </button>
-              ))
+                  ＋ 选张照片做贴纸
+                  <input
+                    type="file"
+                    accept="image/*"
+                    hidden
+                    onChange={handleTrayFileChange}
+                  />
+                </label>
+                <p className="sticker-tray-empty">
+                  还没有照片贴纸：选一张照片在本机抠出人像或风景，做好后直接贴到画面中央，不用跳去设置。
+                </p>
+              </div>
+            ) : (
+              <>
+                {trayList.map((def) => (
+                  <button
+                    key={def.id}
+                    type="button"
+                    className="sticker-tray-item"
+                    aria-label={`添加贴纸：${def.name}`}
+                    title={def.name}
+                    onClick={() => addSticker(def)}
+                  >
+                    <StickerPreview def={def} maxWidth={78} maxHeight={54} />
+                    <span className="sticker-tray-item-name">{def.name}</span>
+                  </button>
+                ))}
+                <label
+                  className="sticker-tray-item sticker-tray-add"
+                  role="button"
+                  tabIndex={0}
+                  aria-label="选张照片做新贴纸"
+                  title="选张照片做新贴纸"
+                  onKeyDown={handleMakeKeyDown}
+                >
+                  <span className="sticker-tray-add-plus" aria-hidden="true">＋</span>
+                  <span className="sticker-tray-item-name">做贴纸</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    hidden
+                    onChange={handleTrayFileChange}
+                  />
+                </label>
+              </>
             )}
           </div>
           <p className="sticker-tray-hint">
             {trayNote ??
-              '长按画面空白处可随时唤出这里；点一张贴到画面上，拖动摆放；双指可缩放旋转，点中贴纸可微调。'}
+              (trayList.length === 0
+                ? '长按画面空白处可随时唤出这里；也可以直接选照片做第一张自定义贴纸。'
+                : '点一张贴到画面上，末尾「＋」可继续做新贴纸；拖动摆放，双指缩放旋转。')}
           </p>
         </div>,
         document.body,
+      ) : null}
+
+      {trayMakerFile ? (
+        <StickerMaker
+          initialFile={trayMakerFile}
+          saveLabel="保存并贴上"
+          onClose={closeTrayMaker}
+          onSaved={handleTrayMakerSaved}
+        />
       ) : null}
     </>
   );

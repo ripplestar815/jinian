@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ChangeEvent } from 'react';
+import type { ChangeEvent, KeyboardEvent } from 'react';
 import {
   MAX_BG_BLUR,
   MAX_BG_VEIL,
@@ -59,6 +59,18 @@ import {
   writeWhackSettings,
 } from '../lib/whack';
 import type { WhackSettings } from '../lib/whack';
+import {
+  SETTINGS_TAB_JUMP_EVENT,
+  SETTINGS_TABS,
+  clearPendingSettingsTabJump,
+  nextSettingsTabKey,
+  parseSettingsTabJump,
+  readPendingSettingsTabJump,
+  readSavedSettingsTab,
+  resolveInitialSettingsTab,
+  writeSavedSettingsTab,
+} from '../lib/settings-groups';
+import type { SettingsGroupKey } from '../lib/settings-groups';
 
 interface ReminderSyncView {
   published: number;
@@ -171,6 +183,96 @@ export function SettingsView({
   const [reminderError, setReminderError] = useState<string | null>(null);
   const [reminderOk, setReminderOk] = useState<string | null>(null);
   const [policyOpen, setPolicyOpen] = useState(false);
+  const tabsStripRef = useRef<HTMLDivElement | null>(null);
+  const tabButtonRefs = useRef<Partial<Record<SettingsGroupKey, HTMLButtonElement | null>>>({});
+  /** 标签切换：默认停在「提醒与备份」，记忆上次选中标签；外部深链优先切到目标标签 */
+  const [activeTab, setActiveTab] = useState<SettingsGroupKey>(() => {
+    const jump = readPendingSettingsTabJump();
+    return resolveInitialSettingsTab(readSavedSettingsTab(), jump?.group);
+  });
+  const [pendingScroll, setPendingScroll] = useState<{ id: string; delayMs: number } | null>(() => {
+    const jump = readPendingSettingsTabJump();
+    return jump && jump.targetId ? { id: jump.targetId, delayMs: jump.delayMs } : null;
+  });
+
+  const selectTab = useCallback((key: SettingsGroupKey) => {
+    setActiveTab(key);
+    writeSavedSettingsTab(key);
+    // 手动切换标签回到当前标签内容顶部（原 .main 滚动容器）
+    const scroller = tabsStripRef.current?.closest('.main');
+    if (scroller) (scroller as HTMLElement).scrollTop = 0;
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, []);
+
+  useEffect(() => {
+    const onJump = (event: Event) => {
+      const jump = parseSettingsTabJump((event as CustomEvent<unknown>).detail);
+      if (!jump) return;
+      setActiveTab(jump.group);
+      writeSavedSettingsTab(jump.group);
+      if (jump.targetId) {
+        setPendingScroll({ id: jump.targetId, delayMs: jump.delayMs });
+      } else {
+        const scroller = tabsStripRef.current?.closest('.main');
+        if (scroller) (scroller as HTMLElement).scrollTop = 0;
+      }
+      clearPendingSettingsTabJump();
+    };
+    window.addEventListener(SETTINGS_TAB_JUMP_EVENT, onJump);
+    return () => {
+      window.removeEventListener(SETTINGS_TAB_JUMP_EVENT, onJump);
+      clearPendingSettingsTabJump();
+    };
+  }, []);
+
+  // 等目标标签面板挂载后再滚动定位，CSS scroll-margin-top 会给吸顶标签栏让位
+  useEffect(() => {
+    if (!pendingScroll) return undefined;
+    const { id, delayMs } = pendingScroll;
+    const runScroll = () => {
+      const el = document.getElementById(id);
+      if (el) el.scrollIntoView({ block: 'start' });
+    };
+    const raf = window.requestAnimationFrame(runScroll);
+    const timer = window.setTimeout(() => {
+      runScroll();
+      clearPendingSettingsTabJump();
+      setPendingScroll(null);
+    }, Math.max(120, delayMs + 80));
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+    };
+  }, [activeTab, pendingScroll]);
+
+  // 窄屏下确保选中的标签在横向滚动条里可见（只调横向 scrollLeft，不动纵向位置）
+  useEffect(() => {
+    const keepVisible = () => {
+      const strip = tabsStripRef.current;
+      const btn = tabButtonRefs.current[activeTab];
+      if (!strip || !btn) return;
+      const btnLeft = btn.offsetLeft;
+      const btnRight = btnLeft + btn.offsetWidth;
+      if (btnLeft < strip.scrollLeft) strip.scrollLeft = Math.max(0, btnLeft - 6);
+      else if (btnRight > strip.scrollLeft + strip.clientWidth) {
+        strip.scrollLeft = btnRight - strip.clientWidth + 6;
+      }
+    };
+    keepVisible();
+    window.addEventListener('resize', keepVisible);
+    if (document.fonts?.ready) {
+      document.fonts.ready.then(keepVisible).catch(() => {});
+    }
+    return () => window.removeEventListener('resize', keepVisible);
+  }, [activeTab]);
+
+  function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, key: SettingsGroupKey) {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const next = nextSettingsTabKey(key, event.key === 'ArrowRight' ? 1 : -1);
+    selectTab(next);
+    tabButtonRefs.current[next]?.focus();
+  }
   const [melodyOpen, setMelodyOpen] = useState(false);
   const [unlockedMelodies, setUnlockedMelodies] = useState<string[]>(readUnlockedMelodies);
   const [whackSettings, setWhackSettings] = useState<WhackSettings>(() => readWhackSettings());
@@ -518,181 +620,537 @@ export function SettingsView({
         <div className="head-rule" />
       </header>
 
-      <section className="zone">
-        <div className="zone-head">
-          <span className="zone-name">外观</span>
-          <span className="zone-note">主题 · 背景</span>
-        </div>
-        <div className="settings-block">
-          <div className="settings-chips" role="group" aria-label="主题">
-            {THEME_OPTIONS.map((option) => (
-              <button
-                key={option.value}
-                type="button"
-                className="chip"
-                aria-pressed={preference === option.value}
-                onClick={() => setPreference(option.value)}
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
-          <p className="settings-hint">
-            手动选过后不再跟随系统。
-          </p>
-          <div className="settings-row">
-            <span>小猫专注挂件</span>
-            <span className="settings-value">
-              {catCompanion.enabled ? '显示' : '已隐藏'} · 已专注 {catCompanion.focusCount} 次
-            </span>
-          </div>
-          <div className="settings-chips" role="group" aria-label="小猫专注挂件显示开关">
-            <button
-              type="button"
-              className="chip"
-              aria-pressed={catCompanion.enabled}
-              onClick={() => catCompanion.setEnabled(true)}
-            >
-              显示
-            </button>
-            <button
-              type="button"
-              className="chip"
-              aria-pressed={!catCompanion.enabled}
-              onClick={() => catCompanion.setEnabled(false)}
-            >
-              隐藏
-            </button>
-          </div>
-          <div className="settings-row">
-            <span>小猫互动音效</span>
-            <span className="settings-value">
-              {catCompanion.catSoundEnabled ? '开启' : '已关闭'}
-            </span>
-          </div>
-          <div className="settings-chips" role="group" aria-label="小猫互动音效开关">
-            <button
-              type="button"
-              className="chip"
-              aria-pressed={catCompanion.catSoundEnabled}
-              onClick={() => catCompanion.setSoundEnabled(true)}
-            >
-              开启
-            </button>
-            <button
-              type="button"
-              className="chip"
-              aria-pressed={!catCompanion.catSoundEnabled}
-              onClick={() => catCompanion.setSoundEnabled(false)}
-            >
-              关闭
-            </button>
-          </div>
-          <p className="settings-hint">
-            可拖动贴边；轻点摸摸、双击进专注、长按菜单。
-          </p>
-        </div>
-        <div className="settings-subhead">
-          <span>背景</span>
-          <span className="settings-subhead-note">
-            {dynamicOn ? '动态照片' : image || wide ? '自定义图片' : '默认点阵纸'}
-          </span>
-        </div>
-        <div className="settings-block">
-          {supportsDynamicWallpaper() ? (
-            <div className="settings-chips" role="tablist" aria-label="背景类型">
-              <button
-                type="button"
-                className="chip"
-                role="tab"
-                aria-selected={bgTab === 'image'}
-                aria-pressed={bgTab === 'image'}
-                onClick={() => setBgTab('image')}
-              >
-                图片
-              </button>
-              <button
-                type="button"
-                className="chip"
-                role="tab"
-                aria-selected={bgTab === 'dynamic'}
-                aria-pressed={bgTab === 'dynamic'}
-                onClick={() => setBgTab('dynamic')}
-              >
-                动态照片
-              </button>
-            </div>
-          ) : null}
+      <div
+        ref={tabsStripRef}
+        className="settings-tabs"
+        role="tablist"
+        aria-label="设置分类"
+      >
+        {SETTINGS_TABS.map((tab) => (
+          <button
+            key={tab.key}
+            ref={(el) => {
+              tabButtonRefs.current[tab.key] = el;
+            }}
+            type="button"
+            id={`settings-tab-${tab.key}`}
+            role="tab"
+            aria-selected={activeTab === tab.key}
+            aria-controls={`settings-panel-${tab.key}`}
+            tabIndex={activeTab === tab.key ? 0 : -1}
+            className={`settings-tab${activeTab === tab.key ? ' active' : ''}`}
+            onClick={() => selectTab(tab.key)}
+            onKeyDown={(event) => handleTabKeyDown(event, tab.key)}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
 
-          {!supportsDynamicWallpaper() || bgTab === 'image' ? (
-            <>
-              {dynamicOn ? (
+      {activeTab === 'remind' ? (
+        <div
+          className="settings-tabpanel"
+          id="settings-panel-remind"
+          role="tabpanel"
+          aria-labelledby="settings-tab-remind"
+        >
+          <section className="zone">
+            <div className="zone-head">
+              <span className="zone-name">提醒</span>
+              <span className="zone-note">{reminderNative ? '系统通知' : '仅 App 内'}</span>
+            </div>
+            <div className="settings-block">
+              {reminderNative ? (
+                <>
+                  <div className="settings-row">
+                    <span>通知</span>
+                    <span className="settings-value">{notifyEnabled ? '开启' : '关闭'}</span>
+                  </div>
+                  <div className="settings-chips" role="group" aria-label="通知总开关">
+                    <button
+                      type="button"
+                      className="chip"
+                      aria-pressed={notifyEnabled}
+                      onClick={() => onChangeNotifyEnabled(true)}
+                    >
+                      开启
+                    </button>
+                    <button
+                      type="button"
+                      className="chip"
+                      aria-pressed={!notifyEnabled}
+                      onClick={() => onChangeNotifyEnabled(false)}
+                    >
+                      关闭
+                    </button>
+                  </div>
+                  {notifyEnabled ? (
+                    <>
+                      <div className="settings-row">
+                        <span>默认提醒时间</span>
+                        <span className="settings-value">{notifyTime}</span>
+                      </div>
+                      <div className="inline-date">
+                        <TimePicker value={notifyTime} onChange={onChangeNotifyTime} />
+                      </div>
+                      <p className="settings-hint">
+                        只影响新建日程；已有日程仍用各自保存的提醒时间，可在编辑时单独修改。
+                        备份提醒也在当天这个时间发出。
+                      </p>
+                    </>
+                  ) : (
+                    <p className="settings-hint">
+                      已关闭：包括备份提醒在内的所有系统提醒都不再弹出，新建日程也不会默认开启提醒。
+                    </p>
+                  )}
+                  <div className="settings-row">
+                    <span>已登记提醒</span>
+                    <span className="settings-value">
+                      {reminderPaused
+                        ? '数据读取失败，已暂停同步'
+                        : reminders === null
+                          ? '同步中…'
+                          : reminders.error && reminders.confirmed === 0 && !reminders.agentBlocked
+                            ? '同步失败'
+                            : `已登记 ${reminders.confirmed} 条${reminders.agentBlocked ? '（系统定时）' : ''}`}
+                    </span>
+                  </div>
+                  {notifyEnabled &&
+                  reminders &&
+                  plannedReminders !== null &&
+                  reminders.confirmed < plannedReminders ? (
+                    <p className="settings-hint">
+                      本次计划 {plannedReminders} 条，系统已确认 {reminders.confirmed} 条，未确认的提醒不会生效。
+                      {reminders.agentBlocked
+                        ? '系统定时通知只覆盖未来 24 小时，更远的提醒会在下次打开 App 后补排；长期不打开应用可能漏提醒。'
+                        : '请检查通知权限或系统提醒名额。'}
+                    </p>
+                  ) : null}
+                  <div className="settings-row">
+                    <span>通知权限</span>
+                    <span className="settings-value">
+                      {reminders === null ? '—' : reminders.allowed ? '已开启' : '未开启'}
+                    </span>
+                  </div>
+                  <div className="settings-actions">
+                    {notifyEnabled && reminders && !reminders.allowed ? (
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        disabled={reminderBusy}
+                        onClick={() => void handleRequestNotification()}
+                      >
+                        开启通知
+                      </button>
+                    ) : null}
+                    {platform !== 'web' && reminders && !reminders.allowed ? (
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        disabled={reminderBusy}
+                        onClick={() => void handleOpenNotificationSettings()}
+                      >
+                        去系统设置检查通知权限
+                      </button>
+                    ) : null}
+                    {debugMode ? (
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        disabled={reminderBusy}
+                        onClick={() => void handleTestReminder()}
+                      >
+                        {reminderBusy ? '处理中…' : '发测试提醒'}
+                      </button>
+                    ) : null}
+                  </div>
+                  {reminderError ? (
+                    <p className="err" role="alert">
+                      {reminderError}
+                    </p>
+                  ) : null}
+                  {reminders?.agentBlocked ? (
+                    <p className="settings-hint">
+                      「后台代理提醒」尚未开通，现用<strong>系统定时通知</strong>：只覆盖未来 24 小时，App 不在也能弹；
+                      更远的提醒会在下次打开 App 后重新排入，长期不打开应用可能覆盖不全。
+                    </p>
+                  ) : null}
+                  {reminders?.error && !reminders.agentBlocked ? (
+                    <p className="err" role="alert">
+                      提醒登记失败：{reminders.error}
+                    </p>
+                  ) : null}
+                  {reminderOk ? <p className="settings-hint">{reminderOk}</p> : null}
+                  <p className="settings-hint">改完日程、跨日后或回到前台会自动重排。</p>
+                </>
+              ) : (
                 <p className="settings-hint">
-                  动态照片正在使用，会覆盖这里的图片；可在「动态照片」里移除。
+                  网页版没有系统通知。
+                </p>
+              )}
+            </div>
+          </section>
+
+          <section className="zone" id="settings-backup">
+            <div className="zone-head">
+              <span className="zone-name">数据</span>
+              <span className="zone-note">只保存在本机</span>
+            </div>
+            <div className="settings-block">
+              <div className="settings-row">
+                <span>日程</span>
+                <span className="settings-value">{counts.schedules} 条</span>
+              </div>
+              <div className="settings-row">
+                <span>纪念日</span>
+                <span className="settings-value">{counts.anniversaries} 条</span>
+              </div>
+              <div className="settings-row">
+                <span>随感</span>
+                <span className="settings-value">{counts.moments} 张</span>
+              </div>
+              <div className="settings-row">
+                <span>记录分区</span>
+                <span className="settings-value">{counts.sections} 个</span>
+              </div>
+              <div className="settings-row">
+                <span>记录</span>
+                <span className="settings-value">{counts.entries} 条</span>
+              </div>
+              <div className="settings-row">
+                <span>上次完整导出</span>
+                <span className="settings-value">{lastExportLabel}</span>
+              </div>
+              <button type="button" className="btn-ghost" onClick={onExport}>
+                导出备份
+              </button>
+              {backupReminder.overdue && hasBackupData ? (
+                <p className="settings-hint backup-nudge" role="status">
+                  {backupReminder.neverExported
+                    ? '还没有导出过备份。数据只存在这台手机上，花一分钟导出一份会更安心。'
+                    : `距上次完整导出已经 ${backupReminder.daysSince} 天，花一分钟再导出一份吧，换机或卸载也不怕丢。`}
                 </p>
               ) : null}
-              {dualWallpaper ? (
+              <div className="settings-actions">
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => restoreRef.current?.click()}
+                >
+                  从备份恢复
+                </button>
+                <button type="button" className="btn-ghost" onClick={onOpenTrash}>
+                  回收站（{trashCount}）
+                </button>
+              </div>
+              <input
+                ref={restoreRef}
+                type="file"
+                accept="application/json,.json"
+                multiple
+                hidden
+                onChange={handleRestoreFiles}
+              />
+              {restoreError ? (
+                <p className="err" role="alert">
+                  {restoreError}
+                </p>
+              ) : null}
+              <p className="settings-hint">
+                备份包含日程、纪念日、随感、随感照片摆位、记录（含记录里的照片）、自定义贴纸和贴纸摆放，以及主题、背景图、专注记录、乐谱、打地鼠、小猫和提醒偏好。
+                按年份分成多个文件，恢复时一次勾选全部。超过 30 天没完整导出时，这里会提醒你
+                {reminderNative ? '；开启通知后，当天还会收到一条系统提醒' : ''}。
+              </p>
+            </div>
+          </section>
+
+          <section className="zone">
+            <div className="zone-head">
+              <span className="zone-name">关于</span>
+              <span className="zone-note">记念</span>
+            </div>
+            <div className="settings-block">
+              <div
+                className="settings-row settings-row-tap"
+                role="button"
+                tabIndex={0}
+                aria-label="版本号"
+                onClick={handleVersionTap}
+              >
+                <span>版本</span>
+                <span className="settings-value">{__APP_VERSION__} · 单机版</span>
+              </div>
+              <div className="settings-row">
+                <span>存储</span>
+                <span className="settings-value">IndexedDB · schema v{DB_VERSION}</span>
+              </div>
+              <div className="settings-row">
+                <span>同步</span>
+                <span className="settings-value">单机 · 不联网</span>
+              </div>
+              <div className="settings-row">
+                <span>沉浸语录字体</span>
+                <span className="settings-value">霞鹜文楷 Lite · OFL</span>
+              </div>
+              <button
+                type="button"
+                className="btn-ghost"
+                aria-expanded={policyOpen}
+                onClick={() => setPolicyOpen((open) => !open)}
+              >
+                {policyOpen ? '收起隐私政策' : '隐私政策'}
+              </button>
+              {policyOpen ? (
+                <div className="policy-box">
+                  <PrivacyPolicyText />
+                </div>
+              ) : null}
+              <p className="settings-hint">
+                数据只在本机，换机前先导出备份。
+              </p>
+              {debugMode ? (
+                <p className="settings-hint">调试入口已开启（重新打开应用后隐藏）。</p>
+              ) : null}
+            </div>
+          </section>
+        </div>
+      ) : null}
+
+      {activeTab === 'personal' ? (
+        <div
+          className="settings-tabpanel"
+          id="settings-panel-personal"
+          role="tabpanel"
+          aria-labelledby="settings-tab-personal"
+        >
+          <section className="zone">
+            <div className="zone-head">
+              <span className="zone-name">外观</span>
+              <span className="zone-note">主题 · 背景</span>
+            </div>
+            <div className="settings-block">
+              <div className="settings-chips" role="group" aria-label="主题">
+                {THEME_OPTIONS.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    className="chip"
+                    aria-pressed={preference === option.value}
+                    onClick={() => setPreference(option.value)}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+              <p className="settings-hint">
+                手动选过后不再跟随系统。
+              </p>
+              <div className="settings-row">
+                <span>小猫专注挂件</span>
+                <span className="settings-value">
+                  {catCompanion.enabled ? '显示' : '已隐藏'} · 已专注 {catCompanion.focusCount} 次
+                </span>
+              </div>
+              <div className="settings-chips" role="group" aria-label="小猫专注挂件显示开关">
+                <button
+                  type="button"
+                  className="chip"
+                  aria-pressed={catCompanion.enabled}
+                  onClick={() => catCompanion.setEnabled(true)}
+                >
+                  显示
+                </button>
+                <button
+                  type="button"
+                  className="chip"
+                  aria-pressed={!catCompanion.enabled}
+                  onClick={() => catCompanion.setEnabled(false)}
+                >
+                  隐藏
+                </button>
+              </div>
+              <div className="settings-row">
+                <span>小猫互动音效</span>
+                <span className="settings-value">
+                  {catCompanion.catSoundEnabled ? '开启' : '已关闭'}
+                </span>
+              </div>
+              <div className="settings-chips" role="group" aria-label="小猫互动音效开关">
+                <button
+                  type="button"
+                  className="chip"
+                  aria-pressed={catCompanion.catSoundEnabled}
+                  onClick={() => catCompanion.setSoundEnabled(true)}
+                >
+                  开启
+                </button>
+                <button
+                  type="button"
+                  className="chip"
+                  aria-pressed={!catCompanion.catSoundEnabled}
+                  onClick={() => catCompanion.setSoundEnabled(false)}
+                >
+                  关闭
+                </button>
+              </div>
+              <p className="settings-hint">
+                可拖动贴边；轻点摸摸、双击进专注、长按菜单。
+              </p>
+            </div>
+            <div className="settings-subhead">
+              <span>背景</span>
+              <span className="settings-subhead-note">
+                {dynamicOn ? '动态照片' : image || wide ? '自定义图片' : '默认点阵纸'}
+              </span>
+            </div>
+            <div className="settings-block">
+              {supportsDynamicWallpaper() ? (
+                <div className="settings-chips" role="tablist" aria-label="背景类型">
+                  <button
+                    type="button"
+                    className="chip"
+                    role="tab"
+                    aria-selected={bgTab === 'image'}
+                    aria-pressed={bgTab === 'image'}
+                    onClick={() => setBgTab('image')}
+                  >
+                    图片
+                  </button>
+                  <button
+                    type="button"
+                    className="chip"
+                    role="tab"
+                    aria-selected={bgTab === 'dynamic'}
+                    aria-pressed={bgTab === 'dynamic'}
+                    onClick={() => setBgTab('dynamic')}
+                  >
+                    动态照片
+                  </button>
+                </div>
+              ) : null}
+
+              {!supportsDynamicWallpaper() || bgTab === 'image' ? (
                 <>
-                  <div className="bg-slots">
-                    <section className="bg-slot">
-                      <div className="bg-slot-head">
-                        <span className="bg-slot-name">横屏</span>
-                        <button
-                          type="button"
-                          className="chip"
-                          onClick={() => pickBackground('wide')}
-                        >
-                          {wide ? '更换' : '选择图片'}
-                        </button>
-                      </div>
-                      {wide ? (
-                        <div className="bg-preview bg-preview-wide">
-                          <img src={wide} alt="横屏背景预览" />
-                          <span className="bg-preview-veil" aria-hidden="true" />
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          className="bg-slot-empty"
-                          onClick={() => pickBackground('wide')}
-                        >
-                          未设置
-                        </button>
-                      )}
-                      {!wide && image ? <p className="settings-hint">暂用竖屏那张</p> : null}
-                    </section>
-
-                    <section className="bg-slot">
-                      <div className="bg-slot-head">
-                        <span className="bg-slot-name">竖屏</span>
-                        <button
-                          type="button"
-                          className="chip"
-                          onClick={() => pickBackground('tall')}
-                        >
-                          {image ? '更换' : '选择图片'}
-                        </button>
-                      </div>
-                      {image ? (
-                        <div className="bg-preview bg-preview-tall">
-                          <img src={image} alt="竖屏背景预览" />
-                          <span className="bg-preview-veil" aria-hidden="true" />
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          className="bg-slot-empty"
-                          onClick={() => pickBackground('tall')}
-                        >
-                          未设置
-                        </button>
-                      )}
-                      {!image && wide ? <p className="settings-hint">暂用横屏那张</p> : null}
-                    </section>
-                  </div>
-
-                  {image || wide ? (
+                  {dynamicOn ? (
+                    <p className="settings-hint">
+                      动态照片正在使用，会覆盖这里的图片；可在「动态照片」里移除。
+                    </p>
+                  ) : null}
+                  {dualWallpaper ? (
                     <>
+                      <div className="bg-slots">
+                        <section className="bg-slot">
+                          <div className="bg-slot-head">
+                            <span className="bg-slot-name">横屏</span>
+                            <button
+                              type="button"
+                              className="chip"
+                              onClick={() => pickBackground('wide')}
+                            >
+                              {wide ? '更换' : '选择图片'}
+                            </button>
+                          </div>
+                          {wide ? (
+                            <div className="bg-preview bg-preview-wide">
+                              <img src={wide} alt="横屏背景预览" />
+                              <span className="bg-preview-veil" aria-hidden="true" />
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              className="bg-slot-empty"
+                              onClick={() => pickBackground('wide')}
+                            >
+                              未设置
+                            </button>
+                          )}
+                          {!wide && image ? <p className="settings-hint">暂用竖屏那张</p> : null}
+                        </section>
+
+                        <section className="bg-slot">
+                          <div className="bg-slot-head">
+                            <span className="bg-slot-name">竖屏</span>
+                            <button
+                              type="button"
+                              className="chip"
+                              onClick={() => pickBackground('tall')}
+                            >
+                              {image ? '更换' : '选择图片'}
+                            </button>
+                          </div>
+                          {image ? (
+                            <div className="bg-preview bg-preview-tall">
+                              <img src={image} alt="竖屏背景预览" />
+                              <span className="bg-preview-veil" aria-hidden="true" />
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              className="bg-slot-empty"
+                              onClick={() => pickBackground('tall')}
+                            >
+                              未设置
+                            </button>
+                          )}
+                          {!image && wide ? <p className="settings-hint">暂用横屏那张</p> : null}
+                        </section>
+                      </div>
+
+                      {image || wide ? (
+                        <>
+                          <div className="settings-slider">
+                            <span>
+                              虚化 <b>{blur}px</b>
+                            </span>
+                            <ThumbSlider
+                              ariaLabel="虚化"
+                              valueText={`${blur}px`}
+                              min={0}
+                              max={MAX_BG_BLUR}
+                              step={1}
+                              value={blur}
+                              onChange={setBlur}
+                            />
+                          </div>
+                          <div className="settings-slider">
+                            <span>
+                              遮罩 <b>{veil}%</b>
+                            </span>
+                            <ThumbSlider
+                              ariaLabel="遮罩"
+                              valueText={`${veil}%`}
+                              min={0}
+                              max={MAX_BG_VEIL}
+                              step={2}
+                              value={veil}
+                              onChange={setVeil}
+                            />
+                          </div>
+                          <div className="settings-actions">
+                            <button type="button" className="chip bg-reset" onClick={resetBackground}>
+                              恢复默认
+                            </button>
+                          </div>
+                          <p className="settings-hint">横屏、竖屏各一张，随备份导出与恢复。</p>
+                        </>
+                      ) : (
+                        <p className="settings-hint">不选就是默认点阵纸；两个方向可以各选一张。</p>
+                      )}
+                    </>
+                  ) : image ? (
+                    <>
+                      <div className="bg-preview">
+                        <img src={image} alt="当前背景预览" />
+                        <span className="bg-preview-veil" aria-hidden="true" />
+                      </div>
+                      <div className="settings-actions">
+                        <button type="button" className="chip" onClick={() => pickBackground('tall')}>
+                          更换图片
+                        </button>
+                        <button type="button" className="chip bg-reset" onClick={resetBackground}>
+                          恢复默认
+                        </button>
+                      </div>
                       <div className="settings-slider">
                         <span>
                           虚化 <b>{blur}px</b>
@@ -721,765 +1179,472 @@ export function SettingsView({
                           onChange={setVeil}
                         />
                       </div>
-                      <div className="settings-actions">
-                        <button type="button" className="chip bg-reset" onClick={resetBackground}>
-                          恢复默认
-                        </button>
-                      </div>
-                      <p className="settings-hint">横屏、竖屏各一张，随备份导出与恢复。</p>
+                      <p className="settings-hint">图片随备份导出与恢复；不选图时使用默认点阵纸。</p>
                     </>
                   ) : (
-                    <p className="settings-hint">不选就是默认点阵纸；两个方向可以各选一张。</p>
+                    <>
+                      <button
+                        type="button"
+                        className="photo-pick bg-pick"
+                        onClick={() => pickBackground('tall')}
+                      >
+                        <MomentsIcon className="photo-pick-icon" />
+                        <span>从相册选择背景图</span>
+                      </button>
+                      <p className="settings-hint">不选就是默认点阵纸。</p>
+                    </>
                   )}
-                </>
-              ) : image ? (
-                <>
-                  <div className="bg-preview">
-                    <img src={image} alt="当前背景预览" />
-                    <span className="bg-preview-veil" aria-hidden="true" />
-                  </div>
-                  <div className="settings-actions">
-                    <button type="button" className="chip" onClick={() => pickBackground('tall')}>
-                      更换图片
-                    </button>
-                    <button type="button" className="chip bg-reset" onClick={resetBackground}>
-                      恢复默认
-                    </button>
-                  </div>
-                  <div className="settings-slider">
-                    <span>
-                      虚化 <b>{blur}px</b>
-                    </span>
-                    <ThumbSlider
-                      ariaLabel="虚化"
-                      valueText={`${blur}px`}
-                      min={0}
-                      max={MAX_BG_BLUR}
-                      step={1}
-                      value={blur}
-                      onChange={setBlur}
-                    />
-                  </div>
-                  <div className="settings-slider">
-                    <span>
-                      遮罩 <b>{veil}%</b>
-                    </span>
-                    <ThumbSlider
-                      ariaLabel="遮罩"
-                      valueText={`${veil}%`}
-                      min={0}
-                      max={MAX_BG_VEIL}
-                      step={2}
-                      value={veil}
-                      onChange={setVeil}
-                    />
-                  </div>
-                  <p className="settings-hint">图片随备份导出与恢复；不选图时使用默认点阵纸。</p>
+                  <input
+                    ref={bgFileRef}
+                    className="bg-file-input"
+                    type="file"
+                    accept="image/*"
+                    hidden
+                    onChange={handleBackgroundFile}
+                  />
+                  {bgError ? (
+                    <p className="err" role="alert">
+                      {bgError}
+                    </p>
+                  ) : null}
                 </>
               ) : (
                 <>
-                  <button
-                    type="button"
-                    className="photo-pick bg-pick"
-                    onClick={() => pickBackground('tall')}
-                  >
-                    <MomentsIcon className="photo-pick-icon" />
-                    <span>从相册选择背景图</span>
-                  </button>
-                  <p className="settings-hint">不选就是默认点阵纸。</p>
-                </>
-              )}
-              <input
-                ref={bgFileRef}
-                className="bg-file-input"
-                type="file"
-                accept="image/*"
-                hidden
-                onChange={handleBackgroundFile}
-              />
-              {bgError ? (
-                <p className="err" role="alert">
-                  {bgError}
-                </p>
-              ) : null}
-            </>
-          ) : (
-            <>
-              <p className="settings-hint">
-                选一张动态照片，取其中的短视频静音循环；默认不虚化，耗电会比静态背景高。
-              </p>
-              {dualWallpaper ? (
-                <div className="bg-slots">
-                  {(['wide', 'tall'] as DynamicWallpaperSlot[]).map((slot) => {
-                    const media = dynamicSet?.[slot] ?? null;
-                    const name = slot === 'wide' ? '横屏' : '竖屏';
-                    return (
-                      <section className="bg-slot" key={slot}>
-                        <div className="bg-slot-head">
-                          <span className="bg-slot-name">{name}</span>
-                          <button
-                            type="button"
-                            className="chip"
-                            onClick={() => handlePickDynamic(slot)}
-                            disabled={dynamicBusy}
-                          >
-                            {media ? '更换' : '选择动态照片'}
-                          </button>
-                        </div>
-                        {media ? (
-                          <div
-                            className={`bg-preview ${slot === 'wide' ? 'bg-preview-wide' : 'bg-preview-tall'}`}
-                          >
-                            {media.coverUrl ? (
-                              <img src={media.coverUrl} alt={`${name}动态壁纸封面`} />
+                  <p className="settings-hint">
+                    选一张动态照片，取其中的短视频静音循环；默认不虚化，耗电会比静态背景高。
+                  </p>
+                  {dualWallpaper ? (
+                    <div className="bg-slots">
+                      {(['wide', 'tall'] as DynamicWallpaperSlot[]).map((slot) => {
+                        const media = dynamicSet?.[slot] ?? null;
+                        const name = slot === 'wide' ? '横屏' : '竖屏';
+                        return (
+                          <section className="bg-slot" key={slot}>
+                            <div className="bg-slot-head">
+                              <span className="bg-slot-name">{name}</span>
+                              <button
+                                type="button"
+                                className="chip"
+                                onClick={() => handlePickDynamic(slot)}
+                                disabled={dynamicBusy}
+                              >
+                                {media ? '更换' : '选择动态照片'}
+                              </button>
+                            </div>
+                            {media ? (
+                              <div
+                                className={`bg-preview ${slot === 'wide' ? 'bg-preview-wide' : 'bg-preview-tall'}`}
+                              >
+                                {media.coverUrl ? (
+                                  <img src={media.coverUrl} alt={`${name}动态壁纸封面`} />
+                                ) : (
+                                  <video src={media.videoUrl} muted playsInline preload="metadata" />
+                                )}
+                                <span className="bg-preview-veil" aria-hidden="true" />
+                              </div>
                             ) : (
-                              <video src={media.videoUrl} muted playsInline preload="metadata" />
+                              <button
+                                type="button"
+                                className="bg-slot-empty"
+                                onClick={() => handlePickDynamic(slot)}
+                                disabled={dynamicBusy}
+                              >
+                                未设置
+                              </button>
                             )}
-                            <span className="bg-preview-veil" aria-hidden="true" />
-                          </div>
+                            {!media && slot === 'wide' && dynamicSet?.tall ? (
+                              <p className="settings-hint">暂用竖屏那段</p>
+                            ) : null}
+                          </section>
+                        );
+                      })}
+                    </div>
+                  ) : dynamicSet?.tall ? (
+                    <>
+                      <div className="bg-preview">
+                        {dynamicSet.tall.coverUrl ? (
+                          <img src={dynamicSet.tall.coverUrl} alt="当前动态壁纸封面" />
                         ) : (
-                          <button
-                            type="button"
-                            className="bg-slot-empty"
-                            onClick={() => handlePickDynamic(slot)}
-                            disabled={dynamicBusy}
-                          >
-                            未设置
-                          </button>
+                          <video src={dynamicSet.tall.videoUrl} muted playsInline preload="metadata" />
                         )}
-                        {!media && slot === 'wide' && dynamicSet?.tall ? (
-                          <p className="settings-hint">暂用竖屏那段</p>
-                        ) : null}
-                      </section>
-                    );
-                  })}
-                </div>
-              ) : dynamicSet?.tall ? (
-                <>
-                  <div className="bg-preview">
-                    {dynamicSet.tall.coverUrl ? (
-                      <img src={dynamicSet.tall.coverUrl} alt="当前动态壁纸封面" />
-                    ) : (
-                      <video src={dynamicSet.tall.videoUrl} muted playsInline preload="metadata" />
-                    )}
-                    <span className="bg-preview-veil" aria-hidden="true" />
-                  </div>
-                  <div className="settings-actions">
+                        <span className="bg-preview-veil" aria-hidden="true" />
+                      </div>
+                      <div className="settings-actions">
+                        <button
+                          type="button"
+                          className="chip"
+                          onClick={() => handlePickDynamic('tall')}
+                          disabled={dynamicBusy}
+                        >
+                          更换动态照片
+                        </button>
+                      </div>
+                    </>
+                  ) : (
                     <button
                       type="button"
-                      className="chip"
+                      className="photo-pick bg-pick"
                       onClick={() => handlePickDynamic('tall')}
                       disabled={dynamicBusy}
                     >
-                      更换动态照片
+                      <MomentsIcon className="photo-pick-icon" />
+                      <span>{dynamicBusy ? '处理中…' : '选择动态照片'}</span>
                     </button>
-                  </div>
+                  )}
+                  {dynamicOn ? (
+                    <div className="settings-actions">
+                      <button
+                        type="button"
+                        className="chip bg-reset"
+                        onClick={handleRemoveDynamic}
+                        disabled={dynamicBusy}
+                      >
+                        移除动态壁纸
+                      </button>
+                    </div>
+                  ) : null}
+                  {dynamicOn ? (
+                    <>
+                      <div className="settings-slider">
+                        <span>
+                          动态虚化 <b>{dynamicTuning.blur}px</b>
+                        </span>
+                        <ThumbSlider
+                          ariaLabel="动态虚化"
+                          valueText={`${dynamicTuning.blur}px`}
+                          min={0}
+                          max={MAX_DYNAMIC_BLUR}
+                          step={1}
+                          value={dynamicTuning.blur}
+                          onChange={changeDynamicBlur}
+                        />
+                      </div>
+                      <div className="settings-slider">
+                        <span>
+                          动态遮罩 <b>{dynamicTuning.veil}%</b>
+                        </span>
+                        <ThumbSlider
+                          ariaLabel="动态遮罩"
+                          valueText={`${dynamicTuning.veil}%`}
+                          min={0}
+                          max={MAX_DYNAMIC_VEIL}
+                          step={2}
+                          value={dynamicTuning.veil}
+                          onChange={changeDynamicVeil}
+                        />
+                      </div>
+                      <p className="settings-hint">
+                        动态照片开启期间，会覆盖静态背景；虚化越高越费电，默认不虚化。
+                      </p>
+                    </>
+                  ) : null}
+                  {dynamicError ? (
+                    <p className="err" role="alert">
+                      {dynamicError}
+                    </p>
+                  ) : null}
                 </>
-              ) : (
-                <button
-                  type="button"
-                  className="photo-pick bg-pick"
-                  onClick={() => handlePickDynamic('tall')}
-                  disabled={dynamicBusy}
-                >
-                  <MomentsIcon className="photo-pick-icon" />
-                  <span>{dynamicBusy ? '处理中…' : '选择动态照片'}</span>
-                </button>
               )}
-              {dynamicOn ? (
-                <div className="settings-actions">
-                  <button
-                    type="button"
-                    className="chip bg-reset"
-                    onClick={handleRemoveDynamic}
-                    disabled={dynamicBusy}
-                  >
-                    移除动态壁纸
-                  </button>
+            </div>
+          </section>
+
+          {widgetSupported ? (
+            <section className="zone">
+              <div className="zone-head">
+                <span className="zone-name">卡片</span>
+                <span className="zone-note">桌面 · 今日待办 · 纪念日</span>
+              </div>
+              <div className="settings-block">
+                <p className="settings-hint">
+                  添加「今日待办」桌面卡片后，会只读展示今天的待办；小号卡片显示前两条，宽卡显示前四条。点击卡片进入今天页。
+                </p>
+              </div>
+              <div className="settings-block">
+                <div className="settings-row">
+                  <span>纪念日卡片</span>
+                  <span className="settings-value">
+                    {anniversaryCards.length > 0 ? `${anniversaryCards.length} 张` : '未添加'}
+                  </span>
                 </div>
-              ) : null}
-              {dynamicOn ? (
-                <>
-                  <div className="settings-slider">
-                    <span>
-                      动态虚化 <b>{dynamicTuning.blur}px</b>
-                    </span>
-                    <ThumbSlider
-                      ariaLabel="动态虚化"
-                      valueText={`${dynamicTuning.blur}px`}
-                      min={0}
-                      max={MAX_DYNAMIC_BLUR}
-                      step={1}
-                      value={dynamicTuning.blur}
-                      onChange={changeDynamicBlur}
-                    />
-                  </div>
-                  <div className="settings-slider">
-                    <span>
-                      动态遮罩 <b>{dynamicTuning.veil}%</b>
-                    </span>
-                    <ThumbSlider
-                      ariaLabel="动态遮罩"
-                      valueText={`${dynamicTuning.veil}%`}
-                      min={0}
-                      max={MAX_DYNAMIC_VEIL}
-                      step={2}
-                      value={dynamicTuning.veil}
-                      onChange={changeDynamicVeil}
-                    />
-                  </div>
-                  <p className="settings-hint">
-                    动态照片开启期间，会覆盖静态背景；虚化越高越费电，默认不虚化。
-                  </p>
-                </>
-              ) : null}
-              {dynamicError ? (
-                <p className="err" role="alert">
-                  {dynamicError}
-                </p>
-              ) : null}
-            </>
-          )}
-        </div>
-      </section>
-
-      <section className="zone" id="settings-backup">
-        <div className="zone-head">
-          <span className="zone-name">数据</span>
-          <span className="zone-note">只保存在本机</span>
-        </div>
-        <div className="settings-block">
-          <div className="settings-row">
-            <span>日程</span>
-            <span className="settings-value">{counts.schedules} 条</span>
-          </div>
-          <div className="settings-row">
-            <span>纪念日</span>
-            <span className="settings-value">{counts.anniversaries} 条</span>
-          </div>
-          <div className="settings-row">
-            <span>随感</span>
-            <span className="settings-value">{counts.moments} 张</span>
-          </div>
-          <div className="settings-row">
-            <span>记录分区</span>
-            <span className="settings-value">{counts.sections} 个</span>
-          </div>
-          <div className="settings-row">
-            <span>记录</span>
-            <span className="settings-value">{counts.entries} 条</span>
-          </div>
-          <div className="settings-row">
-            <span>上次完整导出</span>
-            <span className="settings-value">{lastExportLabel}</span>
-          </div>
-          <button type="button" className="btn-ghost" onClick={onExport}>
-            导出备份
-          </button>
-          {backupReminder.overdue && hasBackupData ? (
-            <p className="settings-hint backup-nudge" role="status">
-              {backupReminder.neverExported
-                ? '还没有导出过备份。数据只存在这台手机上，花一分钟导出一份会更安心。'
-                : `距上次完整导出已经 ${backupReminder.daysSince} 天，花一分钟再导出一份吧，换机或卸载也不怕丢。`}
-            </p>
-          ) : null}
-          <div className="settings-actions">
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => restoreRef.current?.click()}
-            >
-              从备份恢复
-            </button>
-            <button type="button" className="btn-ghost" onClick={onOpenTrash}>
-              回收站（{trashCount}）
-            </button>
-          </div>
-          <input
-            ref={restoreRef}
-            type="file"
-            accept="application/json,.json"
-            multiple
-            hidden
-            onChange={handleRestoreFiles}
-          />
-          {restoreError ? (
-            <p className="err" role="alert">
-              {restoreError}
-            </p>
-          ) : null}
-          <p className="settings-hint">
-            备份包含日程、纪念日、随感、随感照片摆位、记录（含记录里的照片）、自定义贴纸和贴纸摆放，以及主题、背景图、专注记录、乐谱、打地鼠、小猫和提醒偏好。
-            按年份分成多个文件，恢复时一次勾选全部。超过 30 天没完整导出时，这里会提醒你
-            {reminderNative ? '；开启通知后，当天还会收到一条系统提醒' : ''}。
-          </p>
-        </div>
-      </section>
-
-      <section className="zone">
-        <div className="zone-head">
-          <span className="zone-name">提醒</span>
-          <span className="zone-note">{reminderNative ? '系统通知' : '仅 App 内'}</span>
-        </div>
-        <div className="settings-block">
-          {reminderNative ? (
-            <>
-              <div className="settings-row">
-                <span>通知</span>
-                <span className="settings-value">{notifyEnabled ? '开启' : '关闭'}</span>
-              </div>
-              <div className="settings-chips" role="group" aria-label="通知总开关">
-                <button
-                  type="button"
-                  className="chip"
-                  aria-pressed={notifyEnabled}
-                  onClick={() => onChangeNotifyEnabled(true)}
-                >
-                  开启
-                </button>
-                <button
-                  type="button"
-                  className="chip"
-                  aria-pressed={!notifyEnabled}
-                  onClick={() => onChangeNotifyEnabled(false)}
-                >
-                  关闭
-                </button>
-              </div>
-              {notifyEnabled ? (
-                <>
-                  <div className="settings-row">
-                    <span>默认提醒时间</span>
-                    <span className="settings-value">{notifyTime}</span>
-                  </div>
-                  <div className="inline-date">
-                    <TimePicker value={notifyTime} onChange={onChangeNotifyTime} />
-                  </div>
-                  <p className="settings-hint">
-                    只影响新建日程；已有日程仍用各自保存的提醒时间，可在编辑时单独修改。
-                    备份提醒也在当天这个时间发出。
-                  </p>
-                </>
-              ) : (
+                {anniversaryCards.length > 0 && anniversaryItems.length > 0
+                  ? anniversaryCards.map((card, index) => {
+                      const bound = anniversaryItems.some((item) => item.id === card.itemId);
+                      return (
+                        <div className="settings-row" key={card.formId}>
+                          <span>卡片 {index + 1}</span>
+                          <CardBindPicker
+                            value={bound ? card.itemId : ''}
+                            options={anniversaryItems.map((item) => ({
+                              id: item.id,
+                              label: item.title,
+                            }))}
+                            placeholder="选择纪念日"
+                            ariaLabel={`卡片 ${index + 1} 显示的纪念日`}
+                            onChange={(itemId) => onBindAnniversaryCard(card.formId, itemId)}
+                          />
+                        </div>
+                      );
+                    })
+                  : null}
                 <p className="settings-hint">
-                  已关闭：包括备份提醒在内的所有系统提醒都不再弹出，新建日程也不会默认开启提醒。
+                  {anniversaryCards.length > 0
+                    ? anniversaryItems.length > 0
+                      ? '每张纪念日卡片可以单独指定显示哪一条，换绑后桌面立即更新；点击卡片直接打开对应纪念日。'
+                      : '还没有纪念日，先在「纪念」页新建一条，卡片会自动显示第一条并可以在这里换绑。'
+                    : '在桌面添加「纪念日」卡片后，可在这里为每张卡片指定显示哪一条纪念日。'}
                 </p>
-              )}
-              <div className="settings-row">
-                <span>已登记提醒</span>
-                <span className="settings-value">
-                  {reminderPaused
-                    ? '数据读取失败，已暂停同步'
-                    : reminders === null
-                      ? '同步中…'
-                      : reminders.error && reminders.confirmed === 0 && !reminders.agentBlocked
-                        ? '同步失败'
-                        : `已登记 ${reminders.confirmed} 条${reminders.agentBlocked ? '（系统定时）' : ''}`}
-                </span>
               </div>
-              {notifyEnabled &&
-              reminders &&
-              plannedReminders !== null &&
-              reminders.confirmed < plannedReminders ? (
-                <p className="settings-hint">
-                  本次计划 {plannedReminders} 条，系统已确认 {reminders.confirmed} 条，未确认的提醒不会生效。
-                  {reminders.agentBlocked
-                    ? '系统定时通知只覆盖未来 24 小时，更远的提醒会在下次打开 App 后补排；长期不打开应用可能漏提醒。'
-                    : '请检查通知权限或系统提醒名额。'}
-                </p>
-              ) : null}
+            </section>
+          ) : null}
+        </div>
+      ) : null}
+
+      {activeTab === 'stickers' ? (
+        <div
+          className="settings-tabpanel"
+          id="settings-panel-stickers"
+          role="tabpanel"
+          aria-labelledby="settings-tab-stickers"
+        >
+          <StickerSettings />
+        </div>
+      ) : null}
+
+      {activeTab === 'fun' ? (
+        <div
+          className="settings-tabpanel"
+          id="settings-panel-fun"
+          role="tabpanel"
+          aria-labelledby="settings-tab-fun"
+        >
+          <section className="zone">
+            <div className="zone-head">
+              <span className="zone-name">小游戏</span>
+              <span className="zone-note">乐谱 · 打番茄</span>
+            </div>
+            <div className="settings-block">
               <div className="settings-row">
-                <span>通知权限</span>
+                <span>乐谱集</span>
                 <span className="settings-value">
-                  {reminders === null ? '—' : reminders.allowed ? '已开启' : '未开启'}
+                  解锁 {unlockedSongs.length}/{MELODY_SONGS.length} · 自建 {customMelodies.length}
                 </span>
               </div>
               <div className="settings-actions">
-                {notifyEnabled && reminders && !reminders.allowed ? (
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    disabled={reminderBusy}
-                    onClick={() => void handleRequestNotification()}
-                  >
-                    开启通知
-                  </button>
-                ) : null}
-                {platform !== 'web' && reminders && !reminders.allowed ? (
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    disabled={reminderBusy}
-                    onClick={() => void handleOpenNotificationSettings()}
-                  >
-                    去系统设置检查通知权限
-                  </button>
-                ) : null}
-                {debugMode ? (
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    disabled={reminderBusy}
-                    onClick={() => void handleTestReminder()}
-                  >
-                    {reminderBusy ? '处理中…' : '发测试提醒'}
-                  </button>
-                ) : null}
-              </div>
-              {reminderError ? (
-                <p className="err" role="alert">
-                  {reminderError}
-                </p>
-              ) : null}
-              {reminders?.agentBlocked ? (
-                <p className="settings-hint">
-                  「后台代理提醒」尚未开通，现用<strong>系统定时通知</strong>：只覆盖未来 24 小时，App 不在也能弹；
-                  更远的提醒会在下次打开 App 后重新排入，长期不打开应用可能覆盖不全。
-                </p>
-              ) : null}
-              {reminders?.error && !reminders.agentBlocked ? (
-                <p className="err" role="alert">
-                  提醒登记失败：{reminders.error}
-                </p>
-              ) : null}
-              {reminderOk ? <p className="settings-hint">{reminderOk}</p> : null}
-              <p className="settings-hint">改完日程、跨日后或回到前台会自动重排。</p>
-            </>
-          ) : (
-            <p className="settings-hint">
-              网页版没有系统通知。
-            </p>
-          )}
-        </div>
-      </section>
-
-      {widgetSupported ? (
-        <section className="zone">
-          <div className="zone-head">
-            <span className="zone-name">卡片</span>
-            <span className="zone-note">桌面 · 今日待办 · 纪念日</span>
-          </div>
-          <div className="settings-block">
-            <p className="settings-hint">
-              添加「今日待办」桌面卡片后，会只读展示今天的待办；小号卡片显示前两条，宽卡显示前四条。点击卡片进入今天页。
-            </p>
-          </div>
-          <div className="settings-block">
-            <div className="settings-row">
-              <span>纪念日卡片</span>
-              <span className="settings-value">
-                {anniversaryCards.length > 0 ? `${anniversaryCards.length} 张` : '未添加'}
-              </span>
-            </div>
-            {anniversaryCards.length > 0 && anniversaryItems.length > 0
-              ? anniversaryCards.map((card, index) => {
-                  const bound = anniversaryItems.some((item) => item.id === card.itemId);
-                  return (
-                    <div className="settings-row" key={card.formId}>
-                      <span>卡片 {index + 1}</span>
-                      <CardBindPicker
-                        value={bound ? card.itemId : ''}
-                        options={anniversaryItems.map((item) => ({
-                          id: item.id,
-                          label: item.title,
-                        }))}
-                        placeholder="选择纪念日"
-                        ariaLabel={`卡片 ${index + 1} 显示的纪念日`}
-                        onChange={(itemId) => onBindAnniversaryCard(card.formId, itemId)}
-                      />
-                    </div>
-                  );
-                })
-              : null}
-            <p className="settings-hint">
-              {anniversaryCards.length > 0
-                ? anniversaryItems.length > 0
-                  ? '每张纪念日卡片可以单独指定显示哪一条，换绑后桌面立即更新；点击卡片直接打开对应纪念日。'
-                  : '还没有纪念日，先在「纪念」页新建一条，卡片会自动显示第一条并可以在这里换绑。'
-                : '在桌面添加「纪念日」卡片后，可在这里为每张卡片指定显示哪一条纪念日。'}
-            </p>
-          </div>
-        </section>
-      ) : null}
-
-      <section className="zone">
-        <div className="zone-head">
-          <span className="zone-name">小游戏</span>
-          <span className="zone-note">乐谱 · 打番茄</span>
-        </div>
-        <div className="settings-block">
-          <div className="settings-row">
-            <span>乐谱集</span>
-            <span className="settings-value">
-              解锁 {unlockedSongs.length}/{MELODY_SONGS.length} · 自建 {customMelodies.length}
-            </span>
-          </div>
-          <div className="settings-actions">
-            <button
-              type="button"
-              className="btn-ghost"
-              aria-expanded={melodyOpen}
-              onClick={() => setMelodyOpen((open) => !open)}
-            >
-              {melodyOpen ? '收起乐谱' : '查看乐谱'}
-            </button>
-            <button
-              type="button"
-              className="btn-ghost"
-              aria-expanded={recorderOpen}
-              onClick={() => {
-                setRecorderOpen((open) => !open);
-                setRecorderError(null);
-              }}
-            >
-              {recorderOpen ? '收起记录' : '记一段'}
-            </button>
-          </div>
-          {recorderOpen ? (
-            <div className="melody-recorder">
-              <label className="melody-recorder-field">
-                <span>乐谱名称</span>
-                <input
-                  type="text"
-                  className="text-input"
-                  value={draftTitle}
-                  maxLength={24}
-                  placeholder="给这段乐谱起个名字"
-                  onChange={(event) => setDraftTitle(event.target.value)}
-                />
-              </label>
-              <div className="melody-draft" aria-live="polite">
-                {draftLines.map((line, index) => (
-                  <div
-                    key={index}
-                    className={`melody-draft-line${index === draftLines.length - 1 ? ' is-active' : ''}`}
-                  >
-                    <span className="melody-draft-no">第 {index + 1} 行</span>
-                    <span className={`melody-notes${line.length === 0 ? ' is-empty' : ''}`}>
-                      {line.length > 0 ? lineHint(line) : '点下面的音符开始'}
-                    </span>
-                  </div>
-                ))}
-              </div>
-              <div className="recorder-octave">
-                <span className="recorder-octave-label">中音</span>
-                <div className="recorder-pads" role="group" aria-label="中音音符">
-                  {MIDDLE_NOTES.map((degree) => (
-                    <button
-                      key={degree}
-                      type="button"
-                      className="recorder-pad"
-                      aria-label={`中音 ${degree + 1}`}
-                      onClick={() => appendDraftNote(degree)}
-                    >
-                      {degree + 1}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="recorder-octave">
-                <span className="recorder-octave-label">高音</span>
-                <div className="recorder-pads" role="group" aria-label="高音音符">
-                  {HIGH_NOTES.map((degree, index) => (
-                    <button
-                      key={degree}
-                      type="button"
-                      className="recorder-pad"
-                      aria-label={`高音 ${index + 1}`}
-                      onClick={() => appendDraftNote(degree)}
-                    >
-                      {index + 1}′
-                    </button>
-                  ))}
-                </div>
-              </div>
-              {recorderError ? (
-                <p className="err" role="alert">
-                  {recorderError}
-                </p>
-              ) : null}
-              <div className="melody-recorder-actions">
-                <button type="button" className="btn-ghost" onClick={previewDraft}>
-                  试听
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  aria-expanded={melodyOpen}
+                  onClick={() => setMelodyOpen((open) => !open)}
+                >
+                  {melodyOpen ? '收起乐谱' : '查看乐谱'}
                 </button>
-                <button type="button" className="btn-ghost" onClick={startNewDraftLine}>
-                  换行
-                </button>
-                <button type="button" className="btn-ghost" onClick={backspaceDraftNote}>
-                  退格
-                </button>
-                <button type="button" className="btn-ghost" onClick={clearDraftNotes}>
-                  清空
-                </button>
-                <button type="button" className="btn-primary melody-save" onClick={saveDraftMelody}>
-                  保存到乐谱集
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  aria-expanded={recorderOpen}
+                  onClick={() => {
+                    setRecorderOpen((open) => !open);
+                    setRecorderError(null);
+                  }}
+                >
+                  {recorderOpen ? '收起记录' : '记一段'}
                 </button>
               </div>
-              <p className="settings-hint">
-                点音符试听，「换行」记下一行（最多 {RECORDER_MAX_LINES} 行），只存本机。
-              </p>
-            </div>
-          ) : null}
-          {melodyOpen ? (
-            customMelodies.length === 0 && unlockedSongs.length === 0 ? (
-              <p className="settings-hint">
-                还没有乐谱：可「记一段」自建，或在概览敲对小乐谱解锁。
-              </p>
-            ) : (
-              <div className="melody-collection" role="list" aria-label="乐谱集">
-                {customMelodies.length > 0 ? (
-                  <div className="melody-group">
-                    <div className="melody-group-title">我的乐谱</div>
-                    {customMelodies.map((song) => (
-                      <div className="melody-list-row" key={song.id}>
-                        <button
-                          type="button"
-                          className="melody-list-item"
-                          onClick={() => onPlayMelody(song.id)}
-                        >
-                          <span className="melody-list-title">{song.title}</span>
-                          <span className="melody-list-hint">{melodyHint(song)}</span>
-                          <span className="melody-list-go">去演奏</span>
-                        </button>
-                        <button
-                          type="button"
-                          className={`melody-list-delete${
-                            deleteMelodyId === song.id ? ' is-confirm' : ''
-                          }`}
-                          aria-label={
-                            deleteMelodyId === song.id
-                              ? `确认删除乐谱 ${song.title}`
-                              : `删除乐谱 ${song.title}`
-                          }
-                          onClick={() => {
-                            if (deleteMelodyId === song.id) removeCustomMelody(song.id);
-                            else setDeleteMelodyId(song.id);
-                          }}
-                        >
-                          {deleteMelodyId === song.id ? '确认' : '删'}
-                        </button>
+              {recorderOpen ? (
+                <div className="melody-recorder">
+                  <label className="melody-recorder-field">
+                    <span>乐谱名称</span>
+                    <input
+                      type="text"
+                      className="text-input"
+                      value={draftTitle}
+                      maxLength={24}
+                      placeholder="给这段乐谱起个名字"
+                      onChange={(event) => setDraftTitle(event.target.value)}
+                    />
+                  </label>
+                  <div className="melody-draft" aria-live="polite">
+                    {draftLines.map((line, index) => (
+                      <div
+                        key={index}
+                        className={`melody-draft-line${index === draftLines.length - 1 ? ' is-active' : ''}`}
+                      >
+                        <span className="melody-draft-no">第 {index + 1} 行</span>
+                        <span className={`melody-notes${line.length === 0 ? ' is-empty' : ''}`}>
+                          {line.length > 0 ? lineHint(line) : '点下面的音符开始'}
+                        </span>
                       </div>
                     ))}
                   </div>
-                ) : null}
-                {unlockedSongs.length > 0 ? (
-                  <div className="melody-group">
-                    <div className="melody-group-title">已解锁曲目</div>
-                    {unlockedSongs.map((song) => (
-                      <button
-                        key={song.id}
-                        type="button"
-                        className="melody-list-item"
-                        onClick={() => onPlayMelody(song.id)}
-                      >
-                        <span className="melody-list-title">{song.title}</span>
-                        <span className="melody-list-hint">{melodyHint(song)}</span>
-                        <span className="melody-list-go">去演奏</span>
-                      </button>
-                    ))}
+                  <div className="recorder-octave">
+                    <span className="recorder-octave-label">中音</span>
+                    <div className="recorder-pads" role="group" aria-label="中音音符">
+                      {MIDDLE_NOTES.map((degree) => (
+                        <button
+                          key={degree}
+                          type="button"
+                          className="recorder-pad"
+                          aria-label={`中音 ${degree + 1}`}
+                          onClick={() => appendDraftNote(degree)}
+                        >
+                          {degree + 1}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                ) : null}
-              </div>
-            )
-          ) : (
-            <p className="settings-hint">
-              点开查看乐谱，点曲目即可跳到概览演奏。
-            </p>
-          )}
-        </div>
-        <div className="settings-block">
-          <div className="settings-row">
-            <span>打番茄难度</span>
-            <span className="settings-value">{whackLevel.label}</span>
-          </div>
-          <div className="settings-chips" role="group" aria-label="打番茄难度">
-            {WHACK_LEVELS.map((level) => (
-              <button
-                key={level.id}
-                type="button"
-                className="chip chip-compact"
-                aria-pressed={whackSettings.level === level.id}
-                onClick={() => changeWhackSettings({ ...whackSettings, level: level.id })}
-              >
-                {level.label}
-              </button>
-            ))}
-          </div>
-          <p className="settings-hint">{whackLevel.note}，越打越快。</p>
-          <div className="settings-row">
-            <span>番茄诱饵概率</span>
-            <span className="settings-value">{Math.round(whackSettings.lureChance * 100)}%</span>
-          </div>
-          <div className="settings-chips" role="group" aria-label="番茄诱饵概率">
-            {WHACK_LURE_OPTIONS.map((option) => (
-              <button
-                key={option.value}
-                type="button"
-                className="chip chip-compact"
-                aria-pressed={whackSettings.lureChance === option.value}
-                onClick={() => changeWhackSettings({ ...whackSettings, lureChance: option.value })}
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
-          <p className="settings-hint">
-            专注页方格偶尔会冒出番茄，点它直接开玩。
-          </p>
-        </div>
-      </section>
-
-      <StickerSettings />
-
-      <section className="zone">
-        <div className="zone-head">
-          <span className="zone-name">关于</span>
-          <span className="zone-note">记念</span>
-        </div>
-        <div className="settings-block">
-          <div
-            className="settings-row settings-row-tap"
-            role="button"
-            tabIndex={0}
-            aria-label="版本号"
-            onClick={handleVersionTap}
-          >
-            <span>版本</span>
-            <span className="settings-value">{__APP_VERSION__} · 单机版</span>
-          </div>
-          <div className="settings-row">
-            <span>存储</span>
-            <span className="settings-value">IndexedDB · schema v{DB_VERSION}</span>
-          </div>
-          <div className="settings-row">
-            <span>同步</span>
-            <span className="settings-value">单机 · 不联网</span>
-          </div>
-          <div className="settings-row">
-            <span>沉浸语录字体</span>
-            <span className="settings-value">霞鹜文楷 Lite · OFL</span>
-          </div>
-          <button
-            type="button"
-            className="btn-ghost"
-            aria-expanded={policyOpen}
-            onClick={() => setPolicyOpen((open) => !open)}
-          >
-            {policyOpen ? '收起隐私政策' : '隐私政策'}
-          </button>
-          {policyOpen ? (
-            <div className="policy-box">
-              <PrivacyPolicyText />
+                  <div className="recorder-octave">
+                    <span className="recorder-octave-label">高音</span>
+                    <div className="recorder-pads" role="group" aria-label="高音音符">
+                      {HIGH_NOTES.map((degree, index) => (
+                        <button
+                          key={degree}
+                          type="button"
+                          className="recorder-pad"
+                          aria-label={`高音 ${index + 1}`}
+                          onClick={() => appendDraftNote(degree)}
+                        >
+                          {index + 1}′
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  {recorderError ? (
+                    <p className="err" role="alert">
+                      {recorderError}
+                    </p>
+                  ) : null}
+                  <div className="melody-recorder-actions">
+                    <button type="button" className="btn-ghost" onClick={previewDraft}>
+                      试听
+                    </button>
+                    <button type="button" className="btn-ghost" onClick={startNewDraftLine}>
+                      换行
+                    </button>
+                    <button type="button" className="btn-ghost" onClick={backspaceDraftNote}>
+                      退格
+                    </button>
+                    <button type="button" className="btn-ghost" onClick={clearDraftNotes}>
+                      清空
+                    </button>
+                    <button type="button" className="btn-primary melody-save" onClick={saveDraftMelody}>
+                      保存到乐谱集
+                    </button>
+                  </div>
+                  <p className="settings-hint">
+                    点音符试听，「换行」记下一行（最多 {RECORDER_MAX_LINES} 行），只存本机。
+                  </p>
+                </div>
+              ) : null}
+              {melodyOpen ? (
+                customMelodies.length === 0 && unlockedSongs.length === 0 ? (
+                  <p className="settings-hint">
+                    还没有乐谱：可「记一段」自建，或在概览敲对小乐谱解锁。
+                  </p>
+                ) : (
+                  <div className="melody-collection" role="list" aria-label="乐谱集">
+                    {customMelodies.length > 0 ? (
+                      <div className="melody-group">
+                        <div className="melody-group-title">我的乐谱</div>
+                        {customMelodies.map((song) => (
+                          <div className="melody-list-row" key={song.id}>
+                            <button
+                              type="button"
+                              className="melody-list-item"
+                              onClick={() => onPlayMelody(song.id)}
+                            >
+                              <span className="melody-list-title">{song.title}</span>
+                              <span className="melody-list-hint">{melodyHint(song)}</span>
+                              <span className="melody-list-go">去演奏</span>
+                            </button>
+                            <button
+                              type="button"
+                              className={`melody-list-delete${
+                                deleteMelodyId === song.id ? ' is-confirm' : ''
+                              }`}
+                              aria-label={
+                                deleteMelodyId === song.id
+                                  ? `确认删除乐谱 ${song.title}`
+                                  : `删除乐谱 ${song.title}`
+                              }
+                              onClick={() => {
+                                if (deleteMelodyId === song.id) removeCustomMelody(song.id);
+                                else setDeleteMelodyId(song.id);
+                              }}
+                            >
+                              {deleteMelodyId === song.id ? '确认' : '删'}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                    {unlockedSongs.length > 0 ? (
+                      <div className="melody-group">
+                        <div className="melody-group-title">已解锁曲目</div>
+                        {unlockedSongs.map((song) => (
+                          <button
+                            key={song.id}
+                            type="button"
+                            className="melody-list-item"
+                            onClick={() => onPlayMelody(song.id)}
+                          >
+                            <span className="melody-list-title">{song.title}</span>
+                            <span className="melody-list-hint">{melodyHint(song)}</span>
+                            <span className="melody-list-go">去演奏</span>
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                )
+              ) : (
+                <p className="settings-hint">
+                  点开查看乐谱，点曲目即可跳到概览演奏。
+                </p>
+              )}
             </div>
-          ) : null}
-          <p className="settings-hint">
-            数据只在本机，换机前先导出备份。
-          </p>
-          {debugMode ? (
-            <p className="settings-hint">调试入口已开启（重新打开应用后隐藏）。</p>
-          ) : null}
+            <div className="settings-block">
+              <div className="settings-row">
+                <span>打番茄难度</span>
+                <span className="settings-value">{whackLevel.label}</span>
+              </div>
+              <div className="settings-chips" role="group" aria-label="打番茄难度">
+                {WHACK_LEVELS.map((level) => (
+                  <button
+                    key={level.id}
+                    type="button"
+                    className="chip chip-compact"
+                    aria-pressed={whackSettings.level === level.id}
+                    onClick={() => changeWhackSettings({ ...whackSettings, level: level.id })}
+                  >
+                    {level.label}
+                  </button>
+                ))}
+              </div>
+              <p className="settings-hint">{whackLevel.note}，越打越快。</p>
+              <div className="settings-row">
+                <span>番茄诱饵概率</span>
+                <span className="settings-value">{Math.round(whackSettings.lureChance * 100)}%</span>
+              </div>
+              <div className="settings-chips" role="group" aria-label="番茄诱饵概率">
+                {WHACK_LURE_OPTIONS.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    className="chip chip-compact"
+                    aria-pressed={whackSettings.lureChance === option.value}
+                    onClick={() => changeWhackSettings({ ...whackSettings, lureChance: option.value })}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+              <p className="settings-hint">
+                专注页方格偶尔会冒出番茄，点它直接开玩。
+              </p>
+            </div>
+          </section>
         </div>
-      </section>
+      ) : null}
 
       {bgCropSrc ? (
         <BackgroundCropper

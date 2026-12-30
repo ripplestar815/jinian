@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
 import { formatMD, toISO } from '../lib/date';
-import { momentPhotos } from '../lib/moments';
+import { momentPhotos, matchMomentSearch } from '../lib/moments';
 import { planMomentWall } from '../lib/moment-wall';
 import type { MomentWallBlock, MomentWallTile } from '../lib/moment-wall';
 import {
@@ -41,7 +41,6 @@ interface Props {
   onManageStickers?: () => void;
 }
 
-const norm = (text: string) => text.replace(/\s+/g, '').toLowerCase();
 const BLANK_LONG_PRESS_MS = 430;
 const PRESS_CANCEL_PX = 8;
 const PHOTO_SETTLE_MS = 210;
@@ -116,8 +115,7 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
   const [decorating, setDecorating] = useState(false);
   const [photoLayout, setPhotoLayout] = useState<PhotoLayoutEntry[]>([]);
   const [wallWidth, setWallWidth] = useState(0);
-  const keyword = query.trim().toLowerCase();
-  const filtering = keyword.length > 0;
+  const filtering = query.trim().length > 0;
   const pageRef = useRef<HTMLDivElement | null>(null);
   const wallRef = useRef<HTMLDivElement | null>(null);
   const photoLayoutRef = useRef<PhotoLayoutEntry[]>([]);
@@ -128,19 +126,11 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
   const activeVisualRef = useRef<{ tileId: string; x: number; y: number } | null>(null);
   const photoCleanupsRef = useRef<Map<PhotoPressSession, () => void>>(new Map());
 
-  /** 匹配随感文字；纯日期片段（12月 / 12-08 / 2026-12-08）也能命中创建日期 */
-  const matchMoment = (moment: Moment) => {
-    if (moment.note.toLowerCase().includes(keyword)) return true;
-    const iso = toISO(new Date(moment.createdAt));
-    const key = norm(keyword);
-    if (!key) return false;
-    return [formatMD(iso), iso, iso.slice(5)].some((dateText) => norm(dateText).includes(key));
-  };
   const filtered = useMemo(
-    () => (filtering ? moments.filter(matchMoment) : moments),
+    () => (filtering ? moments.filter((moment) => matchMomentSearch(moment, query)) : moments),
     [moments, query, filtering],
   );
-  const searchEmptyText = `没有找到包含「${query.trim()}」的随感`;
+  const searchEmptyText = `没有找到与「${query.trim()}」匹配的随感`;
   const blocks = useMemo(() => planMomentWall(filtered, { wide }), [filtered, wide]);
   const layoutMap = useMemo(() => photoLayoutMap(photoLayout), [photoLayout]);
   const layoutKey = useMemo(
@@ -897,8 +887,8 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
           <input
             type="search"
             className="text-input search-input"
-            placeholder="搜索随感文字…"
-            aria-label="搜索随感"
+            placeholder="搜文字或日期，如 12-27"
+            aria-label="搜索随感文字或日期"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />

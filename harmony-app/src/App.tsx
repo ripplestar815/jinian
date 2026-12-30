@@ -88,6 +88,7 @@ import {
 } from './lib/backup-state';
 import { readStickerBackupState, restoreStickerBackupState } from './lib/sticker-store';
 import { readPhotoLayoutBackup, restorePhotoLayoutBackup } from './lib/photo-layout-store';
+import { openSettingsGroupAndScroll } from './lib/settings-groups';
 import { useLayoutMode } from './lib/layout';
 import {
   dailyCompletionCounts,
@@ -648,9 +649,7 @@ export default function App() {
         scrolls.current.settings = 0;
         if (viewRef.current !== 'settings') setView('settings');
         if (mainRef.current) mainRef.current.scrollTop = 0;
-        window.setTimeout(() => {
-          document.getElementById('settings-backup')?.scrollIntoView({ block: 'start' });
-        }, 120);
+        openSettingsGroupAndScroll('remind', 'settings-backup', 120);
         return;
       }
       if (payload.openAnniversary) {
@@ -1498,9 +1497,7 @@ export default function App() {
               onNew={openNew}
               onManageStickers={() => {
                 changeView('settings');
-                window.setTimeout(() => {
-                  document.getElementById('settings-stickers')?.scrollIntoView({ block: 'start' });
-                }, 160);
+                openSettingsGroupAndScroll('stickers', 'settings-stickers', 160);
               }}
             />
           ) : null}

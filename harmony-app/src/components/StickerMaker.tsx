@@ -9,6 +9,10 @@ import type { CustomImageSticker } from '../lib/stickers';
 interface Props {
   /** 传入已有照片贴纸时进入编辑模式，保存会更新原贴纸 */
   editing?: CustomImageSticker;
+  /** 外部已选好照片文件时直接读入画布进入抠图（用于随感贴纸托盘一键做贴纸） */
+  initialFile?: File | null;
+  /** 非编辑模式下的保存按钮文案（如「保存并贴上」） */
+  saveLabel?: string;
   onClose: () => void;
   onSaved: (sticker: CustomImageSticker) => Promise<void> | void;
 }
@@ -193,7 +197,7 @@ function maskBounds(mask: HTMLCanvasElement, work?: HTMLCanvasElement): Bounds |
   return { left, top, right, bottom };
 }
 
-export function StickerMaker({ editing, onClose, onSaved }: Props) {
+export function StickerMaker({ editing, initialFile = null, saveLabel, onClose, onSaved }: Props) {
   const [source, setSource] = useState<string | null>(null);
   const [workSize, setWorkSize] = useState<CanvasSize | null>(null);
   const [tool, setTool] = useState<MakerTool>('pan');
@@ -210,6 +214,7 @@ export function StickerMaker({ editing, onClose, onSaved }: Props) {
 
   const sheetRef = useRef<HTMLElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const initialLoadedRef = useRef(false);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const previewRef = useRef<HTMLCanvasElement | null>(null);
   const workRef = useRef<HTMLCanvasElement | null>(null);
@@ -298,6 +303,12 @@ export function StickerMaker({ editing, onClose, onSaved }: Props) {
     };
   }, [editing]);
 
+  useEffect(() => {
+    if (!initialFile || editing || initialLoadedRef.current) return;
+    initialLoadedRef.current = true;
+    void loadPhotoFile(initialFile);
+  }, [initialFile, editing]);
+
   useLayoutEffect(() => {
     const stage = stageRef.current;
     if (!stage || !workSize) {
@@ -377,6 +388,10 @@ export function StickerMaker({ editing, onClose, onSaved }: Props) {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
+    await loadPhotoFile(file);
+  }
+
+  async function loadPhotoFile(file: File) {
     setBusy(true);
     setError(null);
     setWorkSize(null);
@@ -1028,7 +1043,7 @@ export function StickerMaker({ editing, onClose, onSaved }: Props) {
 
         <div className="save-bar">
           <div className="preview">
-            {readyLabel(workSize, Boolean(editing))}
+            {busy && !workSize ? '正在读取照片…' : readyLabel(workSize, Boolean(editing))}
           </div>
           <button
             type="button"
@@ -1036,7 +1051,7 @@ export function StickerMaker({ editing, onClose, onSaved }: Props) {
             disabled={!workSize || busy || saving}
             onClick={handleSave}
           >
-            {saving ? '保存中…' : editing ? '保存修改' : '保存到贴纸库'}
+            {saving ? '保存中…' : editing ? '保存修改' : (saveLabel ?? '保存到贴纸库')}
           </button>
         </div>
       </section>
