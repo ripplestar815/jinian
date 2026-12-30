@@ -21,14 +21,25 @@ import {
   normalizeSchedule,
 } from './normalize.ts';
 import type { Anniversary, Memo, Moment, RecordEntry, RecordSection, Schedule } from '../types.ts';
+import { parseCustomMelodies, parseUnlockedMelodies } from './melody.ts';
+import type { MelodySong } from './melody.ts';
+import { sanitizeWhackScore, sanitizeWhackSettings } from './whack.ts';
+import type { WhackSettings } from './whack.ts';
+import type { CatCompanionData } from './cat-companion.ts';
+import type { FocusDurations, FocusHistory } from './focus.ts';
+import { sanitizeStickerBackup } from './stickers.ts';
+import type { StickerBackupState } from './stickers.ts';
+import { sanitizePhotoLayouts } from './photo-layout.ts';
+import type { PhotoLayoutEntry } from './photo-layout.ts';
 
 /** 备份文件里的 app 标记。改名后仍保留 quick-do，旧备份才认得出 */
 export const BACKUP_APP = 'quick-do';
 /**
  * v1：只有三份数组；v2：补 deletedAt / 设置 / 设备信息；v3：加记录分区与记录条目；
- * v4：加纪念日。旧版本 App 读到 v4 会提示「来自更新版本」，避免导入时悄悄丢掉纪念日。
+ * v4：加纪念日；v5：加 extras（专注、乐谱、打地鼠、小猫、通知与格子音效偏好），
+ * 并把主题和静态背景图纳入 settings。旧版本 App 读到 v5 会提示「来自更新版本」。
  */
-export const BACKUP_VERSION = 4;
+export const BACKUP_VERSION = 5;
 
 /** 80MB 上限：超过基本是选错文件，先在解析前挡住，别把页面内存打爆 */
 const MAX_TEXT_LENGTH = 80 * 1024 * 1024;
@@ -42,14 +53,190 @@ const DATA_STORES = [
   STORE_ANNIVERSARIES,
 ] as const;
 
+export interface BackupBackground {
+  image: string | null;
+  wide: string | null;
+  blur: number;
+  veil: number;
+}
+
 export interface BackupSettings {
   theme?: string;
-  /** 仅用于读取旧备份，导出时不包含本机壁纸。 */
-  background?: { image: string | null; blur: number; veil: number } | null;
+  /** v5 起导出；旧备份可能只有竖屏 image，缺少 wide。null 表示明确清空背景 */
+  background?: BackupBackground | null;
+}
+
+/** 本地进度与偏好：旧版本没有这些字段，导入时按缺省处理，不覆盖本机 */
+export interface BackupExtras {
+  focusHistory?: FocusHistory;
+  focusDurations?: FocusDurations;
+  melodyUnlocked?: string[];
+  customMelodies?: MelodySong[];
+  whackBest?: number;
+  whackSettings?: WhackSettings;
+  whackSound?: boolean;
+  catCompanion?: CatCompanionData;
+  notifyEnabled?: boolean;
+  notifyTime?: string;
+  heatmapSound?: boolean;
+  /** 随感贴纸库与摆放（照片贴纸以透明 PNG data URL 保存） */
+  stickers?: StickerBackupState;
+  /** 随感照片手动摆位（相对默认排布的偏移与拖动顺序） */
+  photoLayout?: PhotoLayoutEntry[];
+}
+
+const THEME_VALUES = new Set(['system', 'light', 'dark']);
+const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const IMAGE_DATA_RE = /^data:image\/(?:png|jpe?g|webp|gif|avif);base64,[A-Za-z0-9+/=]+$/i;
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
+  return isFiniteNumber(value) ? Math.min(max, Math.max(min, Math.round(value))) : fallback;
+}
+
+function sanitizeImage(value: unknown): string | null {
+  return typeof value === 'string' && IMAGE_DATA_RE.test(value) ? value : null;
+}
+
+/** 与 background.ts 的默认值与上限保持一致 */
+function sanitizeBackground(value: unknown): BackupBackground | null {
+  if (value === null) return null;
+  if (!isObject(value)) {
+    return { image: null, wide: null, blur: 12, veil: 58 };
+  }
+  return {
+    image: sanitizeImage(value.image),
+    wide: sanitizeImage(value.wide),
+    blur: clampNumber(value.blur, 0, 24, 12),
+    veil: clampNumber(value.veil, 0, 80, 58),
+  };
+}
+
+function sanitizeSettings(value: unknown): BackupSettings | undefined {
+  if (!isObject(value)) return undefined;
+  const out: BackupSettings = {};
+  if (typeof value.theme === 'string' && THEME_VALUES.has(value.theme)) {
+    out.theme = value.theme;
+  }
+  if (value.background === null) out.background = null;
+  else if (isObject(value.background)) out.background = sanitizeBackground(value.background);
+  return out.theme !== undefined || out.background !== undefined ? out : undefined;
+}
+
+function sanitizeFocusHistory(value: unknown): FocusHistory | undefined {
+  if (!isObject(value)) return undefined;
+  const out: FocusHistory = {};
+  let count = 0;
+  for (const [date, raw] of Object.entries(value)) {
+    if (count >= 5000) break;
+    if (!DATE_KEY_RE.test(date) || !isObject(raw)) continue;
+    if (!isFiniteNumber(raw.sessions) || !isFiniteNumber(raw.minutes)) continue;
+    out[date] = {
+      sessions: Math.max(0, Math.floor(raw.sessions)),
+      minutes: Math.max(0, Math.floor(raw.minutes)),
+    };
+    count += 1;
+  }
+  return out;
+}
+
+function sanitizeFocusDurations(value: unknown): FocusDurations | undefined {
+  if (!isObject(value)) return undefined;
+  if (!isFiniteNumber(value.focusMinutes) || !isFiniteNumber(value.restMinutes)) return undefined;
+  return {
+    focusMinutes: Math.min(180, Math.max(5, Math.round(value.focusMinutes))),
+    restMinutes: Math.min(60, Math.max(1, Math.round(value.restMinutes))),
+  };
+}
+
+function sanitizeCatCompanion(value: unknown): CatCompanionData | undefined {
+  if (!isObject(value)) return undefined;
+  const out: Partial<CatCompanionData> = {};
+  if (typeof value.enabled === 'boolean') out.enabled = value.enabled;
+  if (value.edge === 'left' || value.edge === 'right' || value.edge === 'bottom') {
+    out.edge = value.edge;
+  }
+  if (isFiniteNumber(value.yRatio)) out.yRatio = Math.min(1, Math.max(0, value.yRatio));
+  if (isFiniteNumber(value.xRatio)) out.xRatio = Math.min(1, Math.max(0, value.xRatio));
+  if (typeof value.catSoundEnabled === 'boolean') {
+    out.catSoundEnabled = value.catSoundEnabled;
+  }
+  if (isFiniteNumber(value.focusCount)) {
+    out.focusCount = Math.max(0, Math.floor(value.focusCount));
+  }
+  if (Array.isArray(value.unlockedAccessories)) {
+    out.unlockedAccessories = value.unlockedAccessories.filter(
+      (item): item is 'party' => item === 'party',
+    );
+  }
+  return Object.keys(out).length > 0 ? (out as CatCompanionData) : undefined;
+}
+
+function sanitizeExtras(value: unknown): BackupExtras | undefined {
+  if (!isObject(value)) return undefined;
+  const out: BackupExtras = {};
+  if (value.focusHistory !== undefined) {
+    const history = sanitizeFocusHistory(value.focusHistory);
+    if (history !== undefined) out.focusHistory = history;
+  }
+  if (value.focusDurations !== undefined) {
+    const durations = sanitizeFocusDurations(value.focusDurations);
+    if (durations !== undefined) out.focusDurations = durations;
+  }
+  if (Array.isArray(value.melodyUnlocked)) {
+    out.melodyUnlocked = parseUnlockedMelodies(JSON.stringify(value.melodyUnlocked));
+  }
+  if (Array.isArray(value.customMelodies)) {
+    out.customMelodies = parseCustomMelodies(JSON.stringify(value.customMelodies));
+  }
+  if (value.whackBest !== undefined) {
+    out.whackBest = sanitizeWhackScore(value.whackBest);
+  }
+  if (value.whackSettings !== undefined) {
+    if (isObject(value.whackSettings)) {
+      out.whackSettings = sanitizeWhackSettings(value.whackSettings);
+    }
+  }
+  if (typeof value.whackSound === 'boolean') out.whackSound = value.whackSound;
+  if (value.catCompanion !== undefined) {
+    const cat = sanitizeCatCompanion(value.catCompanion);
+    if (cat !== undefined) out.catCompanion = cat;
+  }
+  if (typeof value.notifyEnabled === 'boolean') out.notifyEnabled = value.notifyEnabled;
+  if (typeof value.notifyTime === 'string' && /^\d{2}:\d{2}$/.test(value.notifyTime)) {
+    const [hour, minute] = value.notifyTime.split(':').map(Number);
+    if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
+      out.notifyTime = value.notifyTime;
+    }
+  }
+  if (typeof value.heatmapSound === 'boolean') out.heatmapSound = value.heatmapSound;
+  if (value.stickers !== undefined) {
+    const stickers = sanitizeStickerBackup(value.stickers);
+    if (stickers !== undefined) out.stickers = stickers;
+  }
+  if (value.photoLayout !== undefined) {
+    out.photoLayout = sanitizePhotoLayouts(value.photoLayout);
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 function exportSettings(settings?: BackupSettings): BackupSettings | undefined {
-  return typeof settings?.theme === 'string' ? { theme: settings.theme } : undefined;
+  if (!settings) return undefined;
+  const out: BackupSettings = {};
+  if (typeof settings.theme === 'string' && THEME_VALUES.has(settings.theme)) {
+    out.theme = settings.theme;
+  }
+  if (settings.background !== undefined) {
+    out.background = sanitizeBackground(settings.background);
+  }
+  return out.theme !== undefined || out.background !== undefined ? out : undefined;
+}
+
+function exportExtras(extras?: BackupExtras): BackupExtras | undefined {
+  return extras ? sanitizeExtras(extras) : undefined;
 }
 
 export interface BackupChunkInfo {
@@ -71,6 +258,8 @@ export interface BackupPayload {
   recordEntries: RecordEntry[];
   anniversaries: Anniversary[];
   settings?: BackupSettings;
+  /** 专注、乐谱、打地鼠、小猫、通知等本地进度与偏好 */
+  extras?: BackupExtras;
   /** 分批导出时的分片信息（单文件备份没有这个字段） */
   chunk?: BackupChunkInfo;
 }
@@ -124,7 +313,10 @@ export function buildBackup(input: BackupData & {
   deviceId: string;
   deviceName: string;
   settings?: BackupSettings;
+  extras?: BackupExtras;
 }): BackupPayload {
+  const settings = exportSettings(input.settings);
+  const extras = exportExtras(input.extras);
   return {
     app: BACKUP_APP,
     version: BACKUP_VERSION,
@@ -137,7 +329,8 @@ export function buildBackup(input: BackupData & {
     recordSections: input.recordSections,
     recordEntries: input.recordEntries,
     anniversaries: input.anniversaries,
-    settings: exportSettings(input.settings),
+    ...(settings !== undefined ? { settings } : {}),
+    ...(extras !== undefined ? { extras } : {}),
   };
 }
 
@@ -186,7 +379,8 @@ export function parseBackup(text: string): BackupPayload {
     throw new Error('备份来自更新版本的 记念，请先升级 App');
   }
 
-  const settings = isObject(raw.settings) ? (raw.settings as BackupSettings) : undefined;
+  const settings = sanitizeSettings(raw.settings);
+  const extras = sanitizeExtras(raw.extras);
   const chunk = parseChunkInfo(raw.chunk);
 
   return {
@@ -201,7 +395,8 @@ export function parseBackup(text: string): BackupPayload {
     recordSections: rowsOf(raw.recordSections).map(normalizeRecordSection),
     recordEntries: rowsOf(raw.recordEntries).map(normalizeRecordEntry),
     anniversaries: rowsOf(raw.anniversaries).map(normalizeAnniversary),
-    settings,
+    ...(settings !== undefined ? { settings } : {}),
+    ...(extras !== undefined ? { extras } : {}),
     ...(chunk ? { chunk } : {}),
   };
 }
@@ -563,6 +758,9 @@ function assembleChunkJson(
   if (payload.settings !== undefined) {
     fields.push(`"settings":${JSON.stringify(payload.settings)}`);
   }
+  if (payload.extras !== undefined) {
+    fields.push(`"extras":${JSON.stringify(payload.extras)}`);
+  }
   if (payload.chunk !== undefined) {
     fields.push(`"chunk":${JSON.stringify(payload.chunk)}`);
   }
@@ -580,6 +778,7 @@ export function splitBackup(
     deviceId: string;
     deviceName: string;
     settings?: BackupSettings;
+    extras?: BackupExtras;
   },
   options: { maxBytes?: number; today?: string } = {},
 ): BackupChunk[] {
@@ -588,6 +787,12 @@ export function splitBackup(
   const exportedAt = new Date().toISOString();
   const sectionsJson = JSON.stringify(input.recordSections);
   const sectionsSize = sectionsJson.length;
+  const exportedSettings = exportSettings(input.settings);
+  const exportedExtras = exportExtras(input.extras);
+  // 设置、背景图与进度只放在第一份里，但切分时要预留它们的体积
+  const metaSize =
+    (exportedSettings !== undefined ? JSON.stringify(exportedSettings).length + 12 : 0) +
+    (exportedExtras !== undefined ? JSON.stringify(exportedExtras).length + 11 : 0);
 
   const buckets = new Map<string, YearBucket>();
   const bucketOf = (year: string): YearBucket => {
@@ -635,7 +840,8 @@ export function splitBackup(
       recordSections: input.recordSections,
       recordEntries: [],
       anniversaries: [],
-      settings: includeSettings ? exportSettings(input.settings) : undefined,
+      ...(includeSettings && exportedSettings !== undefined ? { settings: exportedSettings } : {}),
+      ...(includeSettings && exportedExtras !== undefined ? { extras: exportedExtras } : {}),
     };
     const scheduleParts: string[] = [];
     const memoParts: string[] = [];
@@ -703,7 +909,7 @@ export function splitBackup(
       items.push({ kind: 'anniversaries', record, ...serializeItem(record) });
     }
 
-    const baseSize = sectionsSize + CHUNK_OVERHEAD;
+    const baseSize = sectionsSize + CHUNK_OVERHEAD + (chunks.length === 0 ? metaSize : 0);
     const parts: ChunkItem[][] = [];
     let current: ChunkItem[] = [];
     let currentSize = baseSize;
@@ -751,6 +957,7 @@ export interface RestoreSequenceSummary {
   preview: RestorePreview;
   files: number;
   settings?: BackupSettings;
+  extras?: BackupExtras;
 }
 
 function diffAndSyncVersionMap<T extends { id: string; updatedAt: number }>(
@@ -805,10 +1012,12 @@ export async function importBackupSequence(
   };
   let files = 0;
   let settings: BackupSettings | undefined;
+  let extras: BackupExtras | undefined;
 
   for await (const payload of payloads) {
     files += 1;
     if (!settings && payload.settings) settings = payload.settings;
+    if (!extras && payload.extras) extras = payload.extras;
 
     const scheduleResult = mergeRecords(state.schedules, payload.schedules);
     const memoResult = mergeRecords(state.memos, payload.memos);
@@ -872,7 +1081,12 @@ export async function importBackupSequence(
     stats.anniversaries,
   ].reduce(addStats, emptyStats());
 
-  return { preview: { ...stats, total }, files, settings };
+  return {
+    preview: { ...stats, total },
+    files,
+    ...(settings !== undefined ? { settings } : {}),
+    ...(extras !== undefined ? { extras } : {}),
+  };
 }
 
 export { emptyStats };

@@ -1,6 +1,10 @@
 import { addDays, diffDays, endDateOf, toISO } from './date.ts';
 import { halfDateOf, urgencyOf } from './urgency.ts';
 import { nextOccurrence } from './anniversary.ts';
+import {
+  BACKUP_REMIND_AFTER_DAYS,
+  backupReminderStatusOf,
+} from './backup-reminder.ts';
 import type { Anniversary, ReminderTiming, Schedule } from '../types.ts';
 
 /**
@@ -12,7 +16,8 @@ import type { Anniversary, ReminderTiming, Schedule } from '../types.ts';
  * - 每天打卡：一条「每天重复」的提醒，从最近一个还没打卡、时间还没过的日子到结束日；
  * - 整体完成：平时不提醒，只在「任务过半」发一条一次性提醒，
  *   最后 3 天（含到期当天）每天一条一次性倒计时提醒，文案带当前自动提升的紧急度；
- * - 名额（鸿蒙每个应用最多 30 条代理提醒，这里留 1 条给设置页的测试提醒）优先给最近
+ * - 名额（鸿蒙每个应用最多 30 条代理提醒，这里留 1 条给设置页的测试提醒；若当次
+ *   计划带备份提醒，备份提醒也占其中 1 条，日程/纪念日最多 28 条）优先给最近
  *   REMINDER_WINDOW_DAYS 天内要响的提醒；仍有空位时，先给尚未覆盖的远期日程各补最近一条，
  *   剩余名额再按时间补充后续提醒。
  */
@@ -42,6 +47,8 @@ export interface ReminderPlanItem {
   until: { year: number; month: number; day: number } | null;
   /** true：纪念日提醒（点击通知打开纪念日详情，而不是日程） */
   anniversary: boolean;
+  /** true：备份提醒（点击通知打开设置页的备份区域） */
+  backup?: boolean;
 }
 
 /** 计算出来的提醒（带首次触发时间戳，供排序与界面展示） */
@@ -210,16 +217,56 @@ export function anniversaryReminderSlotOf(
   return anniversaryReminderSlotsOf(item, options)[0] ?? null;
 }
 
+/**
+ * 备份提醒：满 30 天的当天在默认提醒时间发一条；
+ * 已超过当天提醒时间的逾期提醒不再补发系统通知，只在设置页轻轻提示。
+ */
+export function buildBackupReminderSlot(options: {
+  lastExportAt: number | null;
+  trackingSince: number;
+  time: string;
+  hasData: boolean;
+  now?: number;
+  today?: string;
+}): ReminderSlot | null {
+  if (!options.hasData) return null;
+  const now = options.now ?? Date.now();
+  const today = options.today ?? toISO(new Date(now));
+  const status = backupReminderStatusOf(options.lastExportAt, options.trackingSince, today);
+  const { hour, minute } = parseReminderTime(options.time);
+  const at = atOf(status.dueDate, hour, minute);
+  if (at <= now) return null;
+  const never = status.neverExported;
+  return {
+    id: `backup@${status.dueDate}`,
+    scheduleId: '__backup__',
+    title: '记念 · 备份提醒',
+    content: never
+      ? '还没有导出过备份，花一分钟保存一份吧'
+      : `距上次备份已超过 ${BACKUP_REMIND_AFTER_DAYS} 天，花一分钟导出一份吧`,
+    date: status.dueDate,
+    ...partsOf(status.dueDate),
+    hour,
+    minute,
+    daily: false,
+    until: null,
+    anniversary: false,
+    backup: true,
+    at,
+  };
+}
+
 /** null 暂停同步并保留系统提醒，空数组明确要求系统清空提醒。 */
 export function reminderPlanForSync(
   schedules: Schedule[] | null,
   enabled: boolean,
   today: string,
   anniversaries: readonly Anniversary[] = [],
+  backup: ReminderSlot | null = null,
 ): ReminderSlot[] | null {
   if (!enabled) return [];
   if (schedules === null) return null;
-  return buildReminderPlan(schedules, { today, anniversaries });
+  return buildReminderPlan(schedules, { today, anniversaries, backup });
 }
 
 /**
@@ -236,12 +283,14 @@ export function buildReminderPlan(
     limit?: number;
     windowDays?: number;
     anniversaries?: readonly Anniversary[];
+    backup?: ReminderSlot | null;
   } = {},
 ): ReminderSlot[] {
   const now = options.now ?? Date.now();
   const today = options.today ?? toISO(new Date(now));
   const horizon = addDays(today, Math.max(0, Math.trunc(options.windowDays ?? REMINDER_WINDOW_DAYS)));
-  const limit = Math.max(1, Math.trunc(options.limit ?? MAX_REMINDERS));
+  const backup = options.backup ?? null;
+  const limit = Math.max(0, Math.trunc(options.limit ?? MAX_REMINDERS) - (backup ? 1 : 0));
 
   const allSlots: ReminderSlot[] = [];
   /** 每个提醒对象的槽都归到同一个 key 下：日程和纪念日 id 各自命名空间，互不冲突 */
@@ -301,6 +350,7 @@ export function buildReminderPlan(
     }
   }
 
+  if (backup) selected.push(backup);
   return selected.sort(compare);
 }
 
@@ -321,6 +371,7 @@ export function reminderPlanSignature(plan: readonly ReminderPlanItem[], today: 
     daily: item.daily,
     until: item.until,
     anniversary: item.anniversary,
+    backup: item.backup === true,
   }));
   return `${today}|${JSON.stringify(items)}`;
 }

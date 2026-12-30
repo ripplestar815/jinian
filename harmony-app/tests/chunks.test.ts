@@ -269,24 +269,50 @@ const meta = { deviceId: 'dev-1', deviceName: '测试机' };
   ]);
 }
 
-// ---- 兼容含背景图的旧文件，但所有新导出都只保留主题 ----
+// ---- 背景图与进度随第一份导出，后续分片不重复 ----
 {
+  const tall = 'data:image/png;base64,AAAA';
+  const wide = 'data:image/jpeg;base64,BBBB';
   const settings = {
     theme: 'dark',
-    background: { image: 'private-tall', wide: 'private-wide', blur: 10, veil: 30 },
+    background: { image: tall, wide, blur: 10, veil: 30 },
+  };
+  const extras = {
+    focusHistory: { '2026-12-30': { sessions: 2, minutes: 50 } },
+    whackBest: 9,
   };
   const input = {
-    ...meta, settings, memos: [], recordEntries: [], recordSections: [], anniversaries: [],
+    ...meta,
+    settings,
+    extras,
+    memos: [],
+    recordEntries: [],
+    recordSections: [],
+    anniversaries: [],
     schedules: [schedule('a', '2025-01-01'), schedule('b', '2026-01-01')],
     moments: [moment('photo', Date.UTC(2026, 1, 1))],
   };
-  const legacy = parseBackup(JSON.stringify(input));
+  const legacy = parseBackup(JSON.stringify({ ...input, version: 4, extras: undefined }));
+  check('v4 旧备份没有 extras', legacy.extras, undefined);
   const backup = buildBackup(legacy);
-  check('旧备份重新导出只保留主题', backup.settings, { theme: 'dark' });
+  check('旧备份重新导出保留主题与背景', backup.settings, settings);
   check('随感照片保留', backup.moments[0].photo, input.moments[0].photo);
-  const chunks = [...splitBackup(input), ...splitBackup({ ...input, schedules: [], moments: [] })];
-  check('跨年和空备份都没有横竖屏背景', chunks.every((c) =>
-    !c.text.includes('private-') && !JSON.stringify(c.payload).includes('private-')), true);
+
+  const chunks = splitBackup(input);
+  check('第一份带设置与进度', [
+    chunks[0].payload.settings?.theme,
+    chunks[0].payload.extras?.whackBest,
+  ], ['dark', 9]);
+  check(
+    '后续分片不重复设置与进度',
+    chunks.slice(1).every(
+      (chunk) => chunk.payload.settings === undefined && chunk.payload.extras === undefined,
+    ),
+    true,
+  );
+  const back = parseBackup(chunks[0].text);
+  check('背景图往返无损', back.settings?.background, settings.background);
+  check('专注进度往返', back.extras?.focusHistory, extras.focusHistory);
 }
 
 // ---- 分片完整性预检 ----

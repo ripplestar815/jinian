@@ -45,7 +45,16 @@ import {
   takeNativeLaunchIntent,
 } from './lib/platform/native';
 import type { LaunchIntentPayload, NativeWidgetForm } from './lib/platform/native';
-import { reminderPlanForSync, reminderPlanSignature } from './lib/reminders';
+import {
+  buildBackupReminderSlot,
+  reminderPlanForSync,
+  reminderPlanSignature,
+} from './lib/reminders';
+import {
+  ensureBackupTrackingSince,
+  markBackupExportComplete,
+  readBackupReminderStatus,
+} from './lib/backup-reminder';
 import {
   MELODY_UNLOCKED_KEY,
   parseUnlockedMelodies,
@@ -72,6 +81,14 @@ import {
   summarizeBackupText,
 } from './lib/backup';
 import type { BackupFileSummary, BackupPayload, ChunkAnalysis, RestorePlan } from './lib/backup';
+import {
+  readBackupExtras,
+  readBackupSettings,
+  restoreBackupState,
+} from './lib/backup-state';
+import { readStickerBackupState, restoreStickerBackupState } from './lib/sticker-store';
+import { readPhotoLayoutBackup, restorePhotoLayoutBackup } from './lib/photo-layout-store';
+import { openSettingsGroupAndScroll } from './lib/settings-groups';
 import { useLayoutMode } from './lib/layout';
 import {
   dailyCompletionCounts,
@@ -80,7 +97,7 @@ import {
   totalOf,
 } from './lib/stats';
 import { getDeviceId, getDeviceName } from './lib/device';
-import { readPreference, useTheme } from './lib/theme';
+import { useTheme } from './lib/theme';
 import { buildWidgetSnapshot } from './lib/widget-snapshot';
 import { createWidgetSnapshotSync } from './lib/widget-sync';
 import {
@@ -223,8 +240,26 @@ export default function App() {
   const [reminderSync, setReminderSync] = useState<ReminderSyncState | null>(null);
   /** 权限刚开启时递增，驱动提醒计划立即补同步 */
   const [reminderNonce, setReminderNonce] = useState(0);
+  /** 备份时间记录变化后递增，刷新设置页提示与备份提醒计划 */
+  const [backupClockNonce, setBackupClockNonce] = useState(0);
   /** 通知总开关 + 默认提醒时间（只用于新建日程） */
   const notifyPrefs = useNotifyPrefs();
+  const hasBackupData =
+    schedules.length +
+      anniversaries.length +
+      moments.length +
+      recordSections.length +
+      recordEntries.length >
+    0;
+  const backupReminder = useMemo(
+    () => readBackupReminderStatus(today),
+    [today, backupClockNonce],
+  );
+
+  useEffect(() => {
+    if (!ready || !hasBackupData) return;
+    if (ensureBackupTrackingSince()) setBackupClockNonce((n) => n + 1);
+  }, [ready, hasBackupData]);
   /** 已添加到桌面的卡片（设置页里给纪念日卡片换绑用） */
   const [widgetForms, setWidgetForms] = useState<NativeWidgetForm[]>([]);
   const refreshWidgetForms = useCallback(async () => {
@@ -344,6 +379,17 @@ export default function App() {
 
   // 提醒计划计算与签名防抖：仅当提醒条目实质变化、自然日切换或刚获得通知权限时才下发原生重排
   // 通知总开关关闭时下发空计划，由原生侧清空已登记的提醒
+  const backupReminderSlot = useMemo(() => {
+    if (!isNativePlatform() || !notifyPrefs.enabled || !ready || !hasBackupData) return null;
+    return buildBackupReminderSlot({
+      lastExportAt: backupReminder.lastExportAt,
+      trackingSince: backupReminder.trackingSince,
+      time: notifyPrefs.time,
+      hasData: hasBackupData,
+      today,
+    });
+  }, [ready, notifyPrefs.enabled, notifyPrefs.time, backupReminder, hasBackupData, today]);
+
   const reminderPlan = useMemo(() => {
     if (!isNativePlatform()) return null;
     return reminderPlanForSync(
@@ -351,8 +397,9 @@ export default function App() {
       notifyPrefs.enabled,
       today,
       ready ? anniversaries : [],
+      backupReminderSlot,
     );
-  }, [ready, schedules, anniversaries, today, notifyPrefs.enabled]);
+  }, [ready, schedules, anniversaries, today, notifyPrefs.enabled, backupReminderSlot]);
 
   useEffect(() => {
     if (!reminderPlan) return;
@@ -594,6 +641,17 @@ export default function App() {
    */
   useEffect(() => {
     const openFromLaunch = (payload: LaunchIntentPayload) => {
+      if (payload.openSettings) {
+        setSheet(null);
+        setSectionId(null);
+        setSelectedScheduleId(null);
+        setOverviewOpen(false);
+        scrolls.current.settings = 0;
+        if (viewRef.current !== 'settings') setView('settings');
+        if (mainRef.current) mainRef.current.scrollTop = 0;
+        openSettingsGroupAndScroll('remind', 'settings-backup', 120);
+        return;
+      }
       if (payload.openAnniversary) {
         setSheet(null);
         setSectionId(null);
@@ -1015,11 +1073,14 @@ export default function App() {
   async function exportBackup() {
     try {
       const local = await collectLocal();
+      const stickers = await readStickerBackupState();
+      const photoLayout = await readPhotoLayoutBackup();
       const chunks = splitBackup({
         ...local,
         deviceId: await getDeviceId(),
         deviceName: getDeviceName(),
-        settings: { theme: readPreference() },
+        settings: readBackupSettings(),
+        extras: { ...readBackupExtras(), stickers, photoLayout },
       });
       const totalSize = chunks.reduce((sum, chunk) => sum + chunk.size, 0);
 
@@ -1039,6 +1100,8 @@ export default function App() {
           }
           throw e;
         }
+        markBackupExportComplete();
+        setBackupClockNonce((n) => n + 1);
         showToast(
           chunks.length > 1
             ? `已保存 ${chunks.length} 个备份文件（共约${formatSize(totalSize)}）`
@@ -1066,6 +1129,8 @@ export default function App() {
           await new Promise((resolve) => window.setTimeout(resolve, 200));
         }
       }
+      markBackupExportComplete();
+      setBackupClockNonce((n) => n + 1);
       showToast(
         chunks.length > 1
           ? `已导出 ${chunks.length} 个备份文件（共约${formatSize(totalSize)}）`
@@ -1137,15 +1202,35 @@ export default function App() {
     setRestoreRefreshFailed(false);
     try {
       const preview = await applyRestore(sheet.payload, sheet.plan);
+      const stateWarnings = restoreBackupState(sheet.payload.settings, sheet.payload.extras);
+      if (sheet.payload.extras?.stickers !== undefined) {
+        try {
+          await restoreStickerBackupState(sheet.payload.extras.stickers);
+        } catch {
+          stateWarnings.push('随感贴纸恢复失败');
+        }
+      }
+      if (sheet.payload.extras?.photoLayout !== undefined) {
+        try {
+          await restorePhotoLayoutBackup(sheet.payload.extras.photoLayout);
+        } catch {
+          stateWarnings.push('随感照片摆位恢复失败');
+        }
+      }
       const refreshed = await syncAllFromStorage();
       const total = preview.total;
       const changed = total.inserted + total.updated + total.removed;
+      const hasState =
+        sheet.payload.settings !== undefined || sheet.payload.extras !== undefined;
       const resultText =
         changed > 0
           ? `新增 ${total.inserted} · 更新 ${total.updated} · 删除 ${total.removed}`
-          : '没有需要新增或更新的内容';
+          : hasState
+            ? '设置与偏好已恢复'
+            : '没有需要新增或更新的内容';
+      const warningText = stateWarnings.length ? `（${stateWarnings.join('；')}）` : '';
       if (!refreshed.ok) {
-        const base = `已写入本机：${resultText}`;
+        const base = `已写入本机：${resultText}${warningText}`;
         restoreFailureBaseRef.current = base;
         setRestoreError(
           `${base}，但刷新列表失败：${refreshed.error ?? '读取本地数据失败'}；可点“重新读取列表”重试。`,
@@ -1156,7 +1241,7 @@ export default function App() {
       markRestoreBusy(false);
       closeSheet();
       showToast(
-        changed > 0 ? `已导入：${resultText}` : '没有需要导入的新内容',
+        changed > 0 ? `已导入：${resultText}${warningText}` : `${resultText}${warningText}`,
         undefined,
         undefined,
         6000,
@@ -1190,16 +1275,35 @@ export default function App() {
         processed = done;
         setRestoreProgress({ done, total: files.length });
       });
+      const stateWarnings = restoreBackupState(summary.settings, summary.extras);
+      if (summary.extras?.stickers !== undefined) {
+        try {
+          await restoreStickerBackupState(summary.extras.stickers);
+        } catch {
+          stateWarnings.push('随感贴纸恢复失败');
+        }
+      }
+      if (summary.extras?.photoLayout !== undefined) {
+        try {
+          await restorePhotoLayoutBackup(summary.extras.photoLayout);
+        } catch {
+          stateWarnings.push('随感照片摆位恢复失败');
+        }
+      }
       const refreshed = await syncAllFromStorage();
       const total = summary.preview.total;
       const changed = total.inserted + total.updated + total.removed;
+      const hasState = summary.settings !== undefined || summary.extras !== undefined;
       const resultText =
         changed > 0
           ? `新增 ${total.inserted} · 更新 ${total.updated} · 删除 ${total.removed}`
-          : '没有需要新增或更新的内容';
+          : hasState
+            ? '设置与偏好已恢复'
+            : '没有需要新增或更新的内容';
+      const warningText = stateWarnings.length ? `（${stateWarnings.join('；')}）` : '';
       if (!refreshed.ok) {
         setRestoreProgress(null);
-        const base = `已导入 ${summary.files} 个文件：${resultText}`;
+        const base = `已导入 ${summary.files} 个文件：${resultText}${warningText}`;
         restoreFailureBaseRef.current = base;
         setRestoreError(
           `${base}，但刷新列表失败：${refreshed.error ?? '读取本地数据失败'}；数据已写入，可点“重新读取列表”重试。`,
@@ -1211,9 +1315,7 @@ export default function App() {
       markRestoreBusy(false);
       closeSheet();
       showToast(
-        changed > 0
-          ? `已导入 ${summary.files} 个文件：${resultText}`
-          : `已导入 ${summary.files} 个文件，没有需要新增或更新的内容`,
+        `已导入 ${summary.files} 个文件：${resultText}${warningText}`,
         undefined,
         undefined,
         7000,
@@ -1390,8 +1492,13 @@ export default function App() {
             <MomentsView
               moments={sortedMoments}
               loading={!ready}
+              wide={layout !== 'compact'}
               onOpen={(m) => openSheet({ kind: 'moment', initial: m })}
               onNew={openNew}
+              onManageStickers={() => {
+                changeView('settings');
+                openSettingsGroupAndScroll('stickers', 'settings-stickers', 160);
+              }}
             />
           ) : null}
           {view === 'records' ? (
@@ -1435,6 +1542,7 @@ export default function App() {
                 entries: recordEntries.length,
               }}
               trashCount={trashCount}
+              backupReminder={backupReminder}
               onExport={exportBackup}
               onRestoreFiles={handleRestoreFiles}
               onOpenTrash={() => openSheet({ kind: 'trash' })}

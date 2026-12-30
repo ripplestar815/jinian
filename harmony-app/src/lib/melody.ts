@@ -266,6 +266,23 @@ export function readCustomMelodies(): MelodySong[] {
   }
 }
 
+export function readUnlockedMelodies(): string[] {
+  try {
+    return parseUnlockedMelodies(localStorage.getItem(MELODY_UNLOCKED_KEY));
+  } catch {
+    return [];
+  }
+}
+
+export function writeUnlockedMelodies(ids: readonly string[]): void {
+  const cleaned = Array.from(new Set(ids.filter((id) => SONG_IDS.has(id))));
+  try {
+    localStorage.setItem(MELODY_UNLOCKED_KEY, JSON.stringify(cleaned));
+  } catch {
+    /* 写不进去就只在本次会话里生效 */
+  }
+}
+
 export function writeCustomMelodies(songs: readonly MelodySong[]): void {
   try {
     localStorage.setItem(CUSTOM_MELODIES_KEY, JSON.stringify(songs));

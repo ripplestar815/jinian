@@ -22,6 +22,7 @@ import { heatmapCellOn, heatmapCellsInOrder, levelOf } from '../lib/stats';
 import type { HeatmapGrid } from '../lib/stats';
 import { isAudioRunning, playGlissNote, playHeatmapNote, unlockAudio } from '../lib/tone';
 import { catMelodyEnd, catMelodyStart } from '../lib/cat-companion';
+import { readHeatmapSound, writeHeatmapSound } from '../lib/heatmap-prefs';
 
 interface Props {
   grid: HeatmapGrid;
@@ -51,16 +52,6 @@ interface HintState {
 }
 
 const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
-const SOUND_KEY = 'quick-do:heatmap-sound';
-
-function readSoundOn(): boolean {
-  try {
-    return localStorage.getItem(SOUND_KEY) !== 'off';
-  } catch {
-    return true;
-  }
-}
-
 function readUnlocked(): string[] {
   try {
     return parseUnlockedMelodies(localStorage.getItem(MELODY_UNLOCKED_KEY));
@@ -90,7 +81,7 @@ export function CompletionHeatmap({
   onClearMelodyHint,
 }: Props) {
   const [pickedDate, setPickedDate] = useState<string | null>(null);
-  const [soundOn, setSoundOn] = useState(readSoundOn);
+  const [soundOn, setSoundOn] = useState(readHeatmapSound);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [unlocked, setUnlocked] = useState<string[]>(readUnlocked);
   const [customMelodies] = useState<MelodySong[]>(() => readCustomMelodies());
@@ -218,11 +209,7 @@ export function CompletionHeatmap({
       dragRef.current = null;
       setActiveIndex(null);
     }
-    try {
-      localStorage.setItem(SOUND_KEY, next ? 'on' : 'off');
-    } catch {
-      /* 存不了就只在本次打开期间生效 */
-    }
+    writeHeatmapSound(next);
   }
 
   function rewindMelody() {

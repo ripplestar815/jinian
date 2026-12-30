@@ -108,7 +108,8 @@ export function AnniversarySheet({
     [viewing, initial, today],
   );
 
-  useDialogFocus(sheetRef, viewing ? editButtonRef : titleRef);
+  // 详情页聚焦编辑按钮；新建与编辑都不自动聚焦输入框，等用户点击后再拉起键盘
+  useDialogFocus(sheetRef, viewing ? editButtonRef : undefined);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

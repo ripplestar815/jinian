@@ -46,7 +46,7 @@ import {
 import { setNativeKeepScreenOn } from '../lib/platform/native';
 import { heatmapCellsInOrder, heatmapGridOf, streakOf } from '../lib/stats';
 import { playFocusChime, unlockAudio } from '../lib/tone';
-import { WHACK_SOUND_KEY, readWhackSettings } from '../lib/whack';
+import { readWhackSettings, readWhackSound, writeWhackSound } from '../lib/whack';
 import type { WhackSettings } from '../lib/whack';
 import { PauseIcon } from './Icons';
 import { QuoteBlock } from './QuoteBlock';
@@ -69,14 +69,6 @@ const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
 const IMMERSIVE_FRAME_PATH =
   'M 28 7.6 L 47.9 8.1 L 48.4 28 L 47.8 47.9 L 28.1 48.3 L 8.1 47.8 L 7.6 28 L 8.2 8.1 Z';
 
-function readWhackSoundOn(): boolean {
-  try {
-    return localStorage.getItem(WHACK_SOUND_KEY) !== 'off';
-  } catch {
-    return true;
-  }
-}
-
 /** 专注页：手绘台历式计时，开始后进入只剩壁纸与淡计时/暂停键的沉浸模式 */
 export function FocusView({ active, today, startSignal = 0, whackStartSignal = 0 }: Props) {
   const [durations, setDurations] = useState<FocusDurations>(() => readFocusDurations());
@@ -90,7 +82,7 @@ export function FocusView({ active, today, startSignal = 0, whackStartSignal = 0
   const [pickedDate, setPickedDate] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const [immersive, setImmersive] = useState(false);
-  const [whackSoundOn, setWhackSoundOn] = useState(readWhackSoundOn);
+  const [whackSoundOn, setWhackSoundOn] = useState(readWhackSound);
   const [whackSettings, setWhackSettings] = useState<WhackSettings>(readWhackSettings);
   const endAtRef = useRef<number | null>(null);
   const skipGridClickRef = useRef(false);
@@ -367,11 +359,7 @@ export function FocusView({ active, today, startSignal = 0, whackStartSignal = 0
     const next = !whackSoundOn;
     setWhackSoundOn(next);
     if (next) unlockAudio();
-    try {
-      localStorage.setItem(WHACK_SOUND_KEY, next ? 'on' : 'off');
-    } catch {
-      /* 存不了就只在本次打开期间生效 */
-    }
+    writeWhackSound(next);
   }
 
   /** 游戏格和番茄诱饵在按下瞬间就响应，不等抬手后的 click，减少音画延迟 */

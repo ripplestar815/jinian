@@ -46,6 +46,8 @@ interface PlanItem {
   until: PlanDate | null;
   /** true：纪念日提醒，点通知打开纪念日详情而不是日程 */
   anniversary: boolean;
+  /** true：备份提醒，点通知打开设置页的备份区域 */
+  backup?: boolean;
 }
 
 export interface ReminderSyncResult {
@@ -280,6 +282,7 @@ export class ReminderBridge {
       '看到这条说明到点提醒已经通了。',
       '',
       Date.now() + 60 * 1000,
+      false,
       false
     );
   }
@@ -315,7 +318,8 @@ export class ReminderBridge {
         item.content,
         item.scheduleId,
         at,
-        item.anniversary === true
+        item.anniversary === true,
+        item.backup === true
       );
       if (ok) {
         count += 1;
@@ -336,7 +340,8 @@ export class ReminderBridge {
     content: string,
     targetId: string,
     at: number,
-    anniversary: boolean
+    anniversary: boolean,
+    openSettings: boolean
   ): Promise<boolean> {
     try {
       const normal: notificationManager.NotificationBasicContent = {
@@ -359,7 +364,11 @@ export class ReminderBridge {
         // 到点自动清掉，不留在通知栏里堆积
         tapDismissed: true
       };
-      const agent: object | undefined = await ReminderBridge.wantAgentOf(targetId, anniversary);
+      const agent: object | undefined = await ReminderBridge.wantAgentOf(
+        targetId,
+        anniversary,
+        openSettings
+      );
       if (agent !== undefined) {
         request.wantAgent = agent;
       }
@@ -458,11 +467,14 @@ export class ReminderBridge {
    */
   private static async wantAgentOf(
     targetId: string,
-    anniversary: boolean
+    anniversary: boolean,
+    openSettings: boolean
   ): Promise<object | undefined> {
     try {
       const params: Record<string, Object> = {};
-      if (targetId.length > 0) {
+      if (openSettings) {
+        params['qdOpenSettings'] = '1';
+      } else if (targetId.length > 0) {
         if (anniversary) {
           params['qdOpenAnniversary'] = targetId;
         } else {
@@ -500,7 +512,9 @@ export class ReminderBridge {
     const date: PlanDate = { year: item.year, month: item.month, day: item.day };
     const isAnniversary: boolean = item.anniversary === true;
     const clickParams: Record<string, Object> = {};
-    if (isAnniversary) {
+    if (item.backup === true) {
+      clickParams['qdOpenSettings'] = '1';
+    } else if (isAnniversary) {
       clickParams['qdOpenAnniversary'] = item.scheduleId;
     } else {
       clickParams['qdScheduleId'] = item.scheduleId;
