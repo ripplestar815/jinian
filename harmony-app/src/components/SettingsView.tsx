@@ -694,13 +694,12 @@ export function SettingsView({
                         <TimePicker value={notifyTime} onChange={onChangeNotifyTime} />
                       </div>
                       <p className="settings-hint">
-                        只影响新建日程；已有日程仍用各自保存的提醒时间，可在编辑时单独修改。
-                        备份提醒也在当天这个时间发出。
+                        只影响新建日程和备份提醒；已有日程保留各自时间。
                       </p>
                     </>
                   ) : (
                     <p className="settings-hint">
-                      已关闭：包括备份提醒在内的所有系统提醒都不再弹出，新建日程也不会默认开启提醒。
+                      所有系统提醒已关闭，新建日程也不会默认开启提醒。
                     </p>
                   )}
                   <div className="settings-row">
@@ -720,9 +719,9 @@ export function SettingsView({
                   plannedReminders !== null &&
                   reminders.confirmed < plannedReminders ? (
                     <p className="settings-hint">
-                      本次计划 {plannedReminders} 条，系统已确认 {reminders.confirmed} 条，未确认的提醒不会生效。
+                      本次计划 {plannedReminders} 条，已确认 {reminders.confirmed} 条，未确认的不会生效。
                       {reminders.agentBlocked
-                        ? '系统定时通知只覆盖未来 24 小时，更远的提醒会在下次打开 App 后补排；长期不打开应用可能漏提醒。'
+                        ? '系统定时通知仅覆盖未来 24 小时，更远的会在下次打开时补排。'
                         : '请检查通知权限或系统提醒名额。'}
                     </p>
                   ) : null}
@@ -771,8 +770,7 @@ export function SettingsView({
                   ) : null}
                   {reminders?.agentBlocked ? (
                     <p className="settings-hint">
-                      「后台代理提醒」尚未开通，现用<strong>系统定时通知</strong>：只覆盖未来 24 小时，App 不在也能弹；
-                      更远的提醒会在下次打开 App 后重新排入，长期不打开应用可能覆盖不全。
+                      后台代理提醒未开通，现用<strong>系统定时通知</strong>：仅覆盖未来 24 小时，打开 App 时会自动补排。
                     </p>
                   ) : null}
                   {reminders?.error && !reminders.agentBlocked ? (
@@ -781,7 +779,7 @@ export function SettingsView({
                     </p>
                   ) : null}
                   {reminderOk ? <p className="settings-hint">{reminderOk}</p> : null}
-                  <p className="settings-hint">改完日程、跨日后或回到前台会自动重排。</p>
+                  <p className="settings-hint">日程变动、跨日或回到前台时自动重排。</p>
                 </>
               ) : (
                 <p className="settings-hint">
@@ -827,8 +825,8 @@ export function SettingsView({
               {backupReminder.overdue && hasBackupData ? (
                 <p className="settings-hint backup-nudge" role="status">
                   {backupReminder.neverExported
-                    ? '还没有导出过备份。数据只存在这台手机上，花一分钟导出一份会更安心。'
-                    : `距上次完整导出已经 ${backupReminder.daysSince} 天，花一分钟再导出一份吧，换机或卸载也不怕丢。`}
+                    ? '还没有备份，数据只在本机，建议导出一份。'
+                    : `距上次完整导出已 ${backupReminder.daysSince} 天，建议再备份一次。`}
                 </p>
               ) : null}
               <div className="settings-actions">
@@ -857,9 +855,8 @@ export function SettingsView({
                 </p>
               ) : null}
               <p className="settings-hint">
-                备份包含日程、纪念日、随感、随感照片摆位、记录（含记录里的照片）、自定义贴纸和贴纸摆放，以及主题、背景图、专注记录、乐谱、打地鼠、小猫和提醒偏好。
-                按年份分成多个文件，恢复时一次勾选全部。超过 30 天没完整导出时，这里会提醒你
-                {reminderNative ? '；开启通知后，当天还会收到一条系统提醒' : ''}。
+                备份包含全部数据、照片、贴纸和偏好设置；按年份分文件，恢复时一次勾选全部。超过 30 天未导出会提醒
+                {reminderNative ? '；开启通知后还会收到系统提醒' : ''}。
               </p>
             </div>
           </section>
@@ -906,7 +903,7 @@ export function SettingsView({
                 </div>
               ) : null}
               <p className="settings-hint">
-                数据只在本机，换机前先导出备份。
+                数据只在本机，换机前请先导出备份。
               </p>
               {debugMode ? (
                 <p className="settings-hint">调试入口已开启（重新打开应用后隐藏）。</p>
@@ -943,7 +940,7 @@ export function SettingsView({
                 ))}
               </div>
               <p className="settings-hint">
-                手动选过后不再跟随系统。
+                手动选择后不再跟随系统。
               </p>
               <div className="settings-row">
                 <span>小猫专注挂件</span>
@@ -1033,7 +1030,7 @@ export function SettingsView({
                 <>
                   {dynamicOn ? (
                     <p className="settings-hint">
-                      动态照片正在使用，会覆盖这里的图片；可在「动态照片」里移除。
+                      正在使用动态照片，会覆盖静态背景。
                     </p>
                   ) : null}
                   {dualWallpaper ? (
@@ -1131,10 +1128,10 @@ export function SettingsView({
                               恢复默认
                             </button>
                           </div>
-                          <p className="settings-hint">横屏、竖屏各一张，随备份导出与恢复。</p>
+                          <p className="settings-hint">横竖屏可各设一张，随备份保存。</p>
                         </>
                       ) : (
-                        <p className="settings-hint">不选就是默认点阵纸；两个方向可以各选一张。</p>
+                        <p className="settings-hint">不选时使用默认点阵纸。</p>
                       )}
                     </>
                   ) : image ? (
@@ -1179,7 +1176,7 @@ export function SettingsView({
                           onChange={setVeil}
                         />
                       </div>
-                      <p className="settings-hint">图片随备份导出与恢复；不选图时使用默认点阵纸。</p>
+                      <p className="settings-hint">图片随备份保存；不选时使用默认点阵纸。</p>
                     </>
                   ) : (
                     <>
@@ -1191,7 +1188,7 @@ export function SettingsView({
                         <MomentsIcon className="photo-pick-icon" />
                         <span>从相册选择背景图</span>
                       </button>
-                      <p className="settings-hint">不选就是默认点阵纸。</p>
+                      <p className="settings-hint">不选时使用默认点阵纸。</p>
                     </>
                   )}
                   <input
@@ -1211,7 +1208,7 @@ export function SettingsView({
               ) : (
                 <>
                   <p className="settings-hint">
-                    选一张动态照片，取其中的短视频静音循环；默认不虚化，耗电会比静态背景高。
+                    取动态照片中的视频静音循环，默认不虚化，耗电略高。
                   </p>
                   {dualWallpaper ? (
                     <div className="bg-slots">
@@ -1334,7 +1331,7 @@ export function SettingsView({
                         />
                       </div>
                       <p className="settings-hint">
-                        动态照片开启期间，会覆盖静态背景；虚化越高越费电，默认不虚化。
+                        会覆盖静态背景；虚化越高越耗电。
                       </p>
                     </>
                   ) : null}
@@ -1356,7 +1353,7 @@ export function SettingsView({
               </div>
               <div className="settings-block">
                 <p className="settings-hint">
-                  添加「今日待办」桌面卡片后，会只读展示今天的待办；小号卡片显示前两条，宽卡显示前四条。点击卡片进入今天页。
+                  桌面卡片只读显示今日待办：小卡前 2 条，宽卡前 4 条，点击进入今天页。
                 </p>
               </div>
               <div className="settings-block">
@@ -1389,9 +1386,9 @@ export function SettingsView({
                 <p className="settings-hint">
                   {anniversaryCards.length > 0
                     ? anniversaryItems.length > 0
-                      ? '每张纪念日卡片可以单独指定显示哪一条，换绑后桌面立即更新；点击卡片直接打开对应纪念日。'
-                      : '还没有纪念日，先在「纪念」页新建一条，卡片会自动显示第一条并可以在这里换绑。'
-                    : '在桌面添加「纪念日」卡片后，可在这里为每张卡片指定显示哪一条纪念日。'}
+                      ? '每张卡片可单独绑定纪念日，点击直达详情。'
+                      : '还没有纪念日，先在「纪念」页新建一条。'
+                    : '添加桌面「纪念日」卡片后可在这里绑定。'}
                 </p>
               </div>
             </section>
@@ -1531,14 +1528,14 @@ export function SettingsView({
                     </button>
                   </div>
                   <p className="settings-hint">
-                    点音符试听，「换行」记下一行（最多 {RECORDER_MAX_LINES} 行），只存本机。
+                    点音符试听，「换行」分段（最多 {RECORDER_MAX_LINES} 行），仅存本机。
                   </p>
                 </div>
               ) : null}
               {melodyOpen ? (
                 customMelodies.length === 0 && unlockedSongs.length === 0 ? (
                   <p className="settings-hint">
-                    还没有乐谱：可「记一段」自建，或在概览敲对小乐谱解锁。
+                    还没有乐谱，可「记一段」或去概览解锁。
                   </p>
                 ) : (
                   <div className="melody-collection" role="list" aria-label="乐谱集">
@@ -1598,7 +1595,7 @@ export function SettingsView({
                 )
               ) : (
                 <p className="settings-hint">
-                  点开查看乐谱，点曲目即可跳到概览演奏。
+                  点曲目可去概览演奏。
                 </p>
               )}
             </div>
@@ -1639,7 +1636,7 @@ export function SettingsView({
                 ))}
               </div>
               <p className="settings-hint">
-                专注页方格偶尔会冒出番茄，点它直接开玩。
+                专注方格偶现番茄，点它直接开玩。
               </p>
             </div>
           </section>

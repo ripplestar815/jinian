@@ -17,7 +17,6 @@ import type { PhotoLayoutEntry } from '../lib/photo-layout';
 import { loadPhotoLayouts, savePhotoLayouts } from '../lib/photo-layout-store';
 import {
   PHOTO_CARD_HOLD_MS,
-  PHOTO_HANDLE_HOLD_MS,
   baseCenterFromRect,
   clampPhotoOffset,
   decidePhotoPress,
@@ -49,7 +48,6 @@ interface PhotoPressSession {
   tileId: string;
   pointerId: number;
   pointerType: string;
-  onHandle: boolean;
   pinX: number;
   tilt: number;
   captureEl: HTMLElement;
@@ -520,7 +518,6 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
     tileId: string,
     pinX: number,
     tilt: number,
-    onHandle: boolean,
   ) {
     if (decorating || (event.pointerType === 'mouse' && event.button !== 0) || photoPressRef.current) return;
     const tileEl = event.currentTarget.closest<HTMLElement>('.moment-tile') ?? (event.currentTarget as HTMLElement);
@@ -531,9 +528,8 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
     suppressClickUntilRef.current = 0;
 
     const scroller = (pageRef.current?.closest('.main') as HTMLElement | null) ?? null;
-    const captureEl = onHandle ? (event.currentTarget as HTMLElement) : tileEl;
     try {
-      captureEl.setPointerCapture(event.pointerId);
+      tileEl.setPointerCapture(event.pointerId);
     } catch {
       // 有 window 级监听兜底，不支持捕获时也能完整跟手
     }
@@ -542,10 +538,9 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
       tileId,
       pointerId: event.pointerId,
       pointerType: event.pointerType,
-      onHandle,
       pinX,
       tilt,
-      captureEl,
+      captureEl: tileEl,
       tileEl,
       wallEl,
       scroller,
@@ -589,7 +584,6 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
           elapsedMs: performance.now() - session.startedAt,
           distancePx: Math.hypot(ev.clientX - session.downX, ev.clientY - session.downY),
           pointerType: session.pointerType,
-          onHandle: session.onHandle,
         });
         if (decision === 'cancel') {
           suppressClickUntilRef.current = performance.now() + 350;
@@ -638,11 +632,10 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
 
     // 触屏需要长按计时器；鼠标/触控笔直接按位移阈值即拖
     if (event.pointerType === 'touch') {
-      const holdMs = onHandle ? PHOTO_HANDLE_HOLD_MS : PHOTO_CARD_HOLD_MS;
       session.timer = window.setTimeout(() => {
         if (session.ended || session.activated || photoPressRef.current !== session) return;
         activatePhotoDrag(session);
-      }, holdMs);
+      }, PHOTO_CARD_HOLD_MS);
     }
     const cleanup = () => {
       session.ended = true;
@@ -731,8 +724,8 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
             transform: photoTransformString(offset.x, offset.y, tilt),
           } as CSSProperties
         }
-        aria-label={`${note || (isNote ? '随感文字' : '随感照片')}，${date}，拖图钉或长按卡片移动`}
-        onPointerDown={(event) => beginPhotoPress(event, tile.id, pinX, tilt, false)}
+        aria-label={`${note || (isNote ? '随感文字' : '随感照片')}，${date}，长按卡片移动`}
+        onPointerDown={(event) => beginPhotoPress(event, tile.id, pinX, tilt)}
         onContextMenu={(event) => {
           if (photoPressRef.current?.tileId === tile.id) event.preventDefault();
         }}
@@ -745,12 +738,7 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
           onOpen(moment);
         }}
       >
-        <span
-          className="moment-pin"
-          data-pin-handle="true"
-          aria-hidden="true"
-          onPointerDown={(event) => beginPhotoPress(event, tile.id, pinX, tilt, true)}
-        >
+        <span className="moment-pin" aria-hidden="true">
           <span className="moment-pin-dot" />
         </span>
         {isNote ? (
@@ -878,7 +866,7 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
         </div>
         <h1 className="head-title">随感</h1>
         <div className="head-sub">相册里的碎片，和当时想说的话</div>
-        <div className="moments-gesture-hint">拖图钉或长按照片挪动 · 长按空白处贴纸</div>
+        <div className="moments-gesture-hint">长按照片挪动 · 长按空白处贴纸</div>
         <div className="head-rule" />
       </header>
 

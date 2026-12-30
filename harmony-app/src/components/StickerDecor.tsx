@@ -806,12 +806,6 @@ export function StickerDecor({
     setSelectedId(null);
   }, [applyPlaced, finishGesture, selectedId]);
 
-  const bringSelectedToFront = useCallback(() => {
-    if (!selectedId) return;
-    const maxZ = placedRef.current.reduce((max, item) => Math.max(max, item.z), 0);
-    updateSelected({ z: maxZ + 1 });
-  }, [selectedId, updateSelected]);
-
   const selectedItem = selectedId
     ? placed.find((item) => item.id === selectedId) ?? null
     : null;
@@ -906,14 +900,6 @@ export function StickerDecor({
                   }
                 >
                   ↻
-                </button>
-                <button
-                  type="button"
-                  className="sticker-tool-btn"
-                  aria-label="置顶贴纸"
-                  onClick={bringSelectedToFront}
-                >
-                  置顶
                 </button>
                 <button
                   type="button"

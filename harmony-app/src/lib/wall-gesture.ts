@@ -15,13 +15,8 @@ export interface RectBox {
 
 /* ---------- 照片按压判定阈值 ---------- */
 
-/** 触屏按图钉手柄：静止 180ms 进入拿起状态（或移动超过阈值立即进入） */
-export const PHOTO_HANDLE_HOLD_MS = 180;
 /** 触屏按卡片本体：长按 260ms 进入拿起状态，平时滑屏滚动不受影响 */
 export const PHOTO_CARD_HOLD_MS = 260;
-/** 按在图钉手柄上：移动超过 5px 立即开拖，无需等长按 */
-export const PHOTO_HANDLE_TOUCH_SLOP_PX = 5;
-export const PHOTO_HANDLE_POINTER_SLOP_PX = 3;
 /** 触屏长按照片本体的静止容差：14px 内的手指微抖不取消 */
 export const PHOTO_CARD_TOUCH_SLOP_PX = 14;
 /** 鼠标 / 触控笔按住卡片本体：移动超过 6px 直接拖 */
@@ -37,24 +32,16 @@ export interface PhotoPressInput {
   elapsedMs: number;
   distancePx: number;
   pointerType: string;
-  onHandle: boolean;
 }
 
 /**
  * 照片按压决策：
- * - 图钉手柄：触屏移动超过 5px 立即拖（不必长按），或静止 180ms 激活；
- * - 卡片本体：触屏长按 260ms 激活，但前 14px 内移动容忍手抖；超过 14px 视为滑屏滚动取消；
- * - 鼠标 / 触控笔：卡片本体移动超过 6px 立即拖，不做无谓长按等待。
+ * - 触屏：长按 260ms 激活，但前 14px 内移动容忍手抖；超过 14px 视为滑屏滚动取消；
+ * - 鼠标 / 触控笔：移动超过 6px 立即拖，不做无谓长按等待。
  */
 export function decidePhotoPress(input: PhotoPressInput): PhotoPressDecision {
-  const { elapsedMs, distancePx, pointerType, onHandle } = input;
+  const { elapsedMs, distancePx, pointerType } = input;
   const isTouch = pointerType === 'touch';
-  if (onHandle) {
-    if (distancePx > (isTouch ? PHOTO_HANDLE_TOUCH_SLOP_PX : PHOTO_HANDLE_POINTER_SLOP_PX)) {
-      return 'activate';
-    }
-    return elapsedMs >= PHOTO_HANDLE_HOLD_MS ? 'activate' : 'wait';
-  }
   if (isTouch) {
     if (distancePx > PHOTO_CARD_TOUCH_SLOP_PX) return 'cancel';
     return elapsedMs >= PHOTO_CARD_HOLD_MS ? 'activate' : 'wait';

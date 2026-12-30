@@ -67,10 +67,10 @@ const MAX_ZOOM = 4;
 const UNDO_LIMIT = 12;
 
 const TOOL_HINTS: Record<MakerTool, string> = {
-  pan: '默认工具：单指拖动画面，双指捏合放大 / 缩小查看细节；要抠图时再切到套索、魔棒或橡皮擦，落点会按当前缩放精准计算。',
-  lasso: '沿着人像 / 风景轮廓慢慢画一圈并松手，圈内会变成贴纸；需要放大细节时切回「拖动画布」双指捏合，画错了点「撤回上一步」。',
-  wand: '点一下要抠掉的背景，相连的相近颜色会一起消失；容差越大去掉得越多。放大细节请切回「拖动画布」双指捏合。',
-  erase: '在预览上涂抹，擦掉不要的边缘；擦多了可以点「撤回上一步」。',
+  pan: '单指拖动画布，双指捏合缩放。要抠图时切到套索、魔棒或橡皮擦。',
+  lasso: '沿轮廓画一圈并松手，圈内保留；要放大细节请切回「拖动画布」。',
+  wand: '点背景去掉相近颜色，容差越大去掉得越多。',
+  erase: '在预览上涂抹擦除边缘，擦多了可撤回。',
 };
 
 function clamp(value: number, min: number, max: number): number {
@@ -912,9 +912,7 @@ export function StickerMaker({ editing, initialFile = null, saveLabel, onClose, 
                 <span>{busy ? '正在读取照片…' : '从相册选一张照片'}</span>
               </button>
               <p className="settings-hint">
-                把照片里的人像或风景抠成透明底贴纸：默认是「拖动画布」，双指捏合可放大 / 缩小，
-                单指拖动查看细节；要抠图时再切到套索或魔棒，画错了随时撤回上一步。
-                照片只在本机处理，不会上传。
+                把照片抠成透明贴纸：默认拖动画布、双指缩放，也可切套索或魔棒抠图，画错可撤回。仅本机处理，不上传。
               </p>
             </div>
           ) : (

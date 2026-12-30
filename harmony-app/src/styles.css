@@ -463,7 +463,7 @@ html[data-dynamic-bg='on'] .app::after {
   font: inherit;
   text-align: left;
   cursor: pointer;
-  touch-action: manipulation;
+  touch-action: pan-y;
 }
 
 .row-open.with-date {
@@ -483,7 +483,7 @@ html[data-dynamic-bg='on'] .app::after {
   background: none;
   color: var(--ink);
   cursor: pointer;
-  touch-action: manipulation;
+  touch-action: pan-y;
 }
 
 .row-check-box {
@@ -1451,7 +1451,7 @@ details.reminder > summary::-webkit-details-marker {
 .nav-new:active,
 .btn-primary:active,
 .btn-ghost:active {
-  transform: translate(1px, 2px);
+  transform: translate(1px, 2px) scale(0.97);
 }
 
 .moment-card:active {
@@ -1766,7 +1766,7 @@ details.reminder > summary::-webkit-details-marker {
   -webkit-user-drag: none;
 }
 
-/* 外层是 44×44 的透明触控热区，内层 .moment-pin-dot 保持原图钉视觉尺寸与位置 */
+/* 外层是 44×44 的透明热区，内层 .moment-pin-dot 保持原图钉视觉尺寸与位置；图钉仅作装饰不参与拖动 */
 .moment-pin {
   position: absolute;
   z-index: 4;
@@ -1781,9 +1781,7 @@ details.reminder > summary::-webkit-details-marker {
   align-items: center;
   justify-content: center;
   background: none;
-  pointer-events: auto;
-  cursor: grab;
-  touch-action: none;
+  pointer-events: none;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
@@ -1801,10 +1799,6 @@ details.reminder > summary::-webkit-details-marker {
   filter: url(#rough-sm);
   pointer-events: none;
   transition: transform 140ms var(--ease-out);
-}
-
-.moment-tile.is-dragging .moment-pin {
-  cursor: grabbing;
 }
 
 .moment-tile.is-dragging .moment-pin-dot {
@@ -7456,6 +7450,17 @@ html[data-focus-immersive='on'] .focus-slot:not(.is-stashed) {
 .sticker-tray .chip-compact {
   min-height: 34px;
   height: 34px;
+  box-shadow: var(--shadow-pop);
+  transition: background-color var(--dur-fast) linear,
+    transform var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) linear;
+}
+
+.sticker-tray .chip-compact:active {
+  background: var(--marker-yellow);
+  box-shadow: none;
+  transform: translate(1px, 2px) scale(0.94);
+  filter: url(#rough-sm) brightness(0.94);
 }
 
 .sticker-tray-tabs {
@@ -7501,10 +7506,12 @@ html[data-focus-immersive='on'] .focus-slot:not(.is-stashed) {
   color: var(--ink-soft);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--dur-fast) linear, transform var(--dur-fast) var(--ease-out);
 }
 
 .sticker-tray-item:active {
   background: var(--marker-yellow);
+  transform: translateY(1px) scale(0.96);
 }
 
 .sticker-tray-item-name {
@@ -7566,6 +7573,13 @@ html[data-focus-immersive='on'] .focus-slot:not(.is-stashed) {
   font-family: var(--font-hand);
   font-size: 12.5px;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform var(--dur-fast) var(--ease-out), filter var(--dur-fast) linear;
+}
+
+.sticker-tool-btn:active {
+  transform: translate(1px, 2px) scale(0.93);
+  filter: brightness(0.88);
 }
 
 .sticker-tool-btn.is-danger {
@@ -7591,13 +7605,31 @@ html[data-focus-immersive='on'] .focus-slot:not(.is-stashed) {
 }
 
 .sticker-manage-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 5px;
   padding: 8px;
-  border: 1.5px solid var(--rule);
-  border-radius: var(--r-ctl);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+/* 和列表卡片同一套手绘框：伪元素负责抖边，卡片内容保持清晰 */
+.sticker-manage-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
   background: var(--paper);
+  border: var(--stroke) solid var(--ink);
+  border-radius: var(--r-ctl);
+  box-shadow: var(--shadow-card);
+  filter: url(#rough);
+  pointer-events: none;
+}
+
+.sticker-manage-card > * {
+  position: relative;
 }
 
 .sticker-manage-preview {
@@ -7634,6 +7666,13 @@ html[data-focus-immersive='on'] .focus-slot:not(.is-stashed) {
   text-decoration: underline;
   text-underline-offset: 2px;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform var(--dur-fast) var(--ease-out), opacity var(--dur-fast) linear;
+}
+
+.sticker-manage-link:active {
+  transform: translateY(1px);
+  opacity: 0.55;
 }
 
 .sticker-manage-link.is-delete {
@@ -7703,6 +7742,31 @@ html[data-focus-immersive='on'] .focus-slot:not(.is-stashed) {
 
 .sheet.sticker-maker {
   max-width: 640px;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  overflow: visible;
+  isolation: isolate;
+}
+
+/* 弹层外框也用手绘抖边，内容区仍保持清晰 */
+.sheet.sticker-maker::before {
+  content: '';
+  position: absolute;
+  inset: calc(-1 * var(--stroke)) calc(-1 * var(--stroke)) 0;
+  z-index: -1;
+  background: var(--paper-card);
+  border: var(--stroke) solid var(--ink);
+  border-bottom: 0;
+  border-radius: var(--r-frame) var(--r-frame) 0 0;
+  box-shadow: var(--shadow-card);
+  filter: url(#rough);
+  pointer-events: none;
+}
+
+.sheet.sticker-maker .sheet-head,
+.sheet.sticker-maker .save-bar {
+  background: transparent;
 }
 
 .sticker-maker-body {
@@ -7906,6 +7970,7 @@ html[data-layout='expanded'] .sticker-maker-stage {
 
 .settings-tab:active {
   background: rgba(92, 104, 128, 0.07);
+  transform: translateY(1px);
 }
 
 .settings-tab:focus-visible {
@@ -7996,6 +8061,12 @@ html[data-layout='expanded'] .sticker-maker-stage {
   cursor: pointer;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
+  transition: transform var(--dur-fast) var(--ease-out), filter var(--dur-fast) linear;
+}
+
+.sticker-tray-make-btn:active {
+  transform: translate(1px, 2px) scale(0.96);
+  filter: url(#rough-sm) brightness(0.92);
 }
 
 .sticker-tray-empty-card .sticker-tray-empty {
@@ -8013,14 +8084,6 @@ html[data-layout='expanded'] .sticker-maker-stage {
 }
 
 .sticker-tray-add-plus {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 40px;
-  height: 40px;
-  border: 1.5px solid var(--ink);
-  border-radius: 50%;
-  background: var(--marker-yellow);
   color: var(--ink);
   font-size: 22px;
   line-height: 1;

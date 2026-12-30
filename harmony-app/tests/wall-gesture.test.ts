@@ -2,7 +2,6 @@
 import {
   PHOTO_CARD_HOLD_MS,
   PHOTO_CARD_TOUCH_SLOP_PX,
-  PHOTO_HANDLE_HOLD_MS,
   baseCenterFromRect,
   clampPhotoOffset,
   clampStickerCenter,
@@ -40,41 +39,31 @@ function near(name: string, actual: number, expected: number, tolerance = 1e-6) 
   }
 }
 
-// ---- 1. 按压判定：图钉即按即拖、卡片长按容忍手抖、鼠标/笔移动即拖 ----
+// ---- 1. 按压判定：卡片长按容忍手抖、鼠标/笔移动即拖 ----
 {
   check(
-    '触屏图钉手柄移动 6px 无需长按直接激活',
-    decidePhotoPress({ elapsedMs: 40, distancePx: 6, pointerType: 'touch', onHandle: true }),
-    'activate',
-  );
-  check(
-    '触屏图钉手柄按满 180ms 静止也激活',
-    decidePhotoPress({ elapsedMs: PHOTO_HANDLE_HOLD_MS, distancePx: 2, pointerType: 'touch', onHandle: true }),
-    'activate',
-  );
-  check(
     '触屏卡片 12px 微抖且在长按时间内继续等待（旧 8px 阈值会误取消）',
-    decidePhotoPress({ elapsedMs: 150, distancePx: 12, pointerType: 'touch', onHandle: false }),
+    decidePhotoPress({ elapsedMs: 150, distancePx: 12, pointerType: 'touch' }),
     'wait',
   );
   check(
     '触屏卡片 12px 微抖后按满 260ms 激活',
-    decidePhotoPress({ elapsedMs: PHOTO_CARD_HOLD_MS, distancePx: PHOTO_CARD_TOUCH_SLOP_PX - 1, pointerType: 'touch', onHandle: false }),
+    decidePhotoPress({ elapsedMs: PHOTO_CARD_HOLD_MS, distancePx: PHOTO_CARD_TOUCH_SLOP_PX - 1, pointerType: 'touch' }),
     'activate',
   );
   check(
     '触屏卡片未到长按就移动 20px 判定为滑屏取消（不抢滚动）',
-    decidePhotoPress({ elapsedMs: 120, distancePx: 20, pointerType: 'touch', onHandle: false }),
+    decidePhotoPress({ elapsedMs: 120, distancePx: 20, pointerType: 'touch' }),
     'cancel',
   );
   check(
     '鼠标在卡片本体移动 8px 立即拖动',
-    decidePhotoPress({ elapsedMs: 30, distancePx: 8, pointerType: 'mouse', onHandle: false }),
+    decidePhotoPress({ elapsedMs: 30, distancePx: 8, pointerType: 'mouse' }),
     'activate',
   );
   check(
     '触控笔在卡片本体移动 8px 立即拖动',
-    decidePhotoPress({ elapsedMs: 30, distancePx: 8, pointerType: 'pen', onHandle: false }),
+    decidePhotoPress({ elapsedMs: 30, distancePx: 8, pointerType: 'pen' }),
     'activate',
   );
 }
