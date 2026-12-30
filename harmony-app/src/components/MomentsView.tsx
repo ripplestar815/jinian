@@ -1,6 +1,9 @@
 import { useState } from 'react';
+import type { CSSProperties } from 'react';
 import { formatMD, toISO } from '../lib/date';
 import { coverPhoto, momentPhotos } from '../lib/moments';
+import { planMomentWall } from '../lib/moment-wall';
+import type { MomentWallTile } from '../lib/moment-wall';
 import { MomentsIcon } from './Icons';
 import { ThemeToggle } from './ThemeToggle';
 import type { Moment } from '../types';
@@ -30,6 +33,56 @@ export function MomentsView({ moments, loading, onOpen, onNew }: Props) {
   };
   const filtered = filtering ? moments.filter(matchMoment) : moments;
   const searchEmptyText = `没有找到包含「${query.trim()}」的随感`;
+  const blocks = planMomentWall(filtered);
+  const sparse = filtered.length <= 2;
+
+  const renderTile = (tile: MomentWallTile<Moment>) => {
+    const { moment, size, width, aspect, tilt, pin, pinX, drop, showCaption } = tile;
+    const date = formatMD(toISO(new Date(moment.createdAt)));
+    const note = moment.note.trim();
+    const photos = momentPhotos(moment);
+    const cover = coverPhoto(moment);
+    return (
+      <button
+        key={moment.id}
+        type="button"
+        className="moment-tile"
+        data-size={size}
+        data-aspect={aspect}
+        data-pin={pin}
+        style={
+          {
+            '--w': `${width}%`,
+            '--tilt': `${tilt}deg`,
+            '--pin-x': `${pinX}%`,
+            '--drop': `${drop}px`,
+          } as CSSProperties
+        }
+        aria-label={`${note || '随感照片'}，${date}${photos.length > 1 ? `，共 ${photos.length} 张` : ''}`}
+        onClick={() => onOpen(moment)}
+      >
+        <span className="moment-pin" aria-hidden="true" />
+        <span className="moment-tile-photo">
+          {cover ? (
+            <img src={cover} alt="" loading="lazy" decoding="async" />
+          ) : (
+            <MomentsIcon className="moment-photo-fallback" />
+          )}
+        </span>
+        {photos.length > 1 ? (
+          <span className="moment-tile-count" aria-hidden="true">
+            +{photos.length - 1}
+          </span>
+        ) : null}
+        {showCaption ? (
+          <span className="moment-tile-caption">
+            {note ? <span className="moment-tile-note">{note}</span> : null}
+            <span className="moment-tile-date">{date}</span>
+          </span>
+        ) : null}
+      </button>
+    );
+  };
 
   return (
     <>
@@ -87,36 +140,41 @@ export function MomentsView({ moments, loading, onOpen, onNew }: Props) {
           </button>
         </div>
       ) : (
-        <div className="moment-grid">
-          {filtered.map((moment) => {
-            const date = formatMD(toISO(new Date(moment.createdAt)));
-            const note = moment.note.trim();
-            const photos = momentPhotos(moment);
-            const cover = coverPhoto(moment);
+        <div className={`moment-wall${sparse ? ' is-sparse' : ''}`} data-count={filtered.length}>
+          {blocks.map((block, blockIndex) => {
+            if (block.kind === 'hero') {
+              const [hero, ...side] = block.tiles;
+              if (!hero) return null;
+              return (
+                <div
+                  key={`hero-${hero.moment.id}-${blockIndex}`}
+                  className="moment-block moment-block-hero"
+                  style={{ marginTop: `${block.marginTop}px`, gap: `${block.gap}px` }}
+                >
+                  {renderTile(hero)}
+                  {side.length > 0 ? (
+                    <div
+                      className="moment-hero-side"
+                      style={{
+                        width: `${side[0].width}%`,
+                        gap: `${block.sideGap}px`,
+                      }}
+                    >
+                      {side.map(renderTile)}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            }
             return (
-              <button
-                key={moment.id}
-                type="button"
-                className="moment-card"
-                aria-label={`${note || '随感照片'}，${date}${photos.length > 1 ? `，${photos.length} 张` : ''}`}
-                onClick={() => onOpen(moment)}
+              <div
+                key={`row-${block.tiles[0]?.moment.id ?? blockIndex}-${blockIndex}`}
+                className="moment-block moment-block-row"
+                data-align={block.align}
+                style={{ marginTop: `${block.marginTop}px`, gap: `${block.gap}px` }}
               >
-                <span className="moment-tape" aria-hidden="true" />
-                <span className="moment-photo">
-                  {cover ? (
-                    <img src={cover} alt="" loading="lazy" decoding="async" />
-                  ) : (
-                    <MomentsIcon className="moment-photo-fallback" />
-                  )}
-                </span>
-                {photos.length > 1 ? (
-                  <span className="moment-count" aria-hidden="true">
-                    +{photos.length - 1}
-                  </span>
-                ) : null}
-                <span className="moment-note">{note || '只留了几张照片'}</span>
-                <span className="moment-date">{date}</span>
-              </button>
+                {block.tiles.map(renderTile)}
+              </div>
             );
           })}
         </div>
