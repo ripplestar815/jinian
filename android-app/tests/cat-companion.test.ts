@@ -12,6 +12,7 @@ import {
   CAT_PARTY_MILESTONE,
   CAT_PET_STREAK_MS,
   CAT_POUT_AFTER_MS,
+  CAT_TIMER_IDLE_MS,
   CAT_REST_FORMS,
   CAT_STATES,
   accessoriesForFocusCount,
@@ -19,6 +20,7 @@ import {
   catAsk,
   catBox,
   catCheerEnd,
+  catCheerStart,
   catCloseQuestion,
   catCompanionSnapshot,
   catDaydream,
@@ -33,6 +35,8 @@ import {
   catGreeting,
   catGreetingEnd,
   catLeftForXRatio,
+  catMelodyEnd,
+  catMelodyStart,
   catPartyEnd,
   catPartyStart,
   catPetEnd,
@@ -40,6 +44,7 @@ import {
   catRestPause,
   catRestProgress,
   catRestStart,
+  catScheduleCheerEnd,
   catShy,
   catSleep,
   catTap,
@@ -93,6 +98,7 @@ import {
   readFocusHistory,
   recordFocusSession,
 } from '../src/lib/focus.ts';
+import { restoreCatCompanion } from '../src/lib/cat-companion.ts';
 
 let failed = 0;
 
@@ -1183,6 +1189,209 @@ check('恢复存储后写回后备状态', [
   readCatCompanion().enabled,
   readCatCompanion().focusCount,
 ], [true, 4]);
+
+// ---- 鸿蒙同步：演奏乐谱陪伴（melody 逻辑态 + music 形态） ----
+store.clear();
+catMelodyEnd();
+catWhackEnd();
+catFocusStop();
+check('初始不是演奏态', [catCompanionSnapshot().state, catCompanionSnapshot().form], ['peek-side', 'peek-side']);
+catMelodyStart();
+check('演奏乐谱切 melody 逻辑态并显示 music 形态', [catCompanionSnapshot().state, catCompanionSnapshot().form], ['melody', 'music']);
+const melodySeq = catCompanionSnapshot().sequence;
+catMelodyStart();
+check('重复开始演奏不重复触发', catCompanionSnapshot().sequence, melodySeq);
+catTap();
+check('演奏中摸头临时切 pet', catCompanionSnapshot().state, 'pet');
+catPetEnd();
+check('摸头结束回到演奏陪伴', [catCompanionSnapshot().state, catCompanionSnapshot().form], ['melody', 'music']);
+catArmTimer();
+catBox();
+catDaydream();
+catGreeting();
+catSleep(23, false);
+check('演奏中双击 / 纸箱 / 发呆 / 问候 / 打盹都不打断', [catCompanionSnapshot().state, catCompanionSnapshot().form], ['melody', 'music']);
+catDragStart();
+check('演奏中也能拎起拖动', catCompanionSnapshot().state, 'drag');
+catDragEnd();
+check('取消拖动回到演奏陪伴', [catCompanionSnapshot().state, catCompanionSnapshot().form], ['melody', 'music']);
+catMelodyEnd();
+check('演奏结束回停靠待机', catCompanionSnapshot().state, 'peek-side');
+catMelodyEnd();
+check('重复结束无副作用', catCompanionSnapshot().state, 'peek-side');
+// 与后台专注计时叠加：用户在概览演奏时优先显示听歌陪伴
+catFocusStart();
+catMelodyStart();
+check('专注计时中演奏优先显示听歌陪伴', [catCompanionSnapshot().state, catCompanionSnapshot().form], ['melody', 'music']);
+catFocusPause();
+check('演奏中暂停专注不打断演奏', catCompanionSnapshot().state, 'melody');
+catMelodyEnd();
+// 与鸿蒙一致：暂停后的计时牌不是底层活动，演奏结束回停靠待机（计时牌本身 10 秒也会自动收回）
+check('演奏结束回停靠待机', catCompanionSnapshot().state, 'peek-side');
+catFocusStart();
+catMelodyStart();
+catMelodyEnd();
+check('演奏结束回到专注表情', catCompanionSnapshot().state, 'focus');
+catFocusStop();
+// 拖动中开始演奏：只更新标志，松手再回到演奏陪伴
+catDragStart();
+catMelodyStart();
+check('拖动中开始演奏不切换被拎起的表情', catCompanionSnapshot().state, 'drag');
+catDrop('right', 1);
+check('松手回到演奏陪伴', [catCompanionSnapshot().state, catCompanionSnapshot().form], ['melody', 'music']);
+catMelodyEnd();
+check('收尾回停靠待机', catCompanionSnapshot().state, 'peek-side');
+
+// ---- 鸿蒙同步：完成日程 / 打卡后的短暂欢呼 ----
+check('完成日程开始欢呼成功', catCheerStart(), true);
+check('完成日程切 cheer 欢呼', [catCompanionSnapshot().state, catCompanionSnapshot().form], ['cheer', 'cheer']);
+check('欢呼期间算庆祝中', isCatCelebrating(), true);
+const cheerSeq = catCompanionSnapshot().sequence;
+check('已在欢呼中不重复触发', catCheerStart(), false);
+check('已在欢呼中序列号不变', catCompanionSnapshot().sequence, cheerSeq);
+catCheerEnd();
+check('欢呼到时回落停靠待机', catCompanionSnapshot().state, 'peek-side');
+catCheerEnd();
+check('不在欢呼时结束无副作用', catCompanionSnapshot().state, 'peek-side');
+catFocusStart();
+check('专注中拒绝插播欢呼', catCheerStart(), false);
+check('专注中不插播欢呼', catCompanionSnapshot().state, 'focus');
+catFocusStop();
+catRestStart();
+check('休息中拒绝插播欢呼', catCheerStart(), false);
+check('休息中不插播欢呼', [catCompanionSnapshot().state, catCompanionSnapshot().form], ['cheer', 'tea']);
+catRestPause();
+catMelodyStart();
+check('演奏中拒绝插播欢呼', catCheerStart(), false);
+check('演奏中不插播欢呼', catCompanionSnapshot().state, 'melody');
+catMelodyEnd();
+catCheerStart();
+catCheerEnd();
+catDragStart();
+check('拖动中拒绝插播欢呼', catCheerStart(), false);
+check('拖动中不插播欢呼', catCompanionSnapshot().state, 'drag');
+catDragEnd();
+// 日程欢呼时切到休息：换成热茶，欢呼定时器到点不会打断休息
+catCheerStart();
+catRestStart();
+check('欢呼中开始休息切到热茶', [catCompanionSnapshot().state, catCompanionSnapshot().form], ['cheer', 'tea']);
+catCheerEnd();
+check('欢呼定时器到点不打断休息', [catCompanionSnapshot().state, catCompanionSnapshot().form], ['cheer', 'tea']);
+catRestEnd();
+check('休息结束收起', catCompanionSnapshot().state, 'peek-side');
+
+// 休息形态（同为 cheer 态）不算庆祝：暂停 / 保留庆祝的停止都按普通休息回落
+catRestStart(0);
+check('休息热茶形态不算庆祝中', isCatCelebrating(), false);
+catFocusStop(true);
+check('休息中保留庆祝的停止仍收起休息形态', [catCompanionSnapshot().state, catCompanionSnapshot().form], ['peek-side', 'peek-side']);
+catRestStart(0);
+catRestProgress(20000);
+check('休息吃番茄形态不算庆祝中', isCatCelebrating(), false);
+catRestEnd();
+
+// ---- 鸿蒙同步：计时牌 10 秒无人开始自动收回（常量供组件定时） ----
+check('计时牌自动收回时长为 10 秒', CAT_TIMER_IDLE_MS, 10000);
+
+// ---- 开始休息不被刚完成的送花 / 派对庆祝打断，庆祝播完再回落到热茶 ----
+store.clear();
+catFocusStop();
+recordCatFocusComplete();
+check('完成专注先送花', [catCompanionSnapshot().state, catCompanionSnapshot().form], ['cheer', 'flower']);
+catRestStart(0);
+check('送花在路上时开始休息先保持送花', [catCompanionSnapshot().state, catCompanionSnapshot().form], ['cheer', 'flower']);
+catRestProgress(5000);
+check('送花期间休息轮换不切热茶', catCompanionSnapshot().form, 'flower');
+catCheerEnd();
+check('非里程碑庆祝到点回落到休息热茶', [catCompanionSnapshot().state, catCompanionSnapshot().form], ['cheer', 'tea']);
+catRestProgress(20000);
+check('随后按 20 秒轮换到吃番茄', catCompanionSnapshot().form, 'eat');
+catRestPause();
+check('暂停休息回停靠待机', catCompanionSnapshot().state, 'peek-side');
+recordCatFocusComplete();
+catPartyStart();
+catRestStart();
+check('派对在路上时开始休息保持派对', catCompanionSnapshot().state, 'party');
+catPartyEnd();
+check('派对结束回落到休息热茶', [catCompanionSnapshot().state, catCompanionSnapshot().form], ['cheer', 'tea']);
+catRestEnd();
+// 非休息场景保持原有语义：送花到点直接回停靠待机
+recordCatFocusComplete();
+catCheerEnd();
+check('没开始休息时送花到点回停靠待机', catCompanionSnapshot().state, 'peek-side');
+// 跳过休息（keepCelebration）：庆祝播完后回停靠待机而不是继续休息形态
+recordCatFocusComplete();
+catRestStart();
+catFocusStop(true);
+check('跳过休息时保留在途送花', [catCompanionSnapshot().state, catCompanionSnapshot().form], ['cheer', 'flower']);
+catCheerEnd();
+check('庆祝播完回停靠待机', catCompanionSnapshot().state, 'peek-side');
+
+// ---- 复核修正：休息暂停保留送花、日程欢呼收尾不误伤专注庆祝、演奏/游戏/拖动中开始休息 ----
+store.clear();
+catFocusStop();
+recordCatFocusComplete();
+catRestStart();
+catRestPause();
+check('送花期间开始休息再暂停不提前收掉送花', [catCompanionSnapshot().state, catCompanionSnapshot().form], ['cheer', 'flower']);
+catCheerEnd();
+check('随后庆祝到点回停靠待机', catCompanionSnapshot().state, 'peek-side');
+
+recordCatFocusComplete();
+catScheduleCheerEnd();
+check('日程欢呼收尾不会掐断送花庆祝', [catCompanionSnapshot().state, catCompanionSnapshot().form], ['cheer', 'flower']);
+catCheerEnd();
+check('送花到点回停靠待机', catCompanionSnapshot().state, 'peek-side');
+
+catCheerStart();
+catScheduleCheerEnd();
+check('日程欢呼收尾结束普通 cheer', catCompanionSnapshot().state, 'peek-side');
+
+catMelodyStart();
+catRestStart(0);
+check('演奏中开始休息先保持演奏陪伴', [catCompanionSnapshot().state, catCompanionSnapshot().form], ['melody', 'music']);
+catMelodyEnd();
+check('演奏结束回落到休息热茶', [catCompanionSnapshot().state, catCompanionSnapshot().form], ['cheer', 'tea']);
+catRestEnd();
+
+catWhackStart();
+catRestStart();
+check('打地鼠中开始休息先保持游戏陪伴', catCompanionSnapshot().state, 'game');
+catWhackEnd();
+check('打地鼠结束回落到休息热茶', [catCompanionSnapshot().state, catCompanionSnapshot().form], ['cheer', 'tea']);
+catRestEnd();
+
+// ---- 鸿蒙同步：从备份恢复小猫偏好 ----
+store.clear();
+catFocusStop();
+catDragStart();
+restoreCatCompanion({ enabled: false, edge: 'bottom', xRatio: 0.2, catSoundEnabled: false, focusCount: 9, unlockedAccessories: ['party'] });
+check('从备份恢复偏好与累计专注次数', readCatCompanion(), {
+  ...defaultData(),
+  enabled: false,
+  edge: 'bottom',
+  xRatio: 0.2,
+  catSoundEnabled: false,
+  focusCount: 9,
+  unlockedAccessories: ['party'],
+});
+catDragEnd();
+restoreCatCompanion({ enabled: true, edge: 'left', yRatio: 0.3, focusCount: 12, lastFocusAt: 1764508800000 });
+check('恢复时补齐缺失字段并保留安卓的 lastFocusAt', readCatCompanion(), {
+  ...defaultData(),
+  edge: 'left',
+  yRatio: 0.3,
+  focusCount: 12,
+  lastFocusAt: 1764508800000,
+  unlockedAccessories: ['party'],
+});
+restoreCatCompanion('not-an-object');
+check('恢复非法输入回默认', readCatCompanion(), defaultData());
+check('收尾为停靠待机', catCompanionSnapshot().state, 'peek-side');
+setCatEnabled(false);
+check('隐藏后运行时状态为 idle', catCompanionSnapshot().state, 'idle');
+restoreCatCompanion({ enabled: true, focusCount: 3 });
+check('从备份恢复显示时回到停靠待机而非 idle 形态', [catCompanionSnapshot().state, catCompanionSnapshot().form], ['peek-side', 'peek-side']);
 
 // ---- 本地 WAV 音效：动作绑定 / 预加载 / 节流 / 静音 / 静默降级 ----
 const audioDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'Audio');

@@ -141,7 +141,7 @@ export function parseLegacyFocusStats(raw: string | null): FocusDailyStats | nul
   }
 }
 
-function writeFocusHistory(history: FocusHistory): void {
+export function writeFocusHistory(history: FocusHistory): void {
   try {
     localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
   } catch {

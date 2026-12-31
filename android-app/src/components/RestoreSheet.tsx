@@ -100,6 +100,9 @@ export function RestoreSheet({
               按「最后修改时间」合并，不会覆盖比备份更新的本机内容；备份里已删除的条目不会复活。
               本机没有的内容才会新增。
             </p>
+            <p className="settings-hint">
+              主题、背景图、专注记录、乐谱、打地鼠、小猫和提醒偏好也会按备份恢复。
+            </p>
 
             <ChunkNotice analysis={chunkAnalysis} />
 

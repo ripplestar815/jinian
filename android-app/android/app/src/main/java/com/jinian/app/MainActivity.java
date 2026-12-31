@@ -162,7 +162,12 @@ public class MainActivity extends BridgeActivity {
                     clearLaunchExtras(intent);
                     return;
                 }
-                if (intent.getBooleanExtra(ReminderScheduler.EXTRA_ANNIVERSARY, false)) {
+                if (intent.getBooleanExtra(ReminderScheduler.EXTRA_BACKUP, false)) {
+                    // 点备份提醒通知进来：打开设置页的备份区域
+                    json.put("scheduleId", "");
+                    json.put("date", "");
+                    json.put("openSettings", true);
+                } else if (intent.getBooleanExtra(ReminderScheduler.EXTRA_ANNIVERSARY, false)) {
                     // 点纪念日提醒通知进来：打开纪念日详情
                     json.put("scheduleId", "");
                     json.put("date", "");
@@ -221,6 +226,7 @@ public class MainActivity extends BridgeActivity {
         intent.removeExtra(TodayWidgetProvider.EXTRA_OPEN_TODAY);
         intent.removeExtra(ReminderScheduler.EXTRA_SCHEDULE_ID);
         intent.removeExtra(ReminderScheduler.EXTRA_ANNIVERSARY);
+        intent.removeExtra(ReminderScheduler.EXTRA_BACKUP);
         intent.removeExtra(EXTRA_LAUNCH_NONCE);
     }
 

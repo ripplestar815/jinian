@@ -19,10 +19,11 @@ public class ReminderReceiver extends BroadcastReceiver {
         boolean daily = intent.getBooleanExtra(ReminderScheduler.EXTRA_WEEKLY, false);
         long until = intent.getLongExtra(ReminderScheduler.EXTRA_UNTIL, 0L);
         boolean anniversary = intent.getBooleanExtra(ReminderScheduler.EXTRA_ANNIVERSARY, false);
+        boolean backup = intent.getBooleanExtra(ReminderScheduler.EXTRA_BACKUP, false);
         int hour = intent.getIntExtra(ReminderScheduler.EXTRA_HOUR, -1);
         int minute = intent.getIntExtra(ReminderScheduler.EXTRA_MINUTE, -1);
 
         ReminderScheduler.onAlarm(context, scheduleId, title, content, at, daily, until,
-                anniversary, hour, minute);
+                anniversary, hour, minute, backup);
     }
 }

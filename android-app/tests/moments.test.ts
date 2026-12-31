@@ -1,6 +1,11 @@
 // 随感多图：读库/读备份时的补齐规则（纯函数，不碰 DOM）
 import { normalizeMoment } from '../src/lib/normalize.ts';
-import { MAX_MOMENT_PHOTOS, coverPhoto, momentPhotos } from '../src/lib/moments.ts';
+import {
+  MAX_MOMENT_PHOTOS,
+  matchMomentSearch,
+  momentPhotos,
+  parseMomentDateQuery,
+} from '../src/lib/moments.ts';
 import type { Moment } from '../src/types.ts';
 
 let failed = 0;
@@ -44,15 +49,62 @@ const legacy = moment({ photo: 'a' });
 const multi = moment({ photo: 'a', photos: ['a', 'b'] });
 check('momentPhotos 旧数据', momentPhotos(legacy), ['a']);
 check('momentPhotos 多图', momentPhotos(multi), ['a', 'b']);
-check('封面取第一张', coverPhoto(multi), 'a');
-check('没有照片时封面为空', coverPhoto(moment({})), '');
-check('自定义封面优先于第一张照片', coverPhoto(moment({ photos: ['a', 'b'], cover: 'cropped' })), 'cropped');
-check('自定义封面空串按未设置处理', coverPhoto(moment({ photos: ['a'], cover: '' })), 'a');
-check('normalize 保留自定义封面', moment({ photos: ['a'], cover: 'cropped' }).cover, 'cropped');
-check('normalize 清理非法封面', moment({ photos: ['a'], cover: 123 }).cover, null);
+check('封面功能已移除：旧 cover 字段被丢弃', 'cover' in moment({ photos: ['a'], cover: 'cropped' }), false);
+check('纯文字随感可以没有照片', [moment({ note: '今天只写字' }).photos, moment({ note: '今天只写字' }).photo], [[], '']);
+check('纯文字随感保留文字', moment({ note: '今天只写字' }).note, '今天只写字');
 
 // ---- 幂等：normalize 两次结果一致 ----
 check('normalize 幂等', moment(moment({ photos: ['a', 'b'] })), moment({ photos: ['a', 'b'] }));
+
+// ---- 搜索日期解析与匹配 ----
+check('解析 12月27日', parseMomentDateQuery('12月27日'), { month: 12, day: 27 });
+check('解析带空格 12 月 27 日', parseMomentDateQuery('12 月 27 日'), { month: 12, day: 27 });
+check('解析 12月27号', parseMomentDateQuery('12月27号'), { month: 12, day: 27 });
+check('解析 12-27', parseMomentDateQuery('12-27'), { month: 12, day: 27 });
+check('解析 12.27', parseMomentDateQuery('12.27'), { month: 12, day: 27 });
+check('解析 12/27', parseMomentDateQuery('12/27'), { month: 12, day: 27 });
+check('解析紧凑 1227', parseMomentDateQuery('1227'), { month: 12, day: 27 });
+check('解析整月 12月 / 12月份', [parseMomentDateQuery('12月'), parseMomentDateQuery('12月份')], [{ month: 12 }, { month: 12 }]);
+check('解析年份 2026 / 2026年', [parseMomentDateQuery('2026'), parseMomentDateQuery('2026年')], [{ year: 2026 }, { year: 2026 }]);
+check('解析年月 2026-12 / 2026年12月', [parseMomentDateQuery('2026-12'), parseMomentDateQuery('2026年12月')], [{ year: 2026, month: 12 }, { year: 2026, month: 12 }]);
+check('解析完整日期多种写法', [
+  parseMomentDateQuery('2026-12-27'),
+  parseMomentDateQuery('2026.12.27'),
+  parseMomentDateQuery('2026/12/27'),
+  parseMomentDateQuery('2026年12月27日'),
+  parseMomentDateQuery('20261227'),
+], Array.from({ length: 5 }, () => ({ year: 2026, month: 12, day: 27 })));
+check('非法日期不当日期搜', [
+  parseMomentDateQuery('2.30'),
+  parseMomentDateQuery('13月'),
+  parseMomentDateQuery('12-32'),
+  parseMomentDateQuery('12-'),
+  parseMomentDateQuery('abc'),
+], [null, null, null, null, null]);
+check('裸数字不当月份', parseMomentDateQuery('12'), null);
+check('闰年 2月29日 允许解析', parseMomentDateQuery('2月29日'), { month: 2, day: 29 });
+
+const dec27 = new Date(2026, 11, 27, 18, 30).getTime();
+const dec27PrevYear = new Date(2025, 11, 27, 9, 0).getTime();
+const dec26 = new Date(2026, 11, 26, 12, 0).getTime();
+const noNotePhoto = moment({ createdAt: dec27, note: '' });
+check('没写文字的照片也能按 12-27 搜到', matchMomentSearch(noNotePhoto, '12-27'), true);
+check('点号写法 12.27 命中无文字照片', matchMomentSearch(noNotePhoto, '12.27'), true);
+check('带空格中文日期命中无文字照片', matchMomentSearch(noNotePhoto, '12 月 27 日'), true);
+check('不写年份的月日可跨年份搜到回忆', matchMomentSearch({ note: '', createdAt: dec27PrevYear }, '12-27'), true);
+check('非当天日期不匹配', matchMomentSearch(noNotePhoto, '12-26'), false);
+check('写全年份时不匹配其他年份', matchMomentSearch(noNotePhoto, '2025-12-27'), false);
+check('整月筛选命中当天且排除邻月', [
+  matchMomentSearch(noNotePhoto, '12月'),
+  matchMomentSearch({ note: '', createdAt: new Date(2026, 10, 27).getTime() }, '12月'),
+], [true, false]);
+check('闰日只命中闰年的 2月29日', [
+  matchMomentSearch({ note: '', createdAt: new Date(2024, 1, 29).getTime() }, '2月29日'),
+  matchMomentSearch({ note: '', createdAt: new Date(2025, 1, 28).getTime() }, '2月29日'),
+], [true, false]);
+check('普通文字子串搜索不受影响', matchMomentSearch({ note: '傍晚的风把云吹成了橘子色', createdAt: dec26 }, '橘子色'), true);
+check('文字与日期任一命中即可', matchMomentSearch({ note: '12-26 的晚霞', createdAt: dec27 }, '12-26'), true);
+check('空查询全部命中', matchMomentSearch(noNotePhoto, '   '), true);
 
 if (failed > 0) {
   throw new Error(`${failed} 项未通过`);

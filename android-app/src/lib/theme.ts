@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { setNativeThemeMode } from './platform/native';
+import { setNativeThemeMode } from './platform/native.ts';
 
 export type ThemePreference = 'system' | 'light' | 'dark';
 export type ThemeMode = 'light' | 'dark';
