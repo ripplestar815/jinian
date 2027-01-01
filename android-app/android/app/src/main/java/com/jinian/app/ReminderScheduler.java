@@ -43,6 +43,8 @@ final class ReminderScheduler {
     static final String EXTRA_WEEKLY = "daily";
     static final String EXTRA_UNTIL = "until";
     static final String EXTRA_ANNIVERSARY = "anniversary";
+    /** 备份提醒（计划条目带 backup:true）：点通知打开设置页的备份区域 */
+    static final String EXTRA_BACKUP = "backup";
     static final String EXTRA_HOUR = "hour";
     static final String EXTRA_MINUTE = "minute";
 
@@ -104,6 +106,7 @@ final class ReminderScheduler {
             String content = item.optString("content", "");
             boolean daily = item.optBoolean("daily", false);
             boolean anniversary = item.optBoolean("anniversary", false);
+            boolean backup = item.optBoolean("backup", false) && !daily && !anniversary;
             int hour = item.optInt("hour", 9);
             int minute = item.optInt("minute", 0);
             long until = untilOf(item);
@@ -130,7 +133,7 @@ final class ReminderScheduler {
             }
 
             if (scheduleOne(context, scheduleId, title, content, atMillis, daily, until,
-                    anniversary, hour, minute)) {
+                    anniversary, hour, minute, backup)) {
                 count++;
             }
         }
@@ -148,11 +151,17 @@ final class ReminderScheduler {
     static synchronized boolean scheduleOne(Context context, String scheduleId, String title, String content,
                                             long at, boolean daily, long until, boolean anniversary,
                                             int hour, int minute) {
+        return scheduleOne(context, scheduleId, title, content, at, daily, until, anniversary, hour, minute, false);
+    }
+
+    static synchronized boolean scheduleOne(Context context, String scheduleId, String title, String content,
+                                            long at, boolean daily, long until, boolean anniversary,
+                                            int hour, int minute, boolean backup) {
         Context app = context.getApplicationContext();
         AlarmManager alarmManager = (AlarmManager) app.getSystemService(Context.ALARM_SERVICE);
         if (alarmManager == null) return false;
-        // 纪念日与日程各自命名空间，避免同一 id 撞码
-        int requestCode = ((anniversary ? "a:" : "s:") + scheduleId + "|" + at).hashCode();
+        // 纪念日、日程与备份提醒各自命名空间，避免同一 id 撞码
+        int requestCode = ((backup ? "b:" : anniversary ? "a:" : "s:") + scheduleId + "|" + at).hashCode();
 
         Intent intent = new Intent(app, ReminderReceiver.class)
                 .setAction(ACTION_REMIND)
@@ -163,6 +172,7 @@ final class ReminderScheduler {
                 .putExtra(EXTRA_WEEKLY, daily)
                 .putExtra(EXTRA_UNTIL, until)
                 .putExtra(EXTRA_ANNIVERSARY, anniversary)
+                .putExtra(EXTRA_BACKUP, backup)
                 .putExtra(EXTRA_HOUR, hour)
                 .putExtra(EXTRA_MINUTE, minute);
         PendingIntent pending = PendingIntent.getBroadcast(
@@ -241,7 +251,13 @@ final class ReminderScheduler {
     static synchronized void onAlarm(Context context, String scheduleId, String title, String content,
                                      long at, boolean daily, long until, boolean anniversary,
                                      int hour, int minute) {
-        postNotification(context, scheduleId, title, content, at, anniversary, daily);
+        onAlarm(context, scheduleId, title, content, at, daily, until, anniversary, hour, minute, false);
+    }
+
+    static synchronized void onAlarm(Context context, String scheduleId, String title, String content,
+                                     long at, boolean daily, long until, boolean anniversary,
+                                     int hour, int minute, boolean backup) {
+        postNotification(context, scheduleId, title, content, at, anniversary, daily, backup);
         if (!daily) return;
 
         JSONObject planned = findDailyPlan(context, scheduleId, anniversary);
@@ -277,7 +293,7 @@ final class ReminderScheduler {
     }
 
     static void postNotification(Context context, String scheduleId, String title, String content,
-                                 long at, boolean anniversary, boolean daily) {
+                                 long at, boolean anniversary, boolean daily, boolean backup) {
         Context app = context.getApplicationContext();
         ensureChannel(app);
         if (!areNotificationsEnabled(app)) return;
@@ -289,11 +305,12 @@ final class ReminderScheduler {
                 .setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 .putExtra(EXTRA_SCHEDULE_ID, scheduleId)
                 .putExtra(EXTRA_ANNIVERSARY, anniversary)
+                .putExtra(EXTRA_BACKUP, backup)
                 .putExtra(MainActivity.EXTRA_LAUNCH_NONCE,
                         "n:" + at + ":" + System.currentTimeMillis());
         // 同一分钟多条日程时，光用 at 当通知 id 会互相覆盖；带上所属记录 id 与类型才唯一。
         // 每日重复提醒用稳定的 id（不含当天时间戳），否则每天换 id 会在通知栏越堆越多。
-        String idBase = (anniversary ? "a:" : "s:")
+        String idBase = (backup ? "b:" : anniversary ? "a:" : "s:")
                 + (scheduleId == null || scheduleId.isEmpty() ? "test|" : scheduleId + "|")
                 + (daily ? "daily" : String.valueOf(at));
         int notificationId = idBase.hashCode();

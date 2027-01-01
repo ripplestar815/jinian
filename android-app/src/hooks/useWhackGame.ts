@@ -59,7 +59,7 @@ export interface WhackGame {
   newBest: boolean;
   speed: number;
   startFromLure: () => void;
-  /** 跳过诱饵点击直接进入倒计时（小猫长按菜单「番茄打地鼠」入口用）；可同步传入刚读取的设置 */
+  /** 跳过诱饵点击直接进入倒计时（小猫长按菜单「放松一下」选中打地鼠时用）；可同步传入刚读取的设置 */
   startDirect: (nextSettings?: WhackSettings) => void;
   strike: (hole: number) => void;
   replay: () => void;

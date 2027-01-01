@@ -23,7 +23,8 @@ export function RecordSectionSheet({ initial, onClose, onSaved, onDelete }: Prop
   const isCreate = !initial;
   const titleValid = title.trim().length > 0;
 
-  useDialogFocus(sheetRef, titleRef);
+  // 新建与编辑都不自动聚焦输入框，等用户点击后再拉起键盘，避免遮挡面板
+  useDialogFocus(sheetRef);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

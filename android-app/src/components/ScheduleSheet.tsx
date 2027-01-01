@@ -142,7 +142,8 @@ export function ScheduleSheet({
     if (!viewing) DRAFTS.set(key, draft);
   }, [key, draft, viewing]);
 
-  useDialogFocus(sheetRef, viewing ? editButtonRef : isCreate ? rawRef : titleRef);
+  // 新建与编辑都不自动聚焦输入框，等用户点击后再拉起键盘，避免遮挡面板
+  useDialogFocus(sheetRef, viewing ? editButtonRef : undefined);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

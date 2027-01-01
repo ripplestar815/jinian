@@ -134,6 +134,145 @@ const anniversary = (id: string): Anniversary => ({
   check('备份往返保留封面原图与裁剪参数', parsed.anniversaries[0].cover, cover);
 }
 
+// ---- v5：主题、背景图与进度偏好往返 ----
+{
+  const tall = 'data:image/png;base64,AAAA';
+  const wide = 'data:image/jpeg;base64,BBBB';
+  const payload = buildBackup({
+    schedules: [],
+    memos: [],
+    moments: [],
+    recordSections: [],
+    recordEntries: [],
+    anniversaries: [],
+    deviceId: 'dev-1',
+    deviceName: '安卓手机',
+    settings: { theme: 'dark', background: { image: tall, wide, blur: 10, veil: 30 } },
+    extras: {
+      focusHistory: { '2026-12-30': { sessions: 2, minutes: 50 }, bad: { sessions: 1, minutes: 1 } },
+      focusDurations: { focusMinutes: 45, restMinutes: 10 },
+      melodyUnlocked: ['two-tigers', 'not-a-song'],
+      customMelodies: [
+        { id: 'custom-1', title: '我的乐谱', lines: [[0, 1, 2]] },
+        { id: 'bad', title: '', lines: [] },
+      ],
+      whackBest: 12,
+      whackSettings: { level: 'hard', lureChance: 0.6 },
+      whackSound: false,
+      catCompanion: {
+        enabled: true,
+        edge: 'bottom',
+        yRatio: 1,
+        xRatio: 0.4,
+        catSoundEnabled: true,
+        focusCount: 7,
+        lastFocusAt: 1764508800000,
+        unlockedAccessories: ['party'],
+      },
+      notifyEnabled: false,
+      notifyTime: '08:30',
+      heatmapSound: false,
+    },
+  });
+  const parsed = parseBackup(JSON.stringify(payload));
+  check('v5 主题与背景往返', parsed.settings, {
+    theme: 'dark',
+    background: { image: tall, wide, blur: 10, veil: 30 },
+  });
+  check('v5 专注记录过滤无效日期', parsed.extras?.focusHistory, {
+    '2026-12-30': { sessions: 2, minutes: 50 },
+  });
+  check('v5 专注时长往返', parsed.extras?.focusDurations, { focusMinutes: 45, restMinutes: 10 });
+  check('v5 乐谱解锁过滤未知曲目', parsed.extras?.melodyUnlocked, ['two-tigers']);
+  check('v5 自建乐谱过滤无效条目', parsed.extras?.customMelodies?.length, 1);
+  check('v5 打地鼠与通知偏好往返', [
+    parsed.extras?.whackBest,
+    parsed.extras?.whackSettings,
+    parsed.extras?.whackSound,
+    parsed.extras?.notifyEnabled,
+    parsed.extras?.notifyTime,
+    parsed.extras?.heatmapSound,
+  ], [12, { level: 'hard', lureChance: 0.6 }, false, false, '08:30', false]);
+  check('v5 小猫挂件往返', [
+    parsed.extras?.catCompanion?.edge,
+    parsed.extras?.catCompanion?.focusCount,
+    parsed.extras?.catCompanion?.lastFocusAt,
+  ], ['bottom', 7, 1764508800000]);
+}
+
+// 背景图只接受 data:image，避免把任意字符串带进 CSS
+{
+  const parsed = parseBackup(
+    JSON.stringify({
+      app: 'quick-do',
+      version: 5,
+      schedules: [],
+      settings: {
+        theme: 'dark',
+        background: { image: 'javascript:alert(1)', wide: 'private-wide', blur: 999, veil: -5 },
+      },
+    }),
+  );
+  check('非法背景图被清空，数值夹紧', parsed.settings?.background, {
+    image: null,
+    wide: null,
+    blur: 24,
+    veil: 0,
+  });
+}
+
+// 非法进度字段不当作「清空本机」：类型不对或过滤后全空的损坏字段直接跳过，保持本机现状
+{
+  const parsed = parseBackup(
+    JSON.stringify({
+      app: 'quick-do',
+      version: 5,
+      schedules: [],
+      settings: { background: {} },
+      extras: {
+        focusHistory: { 'bad-date': { sessions: 1, minutes: 1 } },
+        melodyUnlocked: ['not-a-song'],
+        customMelodies: [{ id: 'bad', title: '', lines: [] }],
+        whackBest: 'oops',
+        whackSettings: { level: 'nope' },
+        photoLayout: 'garbage',
+        stickers: { placed: 'bad' },
+      },
+    }),
+  );
+  check('空背景对象不覆盖本机背景', parsed.settings, undefined);
+  check('损坏的进度字段全部跳过（不写回本机）', parsed.extras, undefined);
+}
+
+// 合法空值仍然接受：用户可以真的清空乐谱 / 摆位 / 贴纸摆放
+{
+  const parsed = parseBackup(
+    JSON.stringify({
+      app: 'quick-do',
+      version: 5,
+      schedules: [],
+      extras: {
+        focusHistory: {},
+        melodyUnlocked: [],
+        customMelodies: [],
+        photoLayout: [],
+        stickers: { library: { custom: [] }, placed: [] },
+      },
+    }),
+  );
+  check(
+    '合法空值保留',
+    [
+      parsed.extras?.focusHistory,
+      parsed.extras?.melodyUnlocked,
+      parsed.extras?.customMelodies,
+      parsed.extras?.photoLayout,
+      parsed.extras?.stickers,
+    ],
+    [{}, [], [], [], { library: { custom: [] }, placed: [] }],
+  );
+}
+
 // ---- 旧备份没有纪念日：解析成空数组 ----
 {
   const parsed = parseBackup(

@@ -55,6 +55,15 @@ function readStoredImage(key: string): string | null {
   }
 }
 
+const listeners = new Set<() => void>();
+
+export function subscribeBackground(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
 export function applyBackground(settings: BackgroundSettings): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
@@ -100,12 +109,43 @@ function writeStoredImage(key: string, image: string | null): void {
   }
 }
 
+/** 从备份恢复：写入竖屏/横屏图与虚化、遮罩，立即应用并通知设置页同步；写入途中配额不足则回滚原有背景 */
+export function restoreBackground(settings: BackgroundSettings): void {
+  const previous = readBackground();
+  try {
+    writeImage(settings.image);
+    writeWide(settings.wide);
+  } catch (e) {
+    try {
+      writeImage(previous.image);
+      writeWide(previous.wide);
+    } catch {
+      /* 回滚也放不下时至少别抛二次错误 */
+    }
+    throw e;
+  }
+  writeTuning(
+    clamp(Math.round(settings.blur), 0, MAX_BG_BLUR),
+    clamp(Math.round(settings.veil), 0, MAX_BG_VEIL),
+  );
+  applyBackground(readBackground());
+  for (const listener of listeners) listener();
+}
+
 export function useBackground() {
   const [settings, setSettings] = useState<BackgroundSettings>(() => readBackground());
 
   useEffect(() => {
     applyBackground(settings);
   }, [settings]);
+
+  useEffect(() => {
+    const sync = () => setSettings(readBackground());
+    listeners.add(sync);
+    return () => {
+      listeners.delete(sync);
+    };
+  }, []);
 
   const chooseImage = useCallback((image: string) => {
     writeImage(image);

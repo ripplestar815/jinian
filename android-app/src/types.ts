@@ -51,12 +51,10 @@ export interface Moment extends Tracked {
   id: string;
   /** 第一篇照片的压缩 JPEG data URL。兼容旧数据与旧版本备份；新数据与 photos[0] 相同 */
   photo: string;
-  /** 全部照片（1–9 张）。V1.3 及更早的数据没有这个字段，读取时回落到 photo */
+  /** 全部照片（0–9 张；纯文字随感可为空数组）。V1.3 及更早的数据没有这个字段，读取时回落到 photo */
   photos?: string[];
-  /** 当时的感受，可为空 */
+  /** 当时的感受，可为空；纯文字随感也写在这里 */
   note: string;
-  /** 自定义封面（裁剪后的方形 JPEG data URL）；未设置时用第一张照片 */
-  cover?: string | null;
 }
 
 export interface Memo extends Tracked {

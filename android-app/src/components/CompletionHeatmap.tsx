@@ -17,10 +17,12 @@ import {
   readCustomMelodies,
   shouldShowMelodyHint,
 } from '../lib/melody';
-import type { MelodyPlayRequest, MelodySong } from '../lib/melody';
+import type { MelodyHintRequest, MelodyPlayRequest, MelodySong } from '../lib/melody';
 import { heatmapCellOn, heatmapCellsInOrder, levelOf } from '../lib/stats';
 import type { HeatmapGrid } from '../lib/stats';
 import { isAudioRunning, playGlissNote, playHeatmapNote, unlockAudio } from '../lib/tone';
+import { catMelodyEnd, catMelodyStart } from '../lib/cat-companion';
+import { readHeatmapSound, writeHeatmapSound } from '../lib/heatmap-prefs';
 
 interface Props {
   grid: HeatmapGrid;
@@ -30,6 +32,9 @@ interface Props {
   /** 从设置页乐谱列表点进来时，定位到对应歌曲并逐行演奏 */
   melodyPlay?: MelodyPlayRequest | null;
   onExitMelodyPlay?: () => void;
+  /** 小猫菜单进来时，立刻弹出一首待解锁乐谱的暗号提示（跳过 10% 概率） */
+  melodyHint?: MelodyHintRequest | null;
+  onClearMelodyHint?: () => void;
 }
 
 interface DragState {
@@ -47,16 +52,6 @@ interface HintState {
 }
 
 const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
-const SOUND_KEY = 'quick-do:heatmap-sound';
-
-function readSoundOn(): boolean {
-  try {
-    return localStorage.getItem(SOUND_KEY) !== 'off';
-  } catch {
-    return true;
-  }
-}
-
 function readUnlocked(): string[] {
   try {
     return parseUnlockedMelodies(localStorage.getItem(MELODY_UNLOCKED_KEY));
@@ -82,9 +77,11 @@ export function CompletionHeatmap({
   today,
   melodyPlay = null,
   onExitMelodyPlay,
+  melodyHint = null,
+  onClearMelodyHint,
 }: Props) {
   const [pickedDate, setPickedDate] = useState<string | null>(null);
-  const [soundOn, setSoundOn] = useState(readSoundOn);
+  const [soundOn, setSoundOn] = useState(readHeatmapSound);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [unlocked, setUnlocked] = useState<string[]>(readUnlocked);
   const [customMelodies] = useState<MelodySong[]>(() => readCustomMelodies());
@@ -92,6 +89,9 @@ export function CompletionHeatmap({
   const [celebration, setCelebration] = useState<{ id: string; nonce: number } | null>(null);
   const [perfLine, setPerfLine] = useState(0);
   const [perfDone, setPerfDone] = useState(false);
+  /** 从「放松一下」主动进入待解谱提示，或用户已经真正弹响小乐谱 */
+  const [hintRequested, setHintRequested] = useState(false);
+  const [hintStarted, setHintStarted] = useState(false);
   const dragRef = useRef<DragState | null>(null);
   const suppressClickRef = useRef(false);
   const playedDownRef = useRef(false);
@@ -101,6 +101,8 @@ export function CompletionHeatmap({
   const hideHintTimerRef = useRef<number | null>(null);
   const hintRef = useRef<HTMLDivElement | null>(null);
   const resetTimerRef = useRef<number | null>(null);
+  const clearMelodyHintRef = useRef(onClearMelodyHint);
+  clearMelodyHintRef.current = onClearMelodyHint;
 
   const cells = heatmapCellsInOrder(grid);
   const picked = pickedDate ? heatmapCellOn(grid, pickedDate) : null;
@@ -111,6 +113,9 @@ export function CompletionHeatmap({
   const hintVisible = hintSong !== null && !unlocked.includes(hintSong.id);
   const celebratingFirst = celebration !== null && celebration.id === hintSong?.id;
   const lockedCount = lockedMelodies(unlocked).length;
+  const hintCardVisible = performanceActive || hintSong !== null;
+  const melodySinging =
+    performanceActive || (hintSong !== null && (hintRequested || hintStarted));
 
   useEffect(() => {
     melodyBufferRef.current = [];
@@ -133,12 +138,53 @@ export function CompletionHeatmap({
     return () => window.clearTimeout(timer);
   }, [melodyPlay?.nonce]);
 
+  useEffect(() => {
+    if (!melodyHint) return;
+    if (hideHintTimerRef.current !== null) {
+      window.clearTimeout(hideHintTimerRef.current);
+      hideHintTimerRef.current = null;
+    }
+    rewindMelody();
+    setCelebration(null);
+    setHintRequested(true);
+    setHintStarted(false);
+    setHintState({ visible: true, songId: melodyHint.songId, dismissed: false });
+    const timer = window.setTimeout(() => {
+      hintRef.current?.scrollIntoView({ block: 'center' });
+      onClearMelodyHint?.();
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [melodyHint?.nonce]);
+
   useEffect(
     () => () => {
       rewardTimersRef.current.forEach((id) => window.clearTimeout(id));
       rewardTimersRef.current = [];
       if (hideHintTimerRef.current !== null) window.clearTimeout(hideHintTimerRef.current);
       if (resetTimerRef.current !== null) window.clearTimeout(resetTimerRef.current);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    // 带 melodyHint 首次挂载时，上面的 effect 刚把 hintRequested 设为 true；
+    // 这里不能拿本次 render 的旧 hintSong（通常还是 null）把它清掉，等 hint 用完或换曲再收
+    if (hintSong !== null || melodyHint) return;
+    setHintRequested(false);
+    setHintStarted(false);
+  }, [hintSong, melodyHint]);
+
+  // 主动进入逐行演奏 / 放松乐谱，或真正弹响小乐谱时小猫拿话筒；随机出现但没弹不切唱歌
+  useEffect(() => {
+    if (melodySinging) catMelodyStart();
+    else catMelodyEnd();
+  }, [melodySinging]);
+
+  // 卸载时收起唱歌状态，并清掉尚未被 80ms 定时器消费的待解谱提示，避免下次打开重复弹出
+  useEffect(
+    () => () => {
+      catMelodyEnd();
+      clearMelodyHintRef.current?.();
     },
     [],
   );
@@ -196,11 +242,7 @@ export function CompletionHeatmap({
       suppressClickRef.current = false;
       playedDownRef.current = false;
     }
-    try {
-      localStorage.setItem(SOUND_KEY, next ? 'on' : 'off');
-    } catch {
-      /* 存不了就只在本次打开期间生效 */
-    }
+    writeHeatmapSound(next);
   }
 
   function rewindMelody() {
@@ -261,6 +303,7 @@ export function CompletionHeatmap({
         ? (hintSong.lines[0] ?? [])
         : null;
     if (!target || target.length === 0) return;
+    if (!performanceSong && hintVisible && hintSong) setHintStarted(true);
 
     const now = Date.now();
     if (now - melodyLastAtRef.current > MELODY_GAP_MS) melodyBufferRef.current = [];
@@ -293,6 +336,7 @@ export function CompletionHeatmap({
     const next = locked[(currentIndex + 1) % locked.length];
     rewindMelody();
     setCelebration(null);
+    setHintStarted(false);
     setHintState((current) => ({ ...current, songId: next.id }));
   }
 
@@ -373,7 +417,6 @@ export function CompletionHeatmap({
       ? (hintSong.lines[0] ?? [])
       : [];
   const visibleLineText = lineHint(visibleLine);
-  const hintCardVisible = performanceActive || hintSong !== null;
 
   return (
     <div className="heatmap">

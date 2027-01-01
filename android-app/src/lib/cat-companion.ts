@@ -6,11 +6,14 @@
  * （stretch / tea / music / daydream / read / shy / pout / flower / blanket /
  * game / victory / typing / eat / garden / panic / hero / workout / box）。
  *
- * 不接云端、不进备份、不改 IndexedDB；localStorage 只存一个小 JSON。
+ * 不接云端、不改 IndexedDB；localStorage 只存一个小 JSON，随备份导出与恢复。
  */
 
 import { useCallback, useEffect, useState } from 'react';
 
+/**
+ * 逻辑状态。melody 是纯逻辑态（演奏乐谱中），没有同名贴图，显示时用 music 形态。
+ */
 export type CatState =
   | 'idle'
   | 'sleep'
@@ -24,11 +27,12 @@ export type CatState =
   | 'drag'
   | 'peek-side'
   | 'game'
-  | 'victory';
+  | 'victory'
+  | 'melody';
 
 /** 所有可用贴图形态：基础 13 态 + 18 张新形态，与 public/cat/<form>.png 一一对应 */
 export type CatForm =
-  | CatState
+  | Exclude<CatState, 'melody'>
   | 'stretch'
   | 'tea'
   | 'music'
@@ -138,6 +142,8 @@ export const CAT_CHEER_MS = 1400;
 export const CAT_PARTY_MS = 2600;
 /** 刚打开 / 休息结束时的 stretch 或 pout 问候形态持续时长 */
 export const CAT_GREETING_MS = 2200;
+/** 双击 / 菜单开始专注后举着计时牌只提示一会儿，不开始就自动收回 */
+export const CAT_TIMER_IDLE_MS = 10000;
 /** 无操作 20 秒先藏进纸箱（box），40 秒发呆（daydream），60 秒打盹（sleep / 夜间 blanket） */
 export const CAT_IDLE_BOX_MS = 20000;
 export const CAT_IDLE_DAYDREAM_MS = 40000;
@@ -447,6 +453,16 @@ export function writeCatCompanion(data: CatCompanionData): void {
   }
 }
 
+/** 从备份恢复偏好与累计专注次数，并通知挂件/设置页刷新 */
+export function restoreCatCompanion(input: unknown): void {
+  const normalized = normalizeCatCompanion(input);
+  writeCatCompanion(normalized);
+  if (!normalized.enabled) dragActive = false;
+  // 隐藏时运行时状态停在 idle；从备份恢复为显示后直接回到正常停靠待机，别长期停在底边 idle 图
+  if (normalized.enabled && runtimeState === 'idle') applyBaseState(true);
+  emit();
+}
+
 // ---------------------------------------------------------------------------
 // 纯状态机：只描述事件如何切换表情，不做存储副作用
 // ---------------------------------------------------------------------------
@@ -531,6 +547,8 @@ let restElapsedMs = 0;
 /** 番茄打地鼠进行中 / 结算胜利形态（由 FocusView 联动） */
 let gameRunning = false;
 let gameVictory = false;
+/** 概览里逐行演奏 / 弹响小乐谱进行中：优先展示听歌陪伴形态（由 CompletionHeatmap 联动） */
+let melodyRunning = false;
 /** 拖动覆盖层：指针未松开前保持 drag 表情，专注/休息只更新底层标志，松手再回到 baseState */
 let dragActive = false;
 /** localStorage 不可用或写失败时的会话内后备，避免计数与开关每次都回到默认值 */
@@ -543,7 +561,7 @@ function emit(): void {
   for (const listener of listeners) listener();
 }
 
-function setRuntimeState(next: CatState, force = false, form: CatForm = next): void {
+function setRuntimeState(next: CatState, force = false, form: CatForm = next === 'melody' ? 'music' : next): void {
   // 拖动中专注开始/完成、休息开始/暂停、party 开始等只更新标志，不覆盖被拎起的表情
   if (dragActive && next !== 'drag') return;
   if (!force && runtimeState === next && runtimeForm === form) return;
@@ -563,6 +581,13 @@ function setRuntimeForm(form: CatForm, force = false): void {
 }
 
 function baseSnapshot(): { state: CatState; form: CatForm } {
+  // 优先级与鸿蒙一致：小游戏 > 演奏乐谱 > 专注 > 休息；互动结束后回到最靠前的进行中活动
+  if (gameRunning) {
+    return gameVictory
+      ? { state: 'victory', form: 'victory' }
+      : { state: 'game', form: 'game' };
+  }
+  if (melodyRunning) return { state: 'melody', form: 'music' };
   if (focusRunning) {
     return {
       state: focusCompanionState(focusElapsedMs),
@@ -571,11 +596,6 @@ function baseSnapshot(): { state: CatState; form: CatForm } {
   }
   if (restRunning) {
     return { state: 'cheer', form: restFormForElapsed(restElapsedMs) };
-  }
-  if (gameRunning) {
-    return gameVictory
-      ? { state: 'victory', form: 'victory' }
-      : { state: 'game', form: 'game' };
   }
   return { state: 'peek-side', form: 'peek-side' };
 }
@@ -742,9 +762,9 @@ export function catPetEnd(): void {
   if (runtimeState === 'pet') applyBaseState(true);
 }
 
-/** 双击 / 菜单「开始专注」进入 FocusView 前的计时牌表情；专注/休息/游戏计时中不打断 */
+/** 双击 / 菜单「开始专注」进入 FocusView 前的计时牌表情；专注/休息/游戏/演奏中不打断 */
 export function catArmTimer(): void {
-  if (focusRunning || restRunning || gameRunning) return;
+  if (focusRunning || restRunning || gameRunning || melodyRunning) return;
   setRuntimeState('timer', true, 'timer');
 }
 
@@ -762,7 +782,7 @@ export function catCloseQuestion(): void {
 
 /** 刚打开挂件 / 重新显示时的问候形态：久未专注用 pout 轻提示，否则 stretch 伸懒腰 */
 export function catGreeting(now = Date.now()): void {
-  if (dragActive || focusRunning || restRunning || gameRunning) return;
+  if (dragActive || focusRunning || restRunning || gameRunning || melodyRunning) return;
   if (runtimeState !== 'peek-side' && runtimeState !== 'idle') return;
   const form: CatForm = shouldShowPout(readCatCompanion(), now) ? 'pout' : 'stretch';
   setRuntimeForm(form, true);
@@ -776,14 +796,14 @@ export function catGreetingEnd(): void {
 
 /** 无操作过渡：20 秒藏进纸箱（box） */
 export function catBox(): void {
-  if (dragActive || focusRunning || restRunning || gameRunning) return;
+  if (dragActive || focusRunning || restRunning || gameRunning || melodyRunning) return;
   if (runtimeState !== 'peek-side' && runtimeState !== 'idle') return;
   setRuntimeForm('box', true);
 }
 
 /** 无操作过渡：40 秒托腮发呆（daydream） */
 export function catDaydream(): void {
-  if (dragActive || focusRunning || restRunning || gameRunning) return;
+  if (dragActive || focusRunning || restRunning || gameRunning || melodyRunning) return;
   if (runtimeState !== 'peek-side' && runtimeState !== 'idle') return;
   setRuntimeForm('daydream', true);
 }
@@ -794,6 +814,7 @@ export function catSleep(hour: number = new Date().getHours(), nightMode = false
     !focusRunning &&
     !restRunning &&
     !gameRunning &&
+    !melodyRunning &&
     (runtimeState === 'peek-side' || runtimeState === 'idle')
   ) {
     const form: CatForm = isNightHour(hour) || nightMode ? 'blanket' : 'sleep';
@@ -839,6 +860,8 @@ export function catFocusStart(elapsedMs = 0): void {
   gameRunning = false;
   gameVictory = false;
   focusElapsedMs = Number.isFinite(elapsedMs) && elapsedMs > 0 ? elapsedMs : 0;
+  // 概览里正在演奏乐谱时保持听歌陪伴，演奏结束再按底层专注状态回落
+  if (melodyRunning) return;
   setRuntimeState(
     focusCompanionState(focusElapsedMs),
     true,
@@ -860,19 +883,21 @@ export function catFocusProgress(elapsedMs: number): void {
 export function catFocusPause(): void {
   if (!focusRunning) return;
   focusRunning = false;
+  if (melodyRunning) return;
   setRuntimeState('timer', true, 'timer');
 }
 
 /**
  * 重置 / 离开专注页 / 跳过休息：结束专注相关表情回到停靠待机（拖动中不打断）。
- * keepCelebration 为 true 时保留正在播放的 cheer / party，让里程碑庆祝计时器自然收尾。
+ * keepCelebration 为 true 时保留正在播放的 cheer / party，让里程碑庆祝定时器自然收尾
+ * （底层专注 / 休息标志仍然清掉，庆祝播完后回落到停靠待机而不是继续休息形态）。
  */
 export function catFocusStop(keepCelebration = false): void {
   focusRunning = false;
   restRunning = false;
   gameRunning = false;
   gameVictory = false;
-  if (keepCelebration && (runtimeState === 'cheer' || runtimeState === 'party')) return;
+  if (keepCelebration && isCatCelebrating()) return;
   if (
     runtimeState === 'focus' ||
     runtimeState === 'flag' ||
@@ -888,9 +913,10 @@ export function catFocusStop(keepCelebration = false): void {
   }
 }
 
-/** 是否正处在专注完成后的庆祝表情（离开专注页时不打断，交给庆祝计时器收尾） */
+/** 是否正处在专注完成后的庆祝表情（送花 / 派对；休息中的热茶 / 吃番茄不算，离开专注页时不打断） */
 export function isCatCelebrating(): boolean {
-  return runtimeState === 'cheer' || runtimeState === 'party';
+  if (runtimeState === 'party') return true;
+  return runtimeState === 'cheer' && runtimeForm !== 'tea' && runtimeForm !== 'eat';
 }
 
 /** 离开专注页且计时未运行：收起专注相关表情，但保留 cheer / party 庆祝直到计时器结束 */
@@ -916,17 +942,22 @@ export function catRestStart(elapsedMs = 0): void {
   focusRunning = false;
   restRunning = true;
   restElapsedMs = Number.isFinite(elapsedMs) && elapsedMs > 0 ? elapsedMs : 0;
+  // 小游戏 / 演奏 / 拖动中开始休息只记底层状态，结束后再按休息形态回落（与鸿蒙一致）
+  if (gameRunning || melodyRunning || dragActive) return;
+  // 开始休息切到热茶 / 吃番茄轮换；若刚完成的送花 / 派对庆祝还在路上，让庆祝播完再回落
   if (runtimeState === 'party') return;
+  if (runtimeState === 'cheer' && runtimeForm === 'flower') return;
   const form = restFormForElapsed(restElapsedMs);
   if (runtimeState !== 'cheer') setRuntimeState('cheer', true, form);
   else setRuntimeForm(form, true);
 }
 
-/** 休息计时中的形态轮换（tea → eat） */
+/** 休息计时中的形态轮换（tea → eat）；送花庆祝在路上时先不切 */
 export function catRestProgress(elapsedMs: number): void {
   restElapsedMs = Number.isFinite(elapsedMs) && elapsedMs > 0 ? elapsedMs : 0;
   if (!restRunning) return;
   if (runtimeState !== 'cheer') return;
+  if (runtimeForm === 'flower') return;
   const nextForm = restFormForElapsed(restElapsedMs);
   if (nextForm !== runtimeForm) setRuntimeForm(nextForm);
 }
@@ -934,7 +965,8 @@ export function catRestProgress(elapsedMs: number): void {
 export function catRestPause(): void {
   if (!restRunning) return;
   restRunning = false;
-  if (runtimeState === 'cheer') applyBaseState(true);
+  // 刚完成的送花庆祝还在路上时不要被「开始休息马上暂停」提前收掉，交给庆祝计时器收尾
+  if (runtimeState === 'cheer' && runtimeForm !== 'flower') applyBaseState(true);
 }
 
 export function catRestEnd(): void {
@@ -945,10 +977,28 @@ export function catRestEnd(): void {
   }
 }
 
-/** 专注完成后的 cheer 到时回落；休息计时中一直保持 cheer */
+/** 完成一条日程 / 打卡后的短暂 cheer 反馈（由 App 的定时器收回），专注 / 休息 / 游戏 / 演奏中或正在庆祝时不插播 */
+export function catCheerStart(): boolean {
+  if (dragActive || focusRunning || restRunning || gameRunning || melodyRunning) return false;
+  if (isCatCelebrating()) return false;
+  setRuntimeState('cheer', true, 'cheer');
+  return true;
+}
+
+/**
+ * 专注完成或日程完成后的 cheer 到时回落；休息中的热茶 / 吃番茄形态（同为 cheer 态）保持，
+ * 休息中刚接上的送花庆祝则在这里回落到热茶 / 吃番茄
+ */
 export function catCheerEnd(): void {
-  if (restRunning) return;
-  if (runtimeState === 'cheer') applyBaseState(true);
+  if (runtimeState !== 'cheer') return;
+  if (runtimeForm === 'tea' || runtimeForm === 'eat') return;
+  applyBaseState(true);
+}
+
+/** 日程 / 打卡的 cheer 定时器收尾：只结束普通 cheer，专注完成的送花庆祝由 FocusView 的定时器自己收 */
+export function catScheduleCheerEnd(): void {
+  if (runtimeState !== 'cheer' || runtimeForm !== 'cheer') return;
+  applyBaseState(true);
 }
 
 export function catPartyStart(): void {
@@ -983,6 +1033,19 @@ export function catWhackEnd(): void {
   if (!wasGame) return;
   if (dragActive) return;
   if (runtimeState === 'game' || runtimeState === 'victory') applyBaseState(true);
+}
+
+/** 概览里逐行演奏 / 真正弹响小乐谱时：小猫戴着耳机听歌陪你（显示 music 形态） */
+export function catMelodyStart(): void {
+  if (melodyRunning) return;
+  melodyRunning = true;
+  if (!dragActive) setRuntimeState('melody', true, 'music');
+}
+
+export function catMelodyEnd(): void {
+  if (!melodyRunning) return;
+  melodyRunning = false;
+  if (runtimeState === 'melody') applyBaseState(true);
 }
 
 // ---------------------------------------------------------------------------
