@@ -112,7 +112,8 @@ check(
   '背景裁剪界面注册返回键取消（saving 时不响应）',
   cropperSource.includes("import { registerBackCloser } from '../lib/back'") &&
     cropperSource.includes('registerBackCloser(() => {') &&
-    cropperSource.includes('if (!saving) onCancel()'),
+    cropperSource.includes('if (saving) return false;') &&
+    cropperSource.includes('onCancel();'),
   true,
 );
 

@@ -48,6 +48,17 @@ export interface QuickDoNativeBridge {
   setKeepScreenOn?: (keep: boolean) => void;
   /** 打开系统里本应用的通知设置页；完成后回调 window.__qdResolve */
   openNotificationSettings?: (callbackId: string) => void;
+  /**
+   * 高清海报多页会话保存（JSON { action: 'append' | 'commit' | 'abort', sessionId, items? }）：
+   * append 把当前页落原生临时文件后立刻回调（前端即可释放 data URL），commit 一次保存全部并清理，abort 静默清理临时文件
+   */
+  saveExportSession?: (payloadJson: string, callbackId: string) => void;
+  /** 登记一条独立的专注/休息结束定时通知（JSON { at, title, content }），不被日程提醒全量重排清掉 */
+  setFocusTimerEnd?: (payloadJson: string, callbackId: string) => void;
+  /** 撤销当前登记的专注结束定时通知 */
+  clearFocusTimerEnd?: (callbackId: string) => void;
+  /** 弹出系统分享面板分享一张 PNG/JPEG 图片（JSON { name, dataUrl }），不需要相册或网络权限 */
+  shareImage?: (payloadJson: string, callbackId: string) => void;
 }
 
 declare global {

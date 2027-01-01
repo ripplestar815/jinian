@@ -47,6 +47,14 @@ final class ReminderScheduler {
     static final String EXTRA_BACKUP = "backup";
     static final String EXTRA_HOUR = "hour";
     static final String EXTRA_MINUTE = "minute";
+    /** 专注/休息到点独立提醒：独立 Action + 独立 requestCode + 独立偏好键，不进入日程提醒的 KEY_IDS，全量重排不会清掉它 */
+    static final String ACTION_FOCUS_TIMER_END = "com.jinian.app.FOCUS_TIMER_END";
+    static final String EXTRA_FOCUS_TIMER_END = "focusTimerEnd";
+    private static final int FOCUS_TIMER_REQUEST_CODE = 0x0F0C0502;
+    private static final int FOCUS_TIMER_NOTIFICATION_ID = 0x0F0C0501;
+    private static final String KEY_FOCUS_AT = "focus_end_at";
+    private static final String KEY_FOCUS_TITLE = "focus_end_title";
+    private static final String KEY_FOCUS_CONTENT = "focus_end_content";
 
     private static final String PREFS = "qd_reminder_state";
     private static final String KEY_IDS = "request_codes";
@@ -63,7 +71,7 @@ final class ReminderScheduler {
         if (manager.getNotificationChannel(CHANNEL_ID) != null) return;
         NotificationChannel channel = new NotificationChannel(
                 CHANNEL_ID, "到点提醒", NotificationManager.IMPORTANCE_HIGH);
-        channel.setDescription("日程到点提醒");
+        channel.setDescription("日程、专注与休息到点提醒");
         channel.enableVibration(true);
         // 锁屏也能看到日程标题与内容
         channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
@@ -213,11 +221,155 @@ final class ReminderScheduler {
                 System.currentTimeMillis() + 60_000L, false, 0L, false);
     }
 
+    /**
+     * 登记专注/休息到点提醒（独立于日程提醒全量计划）：载荷 JSON { at, title, content }。
+     * at 需晚于当前 500ms（与前端 focusTimerEndNotification 阈值一致）；系统通知关闭时不登记返回 false。
+     */
+    static synchronized boolean setFocusTimerEnd(Context context, String payloadJson) {
+        JSONObject payload;
+        try {
+            payload = new JSONObject(payloadJson == null ? "" : payloadJson);
+        } catch (Exception e) {
+            return false;
+        }
+        long at = payload.optLong("at", 0L);
+        long now = System.currentTimeMillis();
+        // 覆盖上一次登记：先撤旧闹钟/旧通知，避免暂停重开后残留
+        clearFocusTimerEnd(context);
+        if (at <= now + 500L) return false;
+        String title = payload.optString("title", "");
+        if (title == null || title.isEmpty()) title = "专注完成";
+        String content = payload.optString("content", "");
+        if (!areNotificationsEnabled(context)) return false;
+        if (!scheduleFocusTimerAlarm(context, at, title, content)) return false;
+        prefs(context).edit()
+                .putLong(KEY_FOCUS_AT, at)
+                .putString(KEY_FOCUS_TITLE, title)
+                .putString(KEY_FOCUS_CONTENT, content)
+                .apply();
+        return true;
+    }
+
+    /** 撤销当前登记的专注到点提醒（暂停/重置/已完成时调用）；不影响任何日程提醒 */
+    static synchronized void clearFocusTimerEnd(Context context) {
+        Context app = context.getApplicationContext();
+        AlarmManager alarmManager = (AlarmManager) app.getSystemService(Context.ALARM_SERVICE);
+        if (alarmManager != null) {
+            try {
+                Intent intent = new Intent(app, ReminderReceiver.class).setAction(ACTION_FOCUS_TIMER_END);
+                PendingIntent pending = PendingIntent.getBroadcast(
+                        app, FOCUS_TIMER_REQUEST_CODE, intent,
+                        PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE);
+                if (pending != null) {
+                    alarmManager.cancel(pending);
+                    pending.cancel();
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        prefs(app).edit()
+                .remove(KEY_FOCUS_AT)
+                .remove(KEY_FOCUS_TITLE)
+                .remove(KEY_FOCUS_CONTENT)
+                .apply();
+        try {
+            NotificationManagerCompat.from(app).cancel(FOCUS_TIMER_NOTIFICATION_ID);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static boolean scheduleFocusTimerAlarm(Context context, long at, String title, String content) {
+        Context app = context.getApplicationContext();
+        AlarmManager alarmManager = (AlarmManager) app.getSystemService(Context.ALARM_SERVICE);
+        if (alarmManager == null) return false;
+        Intent intent = new Intent(app, ReminderReceiver.class)
+                .setAction(ACTION_FOCUS_TIMER_END)
+                .putExtra(EXTRA_FOCUS_TIMER_END, true)
+                .putExtra(EXTRA_TITLE, title)
+                .putExtra(EXTRA_CONTENT, content)
+                .putExtra(EXTRA_AT, at);
+        PendingIntent pending = PendingIntent.getBroadcast(
+                app, FOCUS_TIMER_REQUEST_CODE, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        if (pending == null) return false;
+        boolean exact = canScheduleExactAlarms(app);
+        try {
+            if (exact) {
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending);
+            } else {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending);
+            }
+        } catch (SecurityException e) {
+            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending);
+        }
+        return true;
+    }
+
+    /** 专注到点闹钟触发：弹一条本地通知（固定通知 id，可与 clearFocusTimerEnd 对应撤回），点通知进专注页 */
+    static synchronized void onFocusTimerAlarm(Context context, Intent intent) {
+        Context app = context.getApplicationContext();
+        String title = intent == null ? null : intent.getStringExtra(EXTRA_TITLE);
+        String content = intent == null ? null : intent.getStringExtra(EXTRA_CONTENT);
+        long at = intent == null ? System.currentTimeMillis()
+                : intent.getLongExtra(EXTRA_AT, System.currentTimeMillis());
+        prefs(app).edit()
+                .remove(KEY_FOCUS_AT)
+                .remove(KEY_FOCUS_TITLE)
+                .remove(KEY_FOCUS_CONTENT)
+                .apply();
+        ensureChannel(app);
+        if (!areNotificationsEnabled(app)) return;
+        Intent open = new Intent(app, MainActivity.class)
+                .setAction("com.jinian.app.FOCUS_TIMER_OPEN")
+                .setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                .putExtra(EXTRA_FOCUS_TIMER_END, true)
+                .putExtra(MainActivity.EXTRA_LAUNCH_NONCE,
+                        "f:" + at + ":" + System.currentTimeMillis());
+        PendingIntent contentIntent = PendingIntent.getActivity(
+                app, FOCUS_TIMER_NOTIFICATION_ID, open,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(app, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                .setContentTitle(title == null || title.isEmpty() ? "专注完成" : title)
+                .setContentText(content == null ? "" : content)
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(content == null ? "" : content))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setDefaults(NotificationCompat.DEFAULT_SOUND | NotificationCompat.DEFAULT_VIBRATE)
+                .setAutoCancel(true)
+                .setWhen(at)
+                .setShowWhen(true)
+                .setContentIntent(contentIntent);
+        try {
+            NotificationManagerCompat.from(app).notify(FOCUS_TIMER_NOTIFICATION_ID, builder.build());
+        } catch (SecurityException ignored) {
+        }
+    }
+
     /** 重启 / 应用更新后闹钟会被系统清掉，用上次的计划重新排一遍 */
     static synchronized void rearmFromCache(Context context) {
         String plan = prefs(context).getString(KEY_PLAN, "");
-        if (plan == null || plan.isEmpty()) return;
-        reschedule(context, plan);
+        if (plan != null && !plan.isEmpty()) {
+            reschedule(context, plan);
+        }
+        rearmFocusTimerEnd(context);
+    }
+
+    /** 重启后把尚未到点的专注提醒补排回来（与日程计划互不影响） */
+    private static synchronized void rearmFocusTimerEnd(Context context) {
+        SharedPreferences pref = prefs(context);
+        long at = pref.getLong(KEY_FOCUS_AT, 0L);
+        if (at <= 0L) return;
+        if (at <= System.currentTimeMillis() + 500L) {
+            clearFocusTimerEnd(context);
+            return;
+        }
+        String title = pref.getString(KEY_FOCUS_TITLE, "专注完成");
+        String content = pref.getString(KEY_FOCUS_CONTENT, "");
+        scheduleFocusTimerAlarm(context, at,
+                title == null || title.isEmpty() ? "专注完成" : title,
+                content == null ? "" : content);
     }
 
     static synchronized void cancelAll(Context context) {

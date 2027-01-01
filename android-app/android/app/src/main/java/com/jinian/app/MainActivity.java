@@ -69,7 +69,15 @@ public class MainActivity extends BridgeActivity {
             // 普通启动（桌面图标/最近任务）没有带跳转目标：清掉上次可能没被消费的陈旧载荷
             clearPendingLaunch();
         }
+        QuickDoJsBridge.sweepOldShareFiles(this);
         handleLaunchIntent(launch, false);
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        // 分享面板关闭/切回前台时顺手清掉超过 10 分钟的历史分享临时图，避免缓存堆积
+        QuickDoJsBridge.sweepOldShareFiles(this);
     }
 
     /** 配置全屏沉浸式状态栏/导航栏图标亮暗色，避免浅色背景下状态栏文字看不清 */
@@ -143,7 +151,12 @@ public class MainActivity extends BridgeActivity {
         boolean fromAnniversaryWidget = false;
         try {
             JSONObject json = new JSONObject();
-            if (intent.getBooleanExtra(AnniversaryWidgetProvider.EXTRA_OPEN_ANNIVERSARY, false)) {
+            if (intent.getBooleanExtra(ReminderScheduler.EXTRA_FOCUS_TIMER_END, false)) {
+                // 点专注结束通知进来：切到专注页
+                json.put("scheduleId", "");
+                json.put("date", "");
+                json.put("openFocus", true);
+            } else if (intent.getBooleanExtra(AnniversaryWidgetProvider.EXTRA_OPEN_ANNIVERSARY, false)) {
                 // 点纪念日卡片进来：切到「纪念」并打开对应那条（空 id 时只切页）
                 fromAnniversaryWidget = true;
                 String anniversaryId = intent.getStringExtra(AnniversaryWidgetProvider.EXTRA_ANNIVERSARY_ID);
@@ -216,6 +229,7 @@ public class MainActivity extends BridgeActivity {
         if (intent == null) return false;
         return intent.getBooleanExtra(AnniversaryWidgetProvider.EXTRA_OPEN_ANNIVERSARY, false)
                 || intent.getBooleanExtra(TodayWidgetProvider.EXTRA_OPEN_TODAY, false)
+                || intent.getBooleanExtra(ReminderScheduler.EXTRA_FOCUS_TIMER_END, false)
                 || intent.hasExtra(ReminderScheduler.EXTRA_SCHEDULE_ID);
     }
 
@@ -227,6 +241,7 @@ public class MainActivity extends BridgeActivity {
         intent.removeExtra(ReminderScheduler.EXTRA_SCHEDULE_ID);
         intent.removeExtra(ReminderScheduler.EXTRA_ANNIVERSARY);
         intent.removeExtra(ReminderScheduler.EXTRA_BACKUP);
+        intent.removeExtra(ReminderScheduler.EXTRA_FOCUS_TIMER_END);
         intent.removeExtra(EXTRA_LAUNCH_NONCE);
     }
 

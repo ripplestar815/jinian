@@ -21,6 +21,7 @@ import { describeReminder, reminderSlotOf } from '../lib/reminders';
 import { TimePicker } from './TimePicker';
 import { DatePicker } from './DatePicker';
 import { ScheduleDetailBody } from './ScheduleDetailBody';
+import { quickToggleLabel, canQuickToggle, canQuickPostpone } from '../lib/schedule-quick';
 
 interface Draft {
   id: string | null;
@@ -53,6 +54,10 @@ interface Props {
   onRequestPermission?: () => Promise<boolean>;
   /** 从平板右侧预览栏点「编辑」进来时直接停在表单 */
   startInEdit?: boolean;
+  /** 详情快捷动作：今日打卡 / 完成（含取消），父级负责写入与撤销 Toast */
+  onQuickToggle?: (schedule: Schedule) => void | Promise<void>;
+  /** 详情快捷动作：推到明天，父级负责写入与撤销 Toast */
+  onQuickPostpone?: (schedule: Schedule) => void | Promise<void>;
 }
 
 function createDraft(today: string, raw = '', notify: { enabled: boolean; time: string }): Draft {
@@ -105,9 +110,13 @@ export function ScheduleSheet({
   onDelete,
   onRequestPermission,
   startInEdit = false,
+  onQuickToggle,
+  onQuickPostpone,
 }: Props) {
   const key = initial ? initial.id : 'create';
   const notify = useNotifyPrefs();
+  const [quickBusy, setQuickBusy] = useState(false);
+  const quickBusyRef = useRef(false);
   const [draft, setDraft] = useState<Draft>(() => {
     const defaults = { enabled: notify.enabled, time: notify.time };
     if (prefill !== undefined) return createDraft(today, prefill, defaults);
@@ -350,8 +359,26 @@ export function ScheduleSheet({
     }
   }
 
+  async function runQuick(action: ((s: Schedule) => void | Promise<void>) | undefined) {
+    if (!action || quickBusyRef.current) return;
+    quickBusyRef.current = true;
+    setQuickBusy(true);
+    try {
+      await action(initial as Schedule);
+    } catch {
+      /* 父级已处理失败提示；这里只负责恢复按钮 */
+    } finally {
+      quickBusyRef.current = false;
+      setQuickBusy(false);
+    }
+  }
+
   // 详情：只读。要改再点「编辑」进编辑表单，避免点开一条日程就被塞进输入态
   if (viewing && initial) {
+    const showQuickToggle = Boolean(onQuickToggle && canQuickToggle(initial, today));
+    const showQuickPostpone = Boolean(onQuickPostpone && canQuickPostpone(initial, today));
+    const showQuickBar = showQuickToggle || showQuickPostpone;
+    const quickSingle = (showQuickToggle ? 1 : 0) + (showQuickPostpone ? 1 : 0) === 1;
     return (
       <>
         <div className="backdrop" onClick={onClose} />
@@ -380,6 +407,32 @@ export function ScheduleSheet({
           </div>
 
           <div className="save-bar detail-view-bar">
+            {showQuickBar ? (
+              <div className={`detail-quick-actions${quickSingle ? ' is-single' : ''}`}>
+                {showQuickToggle ? (
+                  <button
+                    type="button"
+                    className="detail-quick-btn is-check"
+                    disabled={quickBusy}
+                    onClick={() => void runQuick(onQuickToggle)}
+                  >
+                    <span className="detail-quick-icon" aria-hidden="true">✓</span>
+                    {quickToggleLabel(initial, today)}
+                  </button>
+                ) : null}
+                {showQuickPostpone ? (
+                  <button
+                    type="button"
+                    className="detail-quick-btn is-tomorrow"
+                    disabled={quickBusy}
+                    onClick={() => void runQuick(onQuickPostpone)}
+                  >
+                    <span className="detail-quick-icon" aria-hidden="true">→</span>
+                    推到明天
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
             <button
               ref={editButtonRef}
               type="button"

@@ -46,11 +46,19 @@ const row = (id: string, updatedAt: number, deletedAt: number | null = null): Re
   check('删除计数', stats.removed, 1);
 }
 
-// ---- 本地较新的墓碑不被旧数据复活 ----
+// ---- 本地在回收站：旧备份仍能恢复它，回收站不阻止恢复 ----
 {
-  const { items } = mergeRecords([row('a', 400, 450)], [row('a', 100)]);
-  check('本地墓碑更新 → 不复活', items[0].deletedAt, 450);
-  check('本地墓碑更新时间不变', items[0].updatedAt, 400);
+  const { items, stats } = mergeRecords([row('a', 400, 450)], [row('a', 100)]);
+  check('本地墓碑不阻止备份恢复', [items[0].deletedAt, items[0].updatedAt], [null, 100]);
+  check('回收站恢复计入更新', stats.updated, 1);
+}
+
+// ---- 本地墓碑与备份墓碑：仍按更新时间合并，不复活 ----
+{
+  const older = mergeRecords([row('a', 400, 450)], [row('a', 300, 350)]);
+  check('备份墓碑更旧保留本地墓碑', [older.items[0].deletedAt, older.items[0].updatedAt], [450, 400]);
+  const newer = mergeRecords([row('a', 100, 120)], [row('a', 200, 250)]);
+  check('备份墓碑更新覆盖墓碑', [newer.items[0].deletedAt, newer.items[0].updatedAt], [250, 200]);
 }
 
 // ---- 本地没有的墓碑不落地 ----

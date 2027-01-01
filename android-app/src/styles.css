@@ -504,6 +504,101 @@ html[data-dynamic-bg='on'] .app::after {
   transition: background-color var(--dur-fast) linear, transform var(--dur-fast) var(--ease-out);
 }
 
+/* 列表行滑动操作（右滑完成/打卡、左滑明天/删除）：方向锁在 JS 里判定，纵向交给原生滚动 */
+.swipe-row {
+  position: relative;
+  overflow: hidden;
+  border-top: 1.5px dashed var(--rule);
+  touch-action: pan-y;
+}
+
+.group-body .swipe-row:first-child,
+.list .swipe-row:first-child {
+  border-top: 0;
+}
+
+.group-body .swipe-row .row,
+.list .swipe-row .row,
+.zone .swipe-row .row {
+  border-top: 0;
+}
+
+.swipe-foreground {
+  position: relative;
+  z-index: 1;
+  background: var(--paper-card);
+  transition: transform 200ms var(--ease-out, ease-out);
+  will-change: transform;
+}
+
+.swipe-row.is-dragging .swipe-foreground {
+  transition: none;
+}
+
+.swipe-under {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 0;
+  display: flex;
+  align-items: center;
+}
+
+.swipe-under-left {
+  left: 0;
+  padding-left: 14px;
+  pointer-events: none;
+}
+
+.swipe-under-right {
+  right: 0;
+  pointer-events: auto;
+}
+
+.swipe-under-pill {
+  padding: 5px 12px;
+  border: 1.5px solid var(--ink);
+  border-radius: 999px;
+  background: var(--marker-yellow);
+  color: var(--on-marker);
+  font-family: var(--font-hand);
+  font-size: calc(13px * var(--fs-zoom, 1));
+  opacity: 0.72;
+  transition: transform 140ms ease, opacity 140ms ease;
+}
+
+.swipe-row.is-armed .swipe-under-pill {
+  background: var(--marker-mint);
+  opacity: 1;
+  transform: scale(1.08);
+}
+
+.swipe-act {
+  flex: 1 1 0;
+  align-self: stretch;
+  min-height: 48px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: var(--ink);
+  font-family: var(--font-hand);
+  font-size: calc(15px * var(--fs-zoom, 1));
+  cursor: pointer;
+}
+
+.swipe-act.is-tomorrow {
+  background: color-mix(in srgb, var(--marker-yellow) 38%, var(--paper-card));
+  border-right: 1.5px dashed var(--rule);
+}
+
+.swipe-act.is-delete {
+  background: color-mix(in srgb, var(--band-peach, #f3c1ac) 40%, var(--paper-card));
+}
+
+.swipe-act:active {
+  opacity: 0.78;
+}
+
 .row-check[aria-checked='true'] .row-check-box {
   background: var(--marker-yellow);
   color: var(--on-marker);
@@ -1761,6 +1856,22 @@ details.reminder > summary::-webkit-details-marker {
   aspect-ratio: 5 / 4;
 }
 
+/* 卡片点击分区：照片区看大图，文字/日期区开详情；按钮外观与原来完全一致 */
+.moment-tile-zone {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: pan-y;
+  -webkit-tap-highlight-color: transparent;
+}
+
 .moment-tile[data-size='hero'] .moment-tile-photo {
   aspect-ratio: 4 / 3;
 }
@@ -2997,16 +3108,81 @@ details.reminder > summary::-webkit-details-marker {
 .photo-viewer {
   display: flex;
   flex-direction: column;
+  align-items: stretch; /* 覆盖 .moment-zoom 的 place-items:center，防止纵向 flex 交叉轴居中把舞台收成 0 宽 */
+  justify-content: flex-start;
   padding: 20px 20px calc(12px + var(--safe-bottom, env(safe-area-inset-bottom)));
 }
 
 .photo-viewer-stage {
+  position: relative;
   flex: 1 1 auto;
+  width: 100%;
+  align-self: stretch;
   min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
+  touch-action: none;
+}
+
+.photo-viewer-stage img {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
+  will-change: transform;
+}
+
+.photo-viewer-stage.is-animating img {
+  transition: transform 190ms var(--ease-out, ease-out);
+}
+
+.photo-viewer-count {
+  position: absolute;
+  top: 34px;
+  left: 24px;
+  min-width: 52px;
+  padding: 5px 12px;
+  border: 1.5px solid rgba(255, 253, 246, 0.85);
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.42);
+  color: #fffdf6;
+  font-size: calc(13px * var(--fs-zoom, 1));
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  pointer-events: none;
+}
+
+.photo-viewer-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 42px;
+  height: 42px;
+  padding: 0 0 3px;
+  border: 1.5px solid rgba(255, 253, 246, 0.8);
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.36);
+  color: #fffdf6;
+  font-size: calc(26px * var(--fs-zoom, 1));
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.photo-viewer-nav.is-prev {
+  left: 12px;
+}
+
+.photo-viewer-nav.is-next {
+  right: 12px;
+}
+
+.photo-viewer-tip {
+  margin: 0;
+  color: rgba(255, 253, 246, 0.76);
+  font-size: calc(12px * var(--fs-zoom, 1));
 }
 
 .photo-viewer-bar {
@@ -3522,6 +3698,63 @@ details.reminder > summary::-webkit-details-marker {
 .read-body.muted {
   color: var(--pencil);
 }
+
+.detail-quick-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  width: 100%;
+  margin-bottom: 12px;
+}
+
+.detail-quick-actions.is-single {
+  grid-template-columns: 1fr;
+}
+
+.detail-quick-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--r-ctl);
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-hand);
+  font-size: calc(15px * var(--fs-zoom, 1));
+  box-shadow: 2px 2px 0 rgba(43, 41, 39, 0.14);
+  cursor: pointer;
+}
+
+.detail-quick-btn.is-check {
+  background: color-mix(in srgb, var(--marker-yellow) 46%, var(--paper-card));
+}
+
+.detail-quick-btn.is-tomorrow {
+  background: color-mix(in srgb, var(--marker-mint) 42%, var(--paper-card));
+}
+
+.detail-quick-btn:active {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0 rgba(43, 41, 39, 0.14);
+}
+
+.detail-quick-icon {
+  font-weight: 700;
+}
+
+.pane-quick-bar {
+  padding: 0 0 18px;
+}
+
+.pane-quick-bar .detail-quick-actions {
+  margin-bottom: 0;
+}
+
+/* ---------- 「已完成」列表的清空入口 ---------- */
 
 /* ---------- 时间选择器：确认与列滚动 ---------- */
 
@@ -6678,16 +6911,19 @@ html[data-focus-immersive='on'] .focus-slot:not(.is-stashed) {
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  opacity: 0.32;
+  opacity: 1;
   color: var(--ink);
-  text-shadow: 0 0 22px color-mix(in srgb, var(--paper) 72%, transparent),
-    0 0 6px color-mix(in srgb, var(--paper) 55%, transparent);
+  text-shadow: 0 0 24px color-mix(in srgb, var(--paper) 88%, transparent),
+    0 0 8px color-mix(in srgb, var(--paper-card) 80%, transparent),
+    0 1px 2px color-mix(in srgb, var(--paper) 75%, transparent);
   pointer-events: none;
 }
 
 .focus-immersive-clock {
   font-family: var(--font-hand);
-  font-size: clamp(calc(18px * var(--fs-zoom, 1)), 4vw, calc(26px * var(--fs-zoom, 1)));
+  font-size: clamp(calc(20px * var(--fs-zoom, 1)), 4.4vw, calc(28px * var(--fs-zoom, 1)));
+  font-weight: 700;
+  color: var(--ink);
   letter-spacing: 0.06em;
   font-variant-numeric: tabular-nums;
 }
@@ -6696,7 +6932,9 @@ html[data-focus-immersive='on'] .focus-slot:not(.is-stashed) {
   font-family: var(--font-hand);
   /* 上限跟着视口宽走：大字号设置打开时也不会把倒计时挤出沉浸页 */
   font-size: min(calc(148px * var(--fs-zoom, 1)), 22vw);
+  font-weight: 700;
   line-height: 1;
+  color: var(--ink);
   letter-spacing: 0.03em;
   font-variant-numeric: tabular-nums;
 }
@@ -6714,15 +6952,20 @@ html[data-focus-immersive='on'] .focus-slot:not(.is-stashed) {
   padding: 0;
   border: 0;
   border-radius: var(--r-ctl);
-  background: color-mix(in srgb, var(--paper-card) 16%, transparent);
-  color: color-mix(in srgb, var(--ink) 58%, transparent);
-  opacity: 0.62;
+  background: color-mix(in srgb, var(--paper-card) 90%, transparent);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  box-shadow: 0 3px 12px rgba(18, 14, 8, 0.16);
+  color: var(--ink);
+  opacity: 1;
   transition: opacity var(--dur-fast) linear;
 }
 
 .focus-immersive-pause:active,
 .focus-immersive-pause:focus-visible {
-  opacity: 0.95;
+  opacity: 1;
+  background: var(--paper-card);
+  color: var(--ink);
 }
 
 .focus-immersive-frame {
@@ -6743,13 +6986,13 @@ html[data-focus-immersive='on'] .focus-slot:not(.is-stashed) {
 }
 
 .focus-frame-base {
-  stroke: color-mix(in srgb, var(--ink) 34%, transparent);
-  stroke-width: 1.8;
+  stroke: color-mix(in srgb, var(--ink) 62%, transparent);
+  stroke-width: 2;
 }
 
 .focus-frame-progress {
-  stroke: color-mix(in srgb, var(--ink) 82%, transparent);
-  stroke-width: 2.1;
+  stroke: var(--ink);
+  stroke-width: 2.4;
   transition: stroke-dashoffset 240ms linear;
 }
 
@@ -7397,8 +7640,8 @@ html[data-focus-immersive='on'] .focus-slot:not(.is-stashed) {
 .moment-tile[data-kind='note'] {
   display: flex;
   align-items: stretch;
-  padding: 11px 13px 12px;
-  min-height: 96px;
+  padding: 10px 11px 8px;
+  min-height: 0;
   background: var(--note-paper, #f8f0dc);
   background-image:
     linear-gradient(rgba(43, 41, 39, 0.055) 1px, transparent 1px),
@@ -7416,30 +7659,30 @@ html[data-focus-immersive='on'] .focus-slot:not(.is-stashed) {
 .moment-note-card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 3px;
   width: 100%;
-  min-height: 72px;
+  min-height: 0;
   text-align: left;
 }
 
 .moment-note-card-text {
   display: -webkit-box;
-  -webkit-line-clamp: 5;
+  -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
   font-family: var(--font-hand);
-  font-size: calc(15px * var(--fs-zoom, 1));
-  line-height: 1.68;
+  font-size: calc(13.5px * var(--fs-zoom, 1));
+  line-height: 1.5;
   color: var(--polaroid-ink);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
 .moment-note-card-date {
-  margin-top: auto;
+  margin-top: 0;
   align-self: flex-end;
-  font-size: calc(10.5px * var(--fs-zoom, 1));
-  line-height: 1.3;
+  font-size: calc(9.5px * var(--fs-zoom, 1));
+  line-height: 1.2;
   color: var(--polaroid-soft);
 }
 
@@ -8295,4 +8538,1006 @@ html[data-layout='expanded'] .sticker-maker-stage {
   color: var(--ink);
   font-size: calc(22px * var(--fs-zoom, 1));
   line-height: 1;
+}
+
+.focus-keep-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 10px;
+  padding: 8px 12px;
+  border: 1.5px dashed color-mix(in srgb, var(--ink) 40%, transparent);
+  border-radius: var(--r-ctl, 12px);
+  background: color-mix(in srgb, var(--paper-card) 86%, transparent);
+}
+
+.focus-keep-label {
+  font-size: calc(13px * var(--fs-zoom, 1));
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.focus-keep-switch {
+  min-width: 74px;
+  height: 30px;
+  padding: 0 12px;
+  border: 1.5px solid var(--ink);
+  border-radius: 999px;
+  background: var(--paper-card);
+  color: var(--ink);
+  font: inherit;
+  font-size: calc(12px * var(--fs-zoom, 1));
+  font-weight: 700;
+  cursor: pointer;
+  transition: background var(--dur-fast, 160ms) ease;
+}
+
+.focus-keep-switch.is-on {
+  background: color-mix(in srgb, #f5d565 80%, var(--paper-card));
+  color: var(--ink);
+  box-shadow: 0 2px 0 var(--ink);
+}
+
+/* =====================================================================
+ * 按天软木板 · 日期分隔条 · 按天导出弹层 · 大图横向滑轨 · 手绘风统一补丁
+ * 原则：点阵纸面、2px 墨线描边、--r-* 微不规则圆角、--marker-* 实色、
+ * 手写体 / 楷体、硬投影、#rough-sm 抖动滤镜；不引入玻璃模糊与 999px 胶囊。
+ * ===================================================================== */
+
+/* ---------- 按天拆板：每块沿用原 .moment-wall 背景与橡木框 ---------- */
+.moment-walls {
+  position: relative;
+  width: 100%;
+}
+
+.moment-day {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+}
+
+.moment-day + .moment-day {
+  margin-top: 14px;
+}
+
+.moment-day .moment-wall {
+  margin-top: 10px;
+  margin-bottom: 4px;
+}
+
+@media (min-width: 600px) {
+  .moment-day .moment-wall {
+    margin-top: 12px;
+    margin-bottom: 6px;
+  }
+}
+
+.moment-day-divider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 720px;
+  margin: 16px auto 0;
+  padding: 0 2px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.moment-day-tape {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  padding: 5px 12px;
+  border: var(--stroke) solid #2b2927;
+  border-radius: var(--r-chip);
+  background: var(--marker-yellow);
+  color: var(--on-marker);
+  box-shadow: var(--shadow-pop);
+  filter: url(#rough-sm);
+  transform: rotate(-2deg);
+}
+
+.moment-day-tape-rib {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: 2px;
+  height: 1px;
+  background: rgba(43, 41, 39, 0.16);
+  pointer-events: none;
+}
+
+.moment-day-date {
+  flex: none;
+  font-family: var(--font-hand);
+  font-size: calc(16px * var(--fs-zoom, 1));
+  font-weight: 600;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.2px;
+  color: var(--on-marker);
+  white-space: nowrap;
+}
+
+.moment-day-pencil {
+  flex: 1 1 auto;
+  min-width: 10px;
+  height: 0;
+  border-top: 2px dashed var(--pencil);
+  opacity: 0.6;
+}
+
+.moment-day-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+.moment-day-edit,
+.moment-day-export {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  min-height: 32px;
+  margin: 0;
+  padding: 0 12px;
+  border: var(--stroke) solid var(--ink);
+  border-radius: var(--r-chip);
+  background: var(--paper-card);
+  color: var(--ink);
+  font-family: var(--font-hand);
+  font-size: calc(13px * var(--fs-zoom, 1));
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  box-shadow: var(--shadow-pop);
+  filter: url(#rough-sm);
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.moment-day-edit:active,
+.moment-day-export:active {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0 rgba(43, 41, 39, 0.18);
+  background: var(--btn);
+  color: var(--btn-text);
+}
+
+/* ---------- 大图横向滑轨（只平移 X，不写 Y） ---------- */
+.photo-viewer {
+  align-items: stretch;
+}
+
+.photo-viewer-stage {
+  position: relative;
+  display: block;
+  width: 100%;
+  align-self: stretch;
+  overflow: hidden;
+  touch-action: none;
+}
+
+/* 显式 width/height: 100%（不用 inset 简写、不留 height:auto），确保子图百分比/像素 max-height 有定值可算 */
+.photo-viewer-slide {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.photo-viewer-slide img {
+  display: block;
+  flex: 0 0 auto;
+  min-width: 0;
+  min-height: 0;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 4px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
+  will-change: transform;
+}
+
+.photo-viewer-stage.is-track-animating .photo-viewer-slide {
+  transition: transform 230ms var(--ease-out, cubic-bezier(0.22, 0.61, 0.36, 1));
+}
+
+.photo-viewer-stage.is-animating .photo-viewer-slide img,
+.photo-viewer-stage .photo-viewer-slide img.is-zoom-animating {
+  transition: transform 210ms var(--ease-out, cubic-bezier(0.22, 0.61, 0.36, 1));
+}
+
+/* 大图上的 chrome 统一回手绘奶油纸标签，替换半透明黑胶囊与圆钮 */
+.photo-viewer-count {
+  top: calc(28px + var(--safe-top, 0px));
+  left: 22px;
+  min-width: 54px;
+  padding: 4px 11px;
+  border: var(--stroke) solid #2b2927;
+  border-radius: var(--r-chip);
+  background: #fffdf6;
+  color: #2b2927;
+  font-family: var(--font-hand);
+  font-size: calc(14px * var(--fs-zoom, 1));
+  font-weight: 600;
+  line-height: 1.3;
+  box-shadow: 2px 3px 0 rgba(0, 0, 0, 0.32);
+  filter: url(#rough-sm);
+}
+
+.photo-viewer-nav {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  padding: 0 0 3px;
+  border: var(--stroke) solid #2b2927;
+  border-radius: var(--r-ctl);
+  background: #fffdf6;
+  color: #2b2927;
+  font-family: var(--font-hand);
+  font-size: calc(26px * var(--fs-zoom, 1));
+  font-weight: 600;
+  line-height: 1;
+  opacity: 1;
+  box-shadow: 2px 3px 0 rgba(0, 0, 0, 0.32);
+  filter: url(#rough-sm);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.photo-viewer-nav.is-prev:active,
+.photo-viewer-nav.is-next:active {
+  transform: translateY(-50%) translate(1px, 2px);
+  background: var(--btn);
+  color: var(--btn-text);
+  box-shadow: 1px 1px 0 rgba(0, 0, 0, 0.32);
+}
+
+.photo-viewer .moment-zoom-close {
+  top: calc(28px + var(--safe-top, 0px));
+  right: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border: var(--stroke) solid #2b2927;
+  border-radius: var(--r-ctl);
+  background: #fffdf6;
+  color: #2b2927;
+  font-family: var(--font-hand);
+  font-size: calc(17px * var(--fs-zoom, 1));
+  font-weight: 600;
+  line-height: 1;
+  box-shadow: 2px 3px 0 rgba(0, 0, 0, 0.32);
+  filter: url(#rough-sm);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.photo-viewer .moment-zoom-close:active {
+  background: var(--btn);
+  color: var(--btn-text);
+  transform: translate(1px, 2px);
+  box-shadow: 1px 1px 0 rgba(0, 0, 0, 0.32);
+}
+
+.photo-viewer-tip {
+  font-family: var(--font-body);
+  color: rgba(255, 253, 246, 0.9);
+  font-size: calc(12px * var(--fs-zoom, 1));
+}
+
+.photo-viewer-msg {
+  margin: 0;
+  padding: 3px 10px;
+  border: 1.5px solid #2b2927;
+  border-radius: var(--r-chip);
+  background: #fffdf6;
+  color: #2b2927;
+  font-family: var(--font-body);
+  font-size: calc(13px * var(--fs-zoom, 1));
+  opacity: 1;
+}
+
+/* ---------- 「分享这一天」导出预览弹层（手绘纸卡） ---------- */
+.day-export-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 96;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(16px + var(--safe-top, 0px)) 14px calc(16px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
+  background: var(--scrim);
+}
+
+.day-export-card {
+  width: 100%;
+  max-width: 460px;
+  max-height: min(92vh, 880px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 16px 16px;
+  border: var(--stroke) solid var(--ink);
+  border-radius: var(--r-frame);
+  background-color: var(--paper-card);
+  background-image: radial-gradient(circle, var(--paper-line) 1px, transparent 1.2px);
+  background-size: 17px 17px;
+  box-shadow: 4px 5px 0 rgba(43, 41, 39, 0.22);
+}
+
+.day-export-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.day-export-head-text {
+  min-width: 0;
+}
+
+.day-export-kicker {
+  display: block;
+  font-family: var(--font-body);
+  font-size: calc(12px * var(--fs-zoom, 1));
+  color: var(--pencil);
+  letter-spacing: 0.04em;
+}
+
+.day-export-title {
+  display: inline-block;
+  margin: 3px 0 0;
+  padding: 0 3px;
+  font-family: var(--font-hand);
+  font-size: calc(23px * var(--fs-zoom, 1));
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--ink);
+  background: linear-gradient(transparent 60%, var(--band-yellow) 60% 93%, transparent 93%);
+}
+
+.day-export-sub {
+  margin: 5px 0 0;
+  font-family: var(--font-body);
+  font-size: calc(13px * var(--fs-zoom, 1));
+  color: var(--ink-soft);
+}
+
+.day-export-close {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0 0 1px;
+  border: var(--stroke) solid var(--ink);
+  border-radius: var(--r-ctl);
+  background: var(--paper-card);
+  color: var(--ink);
+  font-family: var(--font-hand);
+  font-size: calc(16px * var(--fs-zoom, 1));
+  font-weight: 600;
+  line-height: 1;
+  box-shadow: var(--shadow-pop);
+  filter: url(#rough-sm);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.day-export-close:active {
+  background: var(--btn);
+  color: var(--btn-text);
+  transform: translate(1px, 2px);
+  box-shadow: 1px 1px 0 rgba(43, 41, 39, 0.18);
+}
+
+.day-export-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.day-export-opt-label {
+  font-family: var(--font-body);
+  font-size: calc(13px * var(--fs-zoom, 1));
+  color: var(--ink-soft);
+  margin-right: 2px;
+}
+
+.day-export-opt-chip,
+.day-export-page-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: var(--stroke) solid var(--ink);
+  border-radius: var(--r-chip);
+  background: var(--paper-card);
+  color: var(--ink);
+  font-family: var(--font-hand);
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  box-shadow: var(--shadow-pop);
+  filter: url(#rough-sm);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color var(--dur-fast) linear, transform var(--dur-fast) var(--ease-out);
+}
+
+.day-export-opt-chip {
+  min-height: 34px;
+  padding: 0 13px;
+  font-size: calc(14px * var(--fs-zoom, 1));
+}
+
+.day-export-page-chip {
+  min-height: 30px;
+  padding: 0 11px;
+  font-size: calc(12.5px * var(--fs-zoom, 1));
+}
+
+.day-export-opt-chip.is-active,
+.day-export-page-chip.is-active {
+  background: var(--marker-yellow);
+  color: var(--on-marker);
+  font-weight: 600;
+  box-shadow: var(--shadow-pop);
+  transform: rotate(-1deg);
+}
+
+.day-export-opt-chip:active,
+.day-export-page-chip:active {
+  box-shadow: 1px 1px 0 rgba(43, 41, 39, 0.18);
+  transform: translate(1px, 1px);
+}
+
+.day-export-opt-chip:disabled,
+.day-export-page-chip:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.day-export-inline-tip {
+  font-family: var(--font-body);
+  font-size: calc(12px * var(--fs-zoom, 1));
+  color: var(--pencil);
+}
+
+.day-export-preview-wrap {
+  flex: 1 1 auto;
+  min-height: 140px;
+  max-height: 58vh;
+  overflow-x: hidden;
+  overflow-y: auto;
+  display: block;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  padding: 2px 1px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.day-export-pages {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.day-export-preview-paper {
+  width: 100%;
+  display: block;
+  margin: 0 auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.day-export-preview-img {
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+  display: block;
+  width: 100%;
+  margin: 0 auto;
+  max-width: 330px;
+  height: auto;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  /* 用跟随透明通道轮廓的投影，让预览也直接看到真圆角外角，不露方形底框 */
+  filter: drop-shadow(0 5px 12px rgba(43, 41, 39, 0.18));
+}
+
+/* 卡片固定高度约束下，除预览区外的子项绝不收缩（否则页签/水印开关被吃掉高度），预览区独立纵向滚动 */
+.day-export-head,
+.day-export-options,
+.day-export-pages,
+.day-export-note,
+.day-export-msg,
+.day-export-actions {
+  flex: none;
+}
+
+.day-export-loading,
+.day-export-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 20px 10px;
+  font-family: var(--font-body);
+  font-size: calc(13px * var(--fs-zoom, 1));
+  color: var(--ink-soft);
+  text-align: center;
+}
+
+.day-export-loading p,
+.day-export-error p {
+  margin: 0;
+}
+
+.day-export-error .btn-ghost {
+  margin-top: 0;
+  height: 40px;
+  padding: 0 18px;
+  background: var(--paper-card);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.day-export-loading-frame {
+  width: 168px;
+  height: 206px;
+  border: 3px solid var(--ink);
+  border-radius: var(--r-frame);
+  background-color: #d2a273;
+  background-image: radial-gradient(circle at 30% 30%, #fffdf6 0 18px, transparent 19px),
+    radial-gradient(circle at 70% 60%, #fffdf6 0 22px, transparent 23px);
+  box-shadow: inset 0 0 0 4px #a97645, var(--shadow-card);
+  animation: dayExportPaperPulse 1.2s ease-in-out infinite;
+}
+
+@keyframes dayExportPaperPulse {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: rotate(-2deg);
+  }
+  50% {
+    opacity: 1;
+    transform: rotate(1deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .day-export-loading-frame {
+    animation: none;
+  }
+}
+
+.day-export-note {
+  margin: 0;
+  text-align: center;
+  font-family: var(--font-body);
+  font-size: calc(12px * var(--fs-zoom, 1));
+  line-height: 1.45;
+  color: var(--ink-soft);
+}
+
+.day-export-msg {
+  margin: 0;
+  padding: 4px 10px;
+  align-self: center;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--r-chip);
+  background: var(--band-mint);
+  color: #2b2927;
+  font-family: var(--font-body);
+  font-size: calc(12.5px * var(--fs-zoom, 1));
+  text-align: center;
+}
+
+.day-export-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: stretch;
+  gap: 12px;
+  margin-top: 4px;
+  padding-top: 0;
+}
+
+/* 分享（次按钮）与保存（主按钮）严格对齐：盖掉 .btn-ghost 自带的 margin-top:18px/height:44px 与 .btn-primary 的 height:50px */
+.day-export-secondary.btn-ghost,
+.day-export-primary.btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 48px;
+  min-height: 48px;
+  margin: 0;
+  padding: 0 10px;
+  border: var(--stroke) solid var(--ink);
+  border-radius: var(--r-ctl);
+  font-family: var(--font-hand);
+  font-size: calc(15px * var(--fs-zoom, 1));
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.2;
+  white-space: nowrap;
+  box-shadow: var(--shadow-pop);
+  filter: url(#rough-sm);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color var(--dur-fast) linear, transform var(--dur-fast) var(--ease-out);
+}
+
+.day-export-secondary.btn-ghost {
+  background: var(--paper-card);
+  color: var(--ink);
+}
+
+.day-export-primary.btn-primary {
+  background: var(--btn);
+  color: var(--btn-text);
+}
+
+.day-export-secondary.btn-ghost:active,
+.day-export-primary.btn-primary:active {
+  transform: translate(1px, 2px);
+  box-shadow: 1px 1px 0 rgba(43, 41, 39, 0.18);
+}
+
+.day-export-secondary.btn-ghost:disabled,
+.day-export-primary.btn-primary:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* ---------- 上轮新增控件的手绘风统一（替换玻璃模糊、999px 胶囊、重光晕） ---------- */
+.focus-immersive-faint {
+  text-shadow: 0 1px 0 var(--paper), 0 0 3px var(--paper);
+}
+
+.focus-immersive-clock {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.focus-immersive-timer {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.focus-immersive-pause {
+  border: 0;
+  background: var(--paper-card);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: 2px 3px 0 rgba(18, 14, 8, 0.24);
+  color: var(--ink);
+}
+
+.focus-frame-base {
+  stroke: var(--ink);
+}
+
+.focus-immersive-pause:active,
+.focus-immersive-pause:focus-visible {
+  background: var(--btn);
+  color: var(--on-marker);
+  transform: translateX(-50%) translateY(1px);
+}
+
+.focus-keep-row {
+  padding: 9px 12px;
+  border: var(--stroke) solid var(--ink);
+  border-radius: var(--r-ctl);
+  background: var(--paper-card);
+  box-shadow: var(--shadow-pop);
+}
+
+.focus-keep-label {
+  font-family: var(--font-body);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.focus-keep-switch {
+  border: var(--stroke) solid var(--ink);
+  border-radius: var(--r-chip);
+  background: var(--paper-card);
+  color: var(--ink);
+  font-family: var(--font-hand);
+  font-size: calc(13px * var(--fs-zoom, 1));
+  font-weight: 500;
+  box-shadow: 2px 2px 0 rgba(43, 41, 39, 0.22);
+}
+
+.focus-keep-switch.is-on {
+  background: var(--marker-yellow);
+  color: var(--on-marker);
+  box-shadow: 2px 3px 0 rgba(43, 41, 39, 0.26);
+}
+
+.detail-quick-icon {
+  font-weight: 500;
+}
+
+/* ---------- 「这一天 · 编辑随感」底部纸张抽屉（与全局手绘风统一） ---------- */
+.day-moments-edit-head-text {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.day-moments-edit-hint {
+  margin-top: 4px;
+}
+
+.day-edit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 12px;
+}
+
+.day-edit-empty {
+  margin: 12px 0 0;
+  font-size: calc(13px * var(--fs-zoom, 1));
+  line-height: 1.6;
+  color: var(--pencil);
+  text-align: center;
+}
+
+.day-edit-card {
+  padding: 12px;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--r-ctl);
+  background: var(--paper);
+  box-shadow: 2px 3px 0 rgba(43, 41, 39, 0.1);
+}
+
+.day-edit-card.is-marked-delete {
+  border-style: dashed;
+  border-color: var(--err-color);
+  background: var(--paper-card);
+  opacity: 0.88;
+}
+
+.day-edit-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.day-edit-card-title {
+  font-family: var(--font-hand);
+  font-size: calc(15px * var(--fs-zoom, 1));
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.day-edit-del-btn,
+.day-edit-undo-btn {
+  flex: none;
+  height: 30px;
+  min-height: 30px;
+  margin: 0;
+  padding: 0 10px;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--r-chip);
+  background: var(--paper-card);
+  color: var(--ink);
+  font-family: var(--font-hand);
+  font-size: calc(12px * var(--fs-zoom, 1));
+  font-weight: 600;
+  line-height: 1;
+  box-shadow: var(--shadow-pop);
+  filter: url(#rough-sm);
+  cursor: pointer;
+}
+
+.day-edit-del-btn {
+  color: var(--err-color);
+  border-color: var(--err-color);
+}
+
+.day-edit-del-btn:active,
+.day-edit-undo-btn:active {
+  transform: translate(1px, 1px);
+  box-shadow: none;
+}
+
+.day-edit-marked-tip {
+  margin: 10px 0 2px;
+  font-family: var(--font-hand);
+  font-size: calc(13px * var(--fs-zoom, 1));
+  line-height: 1.6;
+  color: var(--err-color);
+}
+
+.day-edit-field-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 10px 0 0;
+  font-family: var(--font-hand);
+  font-size: calc(13px * var(--fs-zoom, 1));
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.day-edit-field-count {
+  font-size: calc(12px * var(--fs-zoom, 1));
+  font-weight: 400;
+  color: var(--pencil);
+}
+
+.entry-photos.day-edit-photos {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.textarea.day-edit-textarea {
+  min-height: 76px;
+  margin-top: 6px;
+  padding: 10px 12px;
+  font-size: calc(14px * var(--fs-zoom, 1));
+  line-height: 1.6;
+  resize: vertical;
+}
+
+.day-edit-add-row {
+  width: 100%;
+  min-height: 46px;
+  margin: 16px 0 0;
+  padding: 0 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 2px dashed var(--ink);
+  border-radius: var(--r-ctl);
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-hand);
+  font-size: calc(14px * var(--fs-zoom, 1));
+  font-weight: 600;
+  box-shadow: var(--shadow-pop);
+  filter: url(#rough-sm);
+  cursor: pointer;
+}
+
+.day-edit-add-row:active {
+  transform: translate(1px, 2px);
+}
+
+.day-edit-add-row:disabled {
+  opacity: 0.55;
+}
+
+.day-edit-add-plus {
+  font-size: calc(18px * var(--fs-zoom, 1));
+  line-height: 1;
+}
+
+.day-edit-discard-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--r-ctl);
+  background: var(--marker-yellow);
+  color: var(--on-marker);
+}
+
+.day-edit-discard-text {
+  font-family: var(--font-hand);
+  font-size: calc(13px * var(--fs-zoom, 1));
+  font-weight: 600;
+}
+
+.day-edit-discard-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.day-edit-discard-keep,
+.day-edit-discard-drop {
+  height: 30px;
+  min-height: 30px;
+  margin: 0;
+  padding: 0 10px;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--r-chip);
+  background: var(--paper-card);
+  color: var(--ink);
+  font-family: var(--font-hand);
+  font-size: calc(12px * var(--fs-zoom, 1));
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.day-edit-discard-drop {
+  color: var(--err-color);
+}
+
+.day-moments-edit-actions {
+  display: grid;
+  grid-template-columns: 112px 1fr;
+  gap: 12px;
+  align-items: stretch;
+}
+
+.day-edit-cancel-btn,
+.day-edit-save-btn {
+  margin: 0;
+  width: 100%;
+  height: 48px;
+  min-height: 48px;
+  border-radius: var(--r-ctl);
+  font-family: var(--font-hand);
+  font-size: calc(15px * var(--fs-zoom, 1));
+  font-weight: 600;
+  box-shadow: var(--shadow-pop);
+  filter: url(#rough-sm);
+}
+
+/* 矮屏（手机横屏）导出弹层：卡片内可滚动，预览区压缩，保证底部「分享 / 保存」始终可达 */
+@media (max-height: 560px) {
+  .day-export-card {
+    max-height: calc(100vh - 16px - var(--safe-top, 0px) - var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
+    overflow-y: auto;
+  }
+
+  .day-export-preview-wrap {
+    min-height: 110px;
+  }
 }

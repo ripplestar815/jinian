@@ -3,6 +3,7 @@
  *
  * 规则：同 id 的记录按 updatedAt 大者胜（后写覆盖先写）。
  * - 本地没有、备份里是墓碑（deletedAt 非空）→ 不落地，避免凭空多出已删除条目；
+ * - 本地在回收站、备份里是正常记录 → 以备份为准恢复，回收站不阻止恢复；
  * - 两边都有、备份更新 → 覆盖（墓碑也算一次"删除"）；
  * - 备份更旧 → 保留本地，计入 unchanged。
  */
@@ -65,6 +66,13 @@ export function mergeRecords<T extends RecordLike>(
         // 本地不知道这条，且别处已删：不写墓碑，免得回收站凭空多一条
         stats.unchanged++;
       }
+      continue;
+    }
+
+    // 本地已在回收站、备份里仍是正常内容：回收站不阻止备份恢复
+    if (current.deletedAt !== null && record.deletedAt === null) {
+      map.set(record.id, record);
+      stats.updated++;
       continue;
     }
 

@@ -140,7 +140,9 @@ export function CoverCropper({
   useEffect(
     () =>
       registerBackCloser(() => {
-        if (!saving) onCancel();
+        if (saving) return false;
+        onCancel();
+        return true;
       }),
     [onCancel, saving],
   );

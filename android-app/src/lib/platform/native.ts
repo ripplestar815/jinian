@@ -51,6 +51,7 @@ async function callNative(
     | 'testReminder'
     | 'takeLaunchIntent'
     | 'savePhotos'
+    | 'saveExportSession'
     | 'pickMovingPhoto'
     | 'getMovingPhoto'
     | 'clearMovingPhoto'
@@ -59,7 +60,10 @@ async function callNative(
     | 'getWidgetForms'
     | 'bindWidgetForm'
     | 'openAnniversaryWidgetManager'
-    | 'openNotificationSettings',
+    | 'openNotificationSettings'
+    | 'setFocusTimerEnd'
+    | 'clearFocusTimerEnd'
+    | 'shareImage',
   invoke: (bridge: QuickDoNativeBridge, id: string) => void,
   options: { timeoutMs?: number; timeoutMessage: string },
 ): Promise<{ ok: boolean; message: string }> {
@@ -218,6 +222,75 @@ export async function openNativeNotificationSettings(): Promise<void> {
     { timeoutMs: 10_000, timeoutMessage: '打开系统设置超时' },
   );
   if (!ok) throw new Error(message || '打开系统设置失败');
+}
+
+/** 当前原生壳是否支持直接弹出系统分享面板分享图片 */
+export function supportsNativeImageShare(): boolean {
+  if (!isNativePlatform()) return false;
+  const bridge = nativeBridge();
+  return !!bridge && typeof bridge.shareImage === 'function';
+}
+
+/** 当前原生壳是否支持多页会话暂存保存（append/commit/abort） */
+export function canStageNativeExportSession(): boolean {
+  if (!isNativePlatform()) return false;
+  const bridge = nativeBridge();
+  return !!bridge && typeof bridge.saveExportSession === 'function';
+}
+
+/** 把当页图片先写入原生缓存临时文件并暂存到会话中；原生写完立即回调，前端可立刻释放 data URL */
+export async function appendNativeExportSession(
+  sessionId: string,
+  items: Array<{ name: string; dataUrl: string }>,
+): Promise<void> {
+  const { ok, message } = await callNative(
+    'saveExportSession',
+    (bridge, id) =>
+      bridge.saveExportSession?.(JSON.stringify({ action: 'append', sessionId, items }), id),
+    { timeoutMs: 60_000, timeoutMessage: '写入图片缓存超时，请重试' },
+  );
+  if (!ok) throw new Error(message || '暂存图片失败，请重试');
+}
+
+/** 全部页暂存完成后一次提交：原生只弹一次系统「保存到相册」确认框并逐张原字节写入相册 */
+export async function commitNativeExportSession(
+  sessionId: string,
+): Promise<{ saved: number; canceled: boolean }> {
+  const { ok, message } = await callNative(
+    'saveExportSession',
+    (bridge, id) =>
+      bridge.saveExportSession?.(JSON.stringify({ action: 'commit', sessionId }), id),
+    { timeoutMs: 600_000, timeoutMessage: '保存超时，请重试' },
+  );
+  if (!ok) throw new Error(message || '保存失败，请重试');
+  const parsed = parseJson<{ saved?: number }>(message, {});
+  const saved = typeof parsed.saved === 'number' ? parsed.saved : 0;
+  return { saved, canceled: saved === 0 };
+}
+
+/** 保存中途失败时静默中止会话并清理已暂存的原生临时文件（不弹框、不抛出） */
+export function abortNativeExportSession(sessionId: string): void {
+  void callNative(
+    'saveExportSession',
+    (bridge, id) =>
+      bridge.saveExportSession?.(JSON.stringify({ action: 'abort', sessionId }), id),
+    { timeoutMs: 10_000, timeoutMessage: '清理暂存超时' },
+  ).catch(() => {});
+}
+
+/**
+ * 原生端：把一张图片交给系统分享面板（原生只把临时文件 uri 传给面板，不走大图 base64 过桥）。
+ * 返回 true 表示分享面板已成功拉起；临时文件由原生在回到前台/再次分享时清扫。
+ */
+export async function shareNativeImage(item: { name: string; dataUrl: string }): Promise<boolean> {
+  const { ok, message } = await callNative(
+    'shareImage',
+    (bridge, id) => bridge.shareImage?.(JSON.stringify(item), id),
+    { timeoutMs: 20_000, timeoutMessage: '打开分享面板超时，请重试' },
+  );
+  if (!ok) throw new Error(message || '分享失败，请重试');
+  const parsed = parseJson<{ shared?: boolean }>(message, {});
+  return parsed.shared === true;
 }
 
 export type DynamicWallpaperSlot = 'tall' | 'wide';
@@ -437,6 +510,36 @@ export async function openNativeAnniversaryWidgetManager(itemId: string): Promis
   if (!ok) throw new Error(message || '添加到桌面失败');
 }
 
+/** 专注/休息结束的独立系统定时通知：不碰日程提醒列表，进程被清理也能由系统通知服务触发 */
+export async function syncFocusTimerEndNotification(
+  payload: { at: number; title: string; content: string } | null,
+): Promise<boolean> {
+  if (!isNativePlatform()) return false;
+  try {
+    const bridge = nativeBridge();
+    if (!bridge) return false;
+    if (payload === null) {
+      if (typeof bridge.clearFocusTimerEnd !== 'function') return false;
+      const { ok } = await callNative(
+        'clearFocusTimerEnd',
+        (b, id) => b.clearFocusTimerEnd?.(id),
+        { timeoutMs: 4000, timeoutMessage: '清除专注提醒超时' },
+      );
+      return ok;
+    }
+    if (typeof bridge.setFocusTimerEnd !== 'function') return false;
+    const { ok } = await callNative(
+      'setFocusTimerEnd',
+      (b, id) => b.setFocusTimerEnd?.(JSON.stringify(payload), id),
+      { timeoutMs: 5000, timeoutMessage: '设置专注提醒超时' },
+    );
+    return ok;
+  } catch {
+    // 旧原生壳没有这个桥时静默降级：前台计时铃声与本地恢复仍可用
+    return false;
+  }
+}
+
 export interface LaunchIntentPayload {
   scheduleId: string;
   date?: string;
@@ -447,6 +550,8 @@ export interface LaunchIntentPayload {
   anniversaryId?: string;
   /** 点备份提醒进来：打开设置页的备份区域 */
   openSettings?: boolean;
+  /** 点专注结束通知进来：切到专注页 */
+  openFocus?: boolean;
 }
 
 /**
@@ -493,6 +598,7 @@ export async function takeNativeLaunchIntent(): Promise<LaunchIntentPayload | nu
       };
     }
     if (data.openToday === true) return { scheduleId: '', openToday: true };
+    if (data.openFocus === true) return { scheduleId: '', openFocus: true };
     return typeof data.scheduleId === 'string' && data.scheduleId.length > 0 ? data : null;
   } catch {
     return null;

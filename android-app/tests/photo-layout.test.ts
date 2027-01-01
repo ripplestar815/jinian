@@ -5,6 +5,7 @@ import {
   photoLayoutMap,
   photoOffsetPixels,
   photoZIndex,
+  prepareRestoredPhotoLayouts,
   sanitizePhotoLayouts,
 } from '../src/lib/photo-layout.ts';
 import { buildBackup, parseBackup } from '../src/lib/backup.ts';
@@ -94,6 +95,24 @@ function check(name: string, actual: unknown, expected: unknown) {
     y: -100,
     order: 1,
   });
+
+  // P2-3：带 photoLayoutBoardV2 标记的新备份恢复时保留分板偏移；无标记的旧备份恢复时清零旧整墙偏移、保留 order
+  const v2Base = { ...base, extras: { photoLayout: layout, photoLayoutBoardV2: true } };
+  const parsedV2 = parseBackup(JSON.stringify(buildBackup(v2Base)));
+  check('新备份往返保留 photoLayoutBoardV2=true', parsedV2.extras?.photoLayoutBoardV2, true);
+  check(
+    '新备份恢复保留分板偏移',
+    prepareRestoredPhotoLayouts(parsedV2.extras?.photoLayout, parsedV2.extras?.photoLayoutBoardV2 === true),
+    layout,
+  );
+
+  const parsedOld = parseBackup(JSON.stringify(buildBackup({ ...base, extras: { photoLayout: layout } })));
+  check('旧备份无 V2 标记字段', parsedOld.extras?.photoLayoutBoardV2, undefined);
+  check(
+    '旧备份恢复时清零旧整墙 x/y 并保留遮挡顺序 order',
+    prepareRestoredPhotoLayouts(parsedOld.extras?.photoLayout, parsedOld.extras?.photoLayoutBoardV2 === true),
+    [{ id: 'm1#p0', x: 0, y: 0, order: 2 }],
+  );
 }
 
 if (failed > 0) {

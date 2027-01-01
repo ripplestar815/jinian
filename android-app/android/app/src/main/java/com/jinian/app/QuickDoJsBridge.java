@@ -11,15 +11,25 @@ import android.os.Environment;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.util.Base64;
+import android.util.Log;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 
+import androidx.core.content.FileProvider;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -54,6 +64,29 @@ final class QuickDoJsBridge {
     private volatile String pendingMovingCallback;
     private volatile String pendingSaveItems;
     private volatile String pendingSaveCallback;
+    private volatile String pendingExportPayload;
+    private volatile String pendingExportCallback;
+    /** 高清海报多页会话保存串行执行：append/commit/abort 按调用顺序处理 */
+    private final ExecutorService exportExecutor = Executors.newSingleThreadExecutor((runnable) -> {
+        Thread thread = new Thread(runnable, "qd-export-save");
+        thread.setDaemon(true);
+        return thread;
+    });
+    /** 会话 id -> 已暂存的临时文件列表；只保存在内存，进程被杀后由孤儿清扫兜底 */
+    private final Map<String, List<StagedExportFile>> exportSessions = new HashMap<>();
+    private static final int MAX_EXPORT_SESSION_ITEMS = 100;
+
+    private static final class StagedExportFile {
+        final File file;
+        final String name;
+        final boolean isPng;
+
+        StagedExportFile(File file, String name, boolean isPng) {
+            this.file = file;
+            this.name = name;
+            this.isPng = isPng;
+        }
+    }
 
     QuickDoJsBridge(Activity activity, WebView webView) {
         this.activity = activity;
@@ -274,7 +307,7 @@ final class QuickDoJsBridge {
                 resolve(callbackId, false, "没有存储权限，无法保存到相册");
                 return;
             }
-            if (pendingSaveCallback != null) {
+            if (pendingSaveCallback != null || pendingExportCallback != null) {
                 resolve(callbackId, false, "正在申请存储权限，请稍候再试");
                 return;
             }
@@ -287,18 +320,94 @@ final class QuickDoJsBridge {
         savePhotosInternal(itemsJson, callbackId);
     }
 
+    /** 网页调用：QuickDoNative.setFocusTimerEnd(payloadJson, callbackId) —— 登记独立专注到点提醒 */
+    @JavascriptInterface
+    public void setFocusTimerEnd(String payloadJson, String callbackId) {
+        runReminder(() -> {
+            boolean ok = ReminderScheduler.setFocusTimerEnd(activity, payloadJson);
+            resolve(callbackId, ok, ok ? "" : "专注提醒未开启或登记失败");
+        });
+    }
+
+    /** 网页调用：QuickDoNative.clearFocusTimerEnd(callbackId) —— 撤销专注到点提醒 */
+    @JavascriptInterface
+    public void clearFocusTimerEnd(String callbackId) {
+        runReminder(() -> {
+            try {
+                ReminderScheduler.clearFocusTimerEnd(activity);
+                resolve(callbackId, true, "");
+            } catch (Exception e) {
+                Log.w("QuickDoJsBridge", "clearFocusTimerEnd failed", e);
+                resolve(callbackId, false, "清除专注提醒失败");
+            }
+        });
+    }
+
+    /**
+     * 网页调用：QuickDoNative.saveExportSession(payloadJson, callbackId)
+     * 高清海报多页会话保存：append 只把当页写入缓存临时文件并立刻回执；commit 逐张写入相册后清理临时文件；
+     * abort 静默清理。
+     */
+    @JavascriptInterface
+    public void saveExportSession(String payloadJson, String callbackId) {
+        boolean needsPermission = false;
+        try {
+            JSONObject payload = new JSONObject(payloadJson == null ? "" : payloadJson);
+            needsPermission = "commit".equals(payload.optString("action", ""));
+        } catch (Exception ignored) {
+        }
+        if (needsPermission
+                && Build.VERSION.SDK_INT < 29
+                && activity.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                != PackageManager.PERMISSION_GRANTED) {
+            if (!(activity instanceof MainActivity)) {
+                resolve(callbackId, false, "没有存储权限，无法保存到相册");
+                return;
+            }
+            if (pendingSaveCallback != null || pendingExportCallback != null) {
+                resolve(callbackId, false, "正在申请存储权限，请稍候再试");
+                return;
+            }
+            pendingExportPayload = payloadJson;
+            pendingExportCallback = callbackId;
+            activity.runOnUiThread(
+                    () -> ((MainActivity) activity).requestLegacyStoragePermissionInternal());
+            return;
+        }
+        runExport(() -> handleExportSession(payloadJson, callbackId));
+    }
+
+    /** 网页调用：QuickDoNative.shareImage(payloadJson, callbackId) —— 系统分享面板分享一张图片 */
+    @JavascriptInterface
+    public void shareImage(String payloadJson, String callbackId) {
+        runExport(() -> handleShareImage(payloadJson, callbackId));
+    }
+
     /** MainActivity 转发：Android 8/9 存储权限申请结果 */
     void onLegacyStorageResult(boolean granted) {
         String itemsJson = pendingSaveItems;
-        String callbackId = pendingSaveCallback;
+        String saveCallback = pendingSaveCallback;
+        String exportPayload = pendingExportPayload;
+        String exportCallback = pendingExportCallback;
         pendingSaveItems = null;
         pendingSaveCallback = null;
-        if (callbackId == null) return;
-        if (!granted) {
-            resolve(callbackId, false, "没有存储权限，无法保存到相册，请在系统设置里允许后再试");
-            return;
+        pendingExportPayload = null;
+        pendingExportCallback = null;
+        if (saveCallback != null) {
+            if (!granted) {
+                resolve(saveCallback, false, "没有存储权限，无法保存到相册，请在系统设置里允许后再试");
+            } else {
+                savePhotosInternal(itemsJson == null ? "[]" : itemsJson, saveCallback);
+            }
         }
-        savePhotosInternal(itemsJson == null ? "[]" : itemsJson, callbackId);
+        if (exportCallback != null) {
+            if (!granted) {
+                resolve(exportCallback, false, "没有存储权限，无法保存到相册，请在系统设置里允许后再试");
+            } else {
+                String payload = exportPayload == null ? "{}" : exportPayload;
+                runExport(() -> handleExportSession(payload, exportCallback));
+            }
+        }
     }
 
     private void savePhotosInternal(String itemsJson, String callbackId) {
@@ -320,10 +429,12 @@ final class QuickDoJsBridge {
                         continue;
                     }
                     if (bytes.length == 0) continue;
+                    boolean isPng = dataUrl.startsWith("data:image/png")
+                            || name.toLowerCase(Locale.ROOT).endsWith(".png");
                     if (name.isEmpty()) {
-                        name = "jinian-" + System.currentTimeMillis() + ".jpg";
+                        name = "jinian-" + System.currentTimeMillis() + (isPng ? ".png" : ".jpg");
                     }
-                    if (savePhotoBytes(bytes, name)) saved += 1;
+                    if (savePhotoBytes(bytes, name, isPng ? "image/png" : "image/jpeg")) saved += 1;
                 }
                 JSONObject result = new JSONObject();
                 result.put("saved", saved);
@@ -332,6 +443,219 @@ final class QuickDoJsBridge {
                 resolve(callbackId, false, "保存失败，请重试");
             }
         }).start();
+    }
+
+    /** 高清海报多页会话保存：append 暂存到缓存目录，commit 写入相册并清理，abort 清理 */
+    private void handleExportSession(String payloadJson, String callbackId) {
+        List<File> created = new ArrayList<>();
+        String appendKey = null;
+        int appendPrevLen = -1;
+        try {
+            JSONObject payload = new JSONObject(payloadJson == null ? "" : payloadJson);
+            String safeId = payload.optString("sessionId", "").replaceAll("[^a-zA-Z0-9_-]", "");
+            if (safeId.length() > 40) safeId = safeId.substring(0, 40);
+            if (safeId.isEmpty()) {
+                resolve(callbackId, false, "会话参数无效，请重试");
+                return;
+            }
+            String action = payload.optString("action", "");
+            if ("abort".equals(action)) {
+                List<StagedExportFile> oldList;
+                synchronized (exportSessions) {
+                    oldList = exportSessions.remove(safeId);
+                }
+                if (oldList != null) {
+                    for (StagedExportFile item : oldList) deleteQuietly(item.file);
+                }
+                resolve(callbackId, true, "{\"staged\":0}");
+                return;
+            }
+            if ("append".equals(action)) {
+                sweepOrphanCacheFiles("qd-psession-", 24L * 3600L * 1000L);
+                JSONArray items = payload.optJSONArray("items");
+                String stagedJson;
+                synchronized (exportSessions) {
+                    List<StagedExportFile> existing = exportSessions.get(safeId);
+                    List<StagedExportFile> list = existing == null
+                            ? new ArrayList<StagedExportFile>() : existing;
+                    appendPrevLen = list.size();
+                    appendKey = safeId;
+                    int incoming = items == null ? 0 : items.length();
+                    if (incoming == 0 || list.size() + incoming > MAX_EXPORT_SESSION_ITEMS) {
+                        resolve(callbackId, false, "单次暂存页数不合法或超出上限");
+                        return;
+                    }
+                    for (int i = 0; i < incoming; i++) {
+                        JSONObject item = items.optJSONObject(i);
+                        if (item == null) continue;
+                        String dataUrl = item.optString("dataUrl", "");
+                        int comma = dataUrl.indexOf(',');
+                        if (comma < 0) continue;
+                        String name = item.optString("name", "");
+                        boolean isPng = dataUrl.startsWith("data:image/png")
+                                || name.toLowerCase(Locale.ROOT).endsWith(".png");
+                        byte[] bytes = Base64.decode(dataUrl.substring(comma + 1), Base64.DEFAULT);
+                        if (bytes.length == 0) continue;
+                        File file = new File(activity.getCacheDir(),
+                                "qd-psession-" + safeId + "-" + System.currentTimeMillis()
+                                        + "-" + list.size() + "-" + i + (isPng ? ".png" : ".jpg"));
+                        Files.write(file.toPath(), bytes);
+                        created.add(file);
+                        list.add(new StagedExportFile(file, name, isPng));
+                    }
+                    exportSessions.put(safeId, list);
+                    JSONObject result = new JSONObject();
+                    result.put("staged", list.size());
+                    stagedJson = result.toString();
+                }
+                resolve(callbackId, true, stagedJson);
+                return;
+            }
+            if ("commit".equals(action)) {
+                List<StagedExportFile> staged;
+                synchronized (exportSessions) {
+                    staged = exportSessions.remove(safeId);
+                }
+                if (staged == null || staged.isEmpty()) {
+                    resolve(callbackId, false, "还没有可保存的页面，请先重试");
+                    return;
+                }
+                int saved = 0;
+                try {
+                    for (StagedExportFile item : staged) {
+                        try {
+                            String displayName = item.name == null ? "" : item.name;
+                            if (displayName.isEmpty()) {
+                                displayName = "jinian-" + System.currentTimeMillis()
+                                        + (item.isPng ? ".png" : ".jpg");
+                            }
+                            byte[] bytes = Files.readAllBytes(item.file.toPath());
+                            if (savePhotoBytes(bytes, displayName, item.isPng ? "image/png" : "image/jpeg")) {
+                                saved += 1;
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
+                } finally {
+                    for (StagedExportFile item : staged) deleteQuietly(item.file);
+                }
+                JSONObject result = new JSONObject();
+                result.put("saved", saved);
+                resolve(callbackId, true, result.toString());
+                return;
+            }
+            resolve(callbackId, false, "未知的保存指令");
+        } catch (Exception e) {
+            for (File file : created) deleteQuietly(file);
+            if (appendKey != null) {
+                synchronized (exportSessions) {
+                    List<StagedExportFile> list = exportSessions.get(appendKey);
+                    if (list != null && appendPrevLen >= 0) {
+                        while (list.size() > appendPrevLen) list.remove(list.size() - 1);
+                        if (list.isEmpty()) exportSessions.remove(appendKey);
+                    }
+                }
+            }
+            Log.w("QuickDoJsBridge", "saveExportSession failed", e);
+            resolve(callbackId, false, "保存图片失败，请重试");
+        }
+    }
+
+    /** 系统分享面板分享图片：写缓存文件后只把 FileProvider uri 交给面板 */
+    private void handleShareImage(String payloadJson, String callbackId) {
+        File file = null;
+        try {
+            sweepOrphanCacheFiles("qd-share-", 10L * 60L * 1000L);
+            JSONObject item = new JSONObject(payloadJson == null ? "" : payloadJson);
+            String dataUrl = item.optString("dataUrl", "");
+            String name = item.optString("name", "");
+            if (dataUrl.isEmpty()) {
+                resolve(callbackId, false, "图片数据为空，请重试");
+                return;
+            }
+            int comma = dataUrl.indexOf(',');
+            if (comma < 0) {
+                resolve(callbackId, false, "图片格式不正确");
+                return;
+            }
+            boolean isPng = dataUrl.startsWith("data:image/png")
+                    || name.toLowerCase(Locale.ROOT).endsWith(".png");
+            byte[] bytes = Base64.decode(dataUrl.substring(comma + 1), Base64.DEFAULT);
+            if (bytes.length == 0) {
+                resolve(callbackId, false, "图片数据为空，请重试");
+                return;
+            }
+            String displayName = name == null || name.isEmpty()
+                    ? (isPng ? "jinian-moment.png" : "jinian-moment.jpg") : name;
+            String safeName = displayName.replaceAll("[^0-9A-Za-z._\\-\\u4e00-\\u9fa5]", "_");
+            if (safeName.isEmpty()) safeName = isPng ? "jinian-moment.png" : "jinian-moment.jpg";
+            if (safeName.length() > 80) safeName = safeName.substring(safeName.length() - 80);
+            file = new File(activity.getCacheDir(), "qd-share-" + System.currentTimeMillis()
+                    + "-" + (int) (Math.random() * 1000000) + "-" + safeName);
+            Files.write(file.toPath(), bytes);
+            Uri uri = FileProvider.getUriForFile(activity,
+                    activity.getPackageName() + ".fileprovider", file);
+            Intent send = new Intent(Intent.ACTION_SEND)
+                    .setType(isPng ? "image/png" : "image/jpeg")
+                    .putExtra(Intent.EXTRA_STREAM, uri)
+                    .putExtra(Intent.EXTRA_TITLE, displayName)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Intent chooser = Intent.createChooser(send, displayName)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            final File shareFile = file;
+            activity.runOnUiThread(() -> {
+                try {
+                    activity.startActivity(chooser);
+                    resolve(callbackId, true, "{\"shared\":true}");
+                } catch (Exception e) {
+                    Log.w("QuickDoJsBridge", "start share chooser failed", e);
+                    deleteQuietly(shareFile);
+                    resolve(callbackId, false, "分享失败，请重试");
+                }
+            });
+        } catch (Exception e) {
+            if (file != null) deleteQuietly(file);
+            Log.w("QuickDoJsBridge", "shareImage failed", e);
+            resolve(callbackId, false, "分享失败，请重试");
+        }
+    }
+
+    private static void deleteQuietly(File file) {
+        try {
+            if (file != null && file.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                file.delete();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** 清扫超过 24 小时未被清理的缓存临时文件（会话暂存 / 分享临时图） */
+    private void sweepOrphanCacheFiles(String prefix, long maxAgeMs) {
+        sweepCacheFiles(activity, prefix, maxAgeMs);
+    }
+
+    /** 应用回到前台 / 启动时清理超过 10 分钟的历史分享临时图 */
+    static void sweepOldShareFiles(Activity activity) {
+        sweepCacheFiles(activity, "qd-share-", 10L * 60L * 1000L);
+    }
+
+    private static void sweepCacheFiles(Activity activity, String prefix, long maxAgeMs) {
+        try {
+            File dir = activity == null ? null : activity.getCacheDir();
+            File[] files = dir == null ? null : dir.listFiles();
+            if (files == null) return;
+            long now = System.currentTimeMillis();
+            for (File file : files) {
+                String name = file.getName();
+                if (name.startsWith(prefix)
+                        && (name.endsWith(".png") || name.endsWith(".jpg"))
+                        && now - file.lastModified() > maxAgeMs) {
+                    deleteQuietly(file);
+                }
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     /** 网页调用：QuickDoNative.pickMovingPhoto(slot, callbackId) —— 选一张动态照片并导出短视频 */
@@ -402,13 +726,14 @@ final class QuickDoJsBridge {
         }).start();
     }
 
-    /** 写进 MediaStore：Android 10+ 落在「图片/记念」，更老的系统需要存储权限 */
-    private boolean savePhotoBytes(byte[] bytes, String name) {
+    /** 写进 MediaStore：Android 10+ 落在「图片/记念」，更老的系统需要存储权限；按真实格式写 image/png 或 image/jpeg */
+    private boolean savePhotoBytes(byte[] bytes, String name, String mime) {
         Uri uri = null;
         try {
             ContentValues values = new ContentValues();
             values.put(MediaStore.Images.Media.DISPLAY_NAME, name);
-            values.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+            values.put(MediaStore.Images.Media.MIME_TYPE,
+                    mime == null || mime.isEmpty() ? "image/jpeg" : mime);
             if (Build.VERSION.SDK_INT >= 29) {
                 values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/记念");
                 values.put(MediaStore.Images.Media.IS_PENDING, 1);
@@ -474,8 +799,11 @@ final class QuickDoJsBridge {
         pendingMovingSlot = null;
         pendingSaveCallback = null;
         pendingSaveItems = null;
+        pendingExportCallback = null;
+        pendingExportPayload = null;
         widgetExecutor.shutdown();
         reminderExecutor.shutdown();
+        exportExecutor.shutdown();
     }
 
     /** Activity 销毁过程中 JS 仍可能回调；线程池已关闭时安静丢弃即可 */
@@ -489,6 +817,13 @@ final class QuickDoJsBridge {
     private void runReminder(Runnable task) {
         try {
             reminderExecutor.execute(task);
+        } catch (RejectedExecutionException ignored) {
+        }
+    }
+
+    private void runExport(Runnable task) {
+        try {
+            exportExecutor.execute(task);
         } catch (RejectedExecutionException ignored) {
         }
     }
