@@ -11,6 +11,7 @@ import {
   placementFromStickerCenter,
   previewFromDrag,
   previewFromPinch,
+  stickerAnchorMomentId,
   stickerCenterFromPlacement,
   stickerTransformString,
 } from '../src/lib/wall-gesture.ts';
@@ -326,6 +327,52 @@ function pinchStart(a: { x: number; y: number }, b: { x: number; y: number }) {
   } else {
     console.log('✓ 上下边缘自动滚动方向正确');
   }
+}
+
+// ---- 8. 贴纸锚点归属与缺失锚点回退 ----
+{
+  check('tile 照片锚点解析随感 id', stickerAnchorMomentId('tile:m1#p0'), 'm1');
+  check('tile 文字锚点解析随感 id', stickerAnchorMomentId('tile:m1#text'), 'm1');
+  check(
+    'block 锚点解析随感 id',
+    [
+      stickerAnchorMomentId('block:cluster:m2'),
+      stickerAnchorMomentId('block:note:m3'),
+      stickerAnchorMomentId('block:hero:m4'),
+      stickerAnchorMomentId('block:row:m5:2'),
+    ],
+    ['m2', 'm3', 'm4', 'm5'],
+  );
+  check(
+    '页面锚点不绑定随感',
+    [stickerAnchorMomentId('page'), stickerAnchorMomentId('header'), stickerAnchorMomentId('search')],
+    [null, null, null],
+  );
+
+  const anchors = new Map<string, RectBox>();
+  const pageBox: RectBox = { left: 0, top: 0, width: 390, height: 844 };
+  const item: PlacedSticker = {
+    id: 'sp1',
+    stickerId: 'st-check',
+    anchor: 'tile:m1#p0',
+    rx: 0,
+    ry: 0,
+    fx: 0.5,
+    fy: 0.5,
+    scale: 1,
+    rotation: 0,
+    z: 1,
+  };
+  check(
+    '锚定随感不在墙上且禁止回退时隐藏孤儿贴纸',
+    stickerCenterFromPlacement(item, anchors, pageBox, 50, 50, false),
+    null,
+  );
+  check(
+    '活动随感仅因布局块变化缺锚点时仍可回退到页面位置',
+    stickerCenterFromPlacement(item, anchors, pageBox, 50, 50, true) !== null,
+    true,
+  );
 }
 
 if (failed > 0) {

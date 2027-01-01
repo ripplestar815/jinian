@@ -62,10 +62,14 @@ export function planBack(state: BackState, armedAt: number, now: number): BackPl
  * portal 出去的浮层（比如背景裁剪界面）没法靠 App 的 state 判断，
  * 自己注册一个「关掉我」的回调，返回时最先被关掉。
  */
-const closers: Array<() => void> = [];
+const closers: Array<() => void | boolean> = [];
 
-/** 注册；返回取消注册的函数（在 effect 的清理里调用） */
-export function registerBackCloser(close: () => void): () => void {
+/**
+ * 注册；返回取消注册的函数（在 effect 的清理里调用）。
+ * close 返回 false 表示「本次返回已被消费，但浮层暂不关闭（如导出保存中）」——回调留在栈内，不穿透底层；
+ * 返回 void / true 维持原行为：关闭出栈。对旧回调完全兼容。
+ */
+export function registerBackCloser(close: () => void | boolean): () => void {
   closers.push(close);
   return () => {
     const index = closers.lastIndexOf(close);
@@ -73,10 +77,14 @@ export function registerBackCloser(close: () => void): () => void {
   };
 }
 
-/** 有浮层就关掉最上面那个并返回 true（一次性：关掉即出栈） */
+/** 有浮层就处理最上面那个并返回 true（返回非 false 时关掉出栈；返回 false 时保留在栈内） */
 export function runBackCloser(): boolean {
-  const close = closers.pop();
+  const close = closers[closers.length - 1];
   if (!close) return false;
-  close();
+  const result = close();
+  if (result !== false) {
+    const index = closers.lastIndexOf(close);
+    if (index >= 0) closers.splice(index, 1);
+  }
   return true;
 }

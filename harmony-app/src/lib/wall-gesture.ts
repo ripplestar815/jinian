@@ -188,11 +188,41 @@ export function normalizeStickerRotation(value: number): number {
 }
 
 export function anchorPriority(name: string): number {
-  if (name.startsWith('tile:')) return 4;
-  if (name.startsWith('block:')) return 3;
+  if (name.startsWith('tile:')) return 5;
+  if (name.startsWith('block:')) return 4;
+  if (name.startsWith('board:')) return 3;
   if (name === 'search') return 2;
   if (name === 'header') return 1;
   return 0;
+}
+
+/**
+ * 解析贴纸锚点关联的随感 id；
+ * page / header / search 等页面锚点不绑定随感，返回 null。
+ */
+export function stickerAnchorMomentId(anchor: string): string | null {
+  if (anchor.startsWith('tile:')) {
+    const rest = anchor.slice(5);
+    const hash = rest.lastIndexOf('#');
+    const id = hash > 0 ? rest.slice(0, hash) : rest;
+    return id || null;
+  }
+  if (anchor.startsWith('block:')) {
+    const rest = anchor.slice(6);
+    for (const prefix of ['cluster:', 'note:', 'hero:']) {
+      if (rest.startsWith(prefix)) {
+        const id = rest.slice(prefix.length);
+        return id || null;
+      }
+    }
+    if (rest.startsWith('row:')) {
+      const tail = rest.slice(4);
+      const lastColon = tail.lastIndexOf(':');
+      const id = lastColon > 0 ? tail.slice(0, lastColon) : tail;
+      return id || null;
+    }
+  }
+  return null;
 }
 
 /** 找离落点最近的内容锚点：优先瓦片，其次块，再到搜索栏 / 页头 */
@@ -243,20 +273,210 @@ export function clampStickerCenter(
   };
 }
 
-/** 图片底部是否在木板内 */
-export function readWallBox(page: HTMLElement): RectBox {
-  const pageRect = page.getBoundingClientRect();
-  const wall = page.querySelector<HTMLElement>('.moment-wall');
-  if (!wall) {
-    return { left: 0, top: 0, width: Math.max(1, pageRect.width), height: Math.max(1, pageRect.height) };
+/** 多个矩形相对同一坐标系的联合外接框 */
+export function unionRects(rects: readonly RectBox[]): RectBox | null {
+  if (rects.length === 0) return null;
+  let left = Infinity;
+  let top = Infinity;
+  let right = -Infinity;
+  let bottom = -Infinity;
+  for (const rect of rects) {
+    left = Math.min(left, rect.left);
+    top = Math.min(top, rect.top);
+    right = Math.max(right, rect.left + rect.width);
+    bottom = Math.max(bottom, rect.top + rect.height);
   }
-  const rect = wall.getBoundingClientRect();
+  if (!Number.isFinite(left) || !Number.isFinite(top)) return null;
+  return { left, top, width: Math.max(1, right - left), height: Math.max(1, bottom - top) };
+}
+
+/** 贴纸活动兜底范围：所有软木板的联合外接框（相对页面左上角）。拖拽限制请用单块木板内框 */
+export function readWallBox(page: HTMLElement): RectBox {
+  const boxes = readBoardBoxes(page);
+  const pageRect = page.getBoundingClientRect();
+  return (
+    unionRects(boxes) ?? {
+      left: 0,
+      top: 0,
+      width: Math.max(1, pageRect.width),
+      height: Math.max(1, pageRect.height),
+    }
+  );
+}
+
+/** 页面上每一块独立软木板（.moment-wall）的矩形（相对页面左上角，不包含日期分隔条） */
+export function readBoardBoxes(page: HTMLElement): RectBox[] {
+  const pageRect = page.getBoundingClientRect();
+  const boxes: RectBox[] = [];
+  page.querySelectorAll<HTMLElement>('.moment-wall').forEach((wall) => {
+    const rect = wall.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    boxes.push({
+      left: rect.left - pageRect.left,
+      top: rect.top - pageRect.top,
+      width: rect.width,
+      height: rect.height,
+    });
+  });
+  return boxes;
+}
+
+/** 贴纸边缘离软木板外沿的安全内缩（避开 3px 墨线 + 约 4.5px 橡木内框） */
+export const BOARD_STICKER_EDGE_INSET = 10;
+
+/** 把一块木板外框矩形内缩成贴纸可用的活动内框 */
+export function innerBoardClampBox(
+  board: RectBox,
+  inset = BOARD_STICKER_EDGE_INSET,
+): RectBox {
+  const padX = Math.min(inset, Math.max(0, board.width) / 4);
+  const padY = Math.min(inset, Math.max(0, board.height) / 4);
   return {
-    left: rect.left - pageRect.left,
-    top: rect.top - pageRect.top,
-    width: Math.max(1, rect.width),
-    height: Math.max(1, rect.height),
+    left: board.left + padX,
+    top: board.top + padY,
+    width: Math.max(1, board.width - padX * 2),
+    height: Math.max(1, board.height - padY * 2),
   };
+}
+
+function pointRectDistance(cx: number, cy: number, b: RectBox): number {
+  const dx = cx < b.left ? b.left - cx : cx > b.left + b.width ? cx - (b.left + b.width) : 0;
+  const dy = cy < b.top ? b.top - cy : cy > b.top + b.height ? cy - (b.top + b.height) : 0;
+  return Math.hypot(dx, dy);
+}
+
+/**
+ * 点 (cx, cy) 属于哪一块木板：
+ * - 点在任一木板内 → 直接归该木板（木板互不重叠）；
+ * - 点落在两块木板之间的日期分隔区 → 归离点最近的那块木板；两块等距时归 preferred（避免在缝上左右横跳）。
+ */
+export function resolveBoardBoxForPoint(
+  boards: readonly RectBox[],
+  cx: number,
+  cy: number,
+  preferred?: RectBox | null,
+): RectBox | null {
+  if (boards.length === 0) return null;
+  let best: RectBox | null = null;
+  let bestDist = Infinity;
+  for (const b of boards) {
+    if (b.width <= 0 || b.height <= 0) continue;
+    const d = pointRectDistance(cx, cy, b);
+    if (d < bestDist - 0.5) {
+      bestDist = d;
+      best = b;
+    }
+  }
+  if (!best) return null;
+  if (preferred) {
+    const prefMatch =
+      boards.find(
+        (b) =>
+          b.left === preferred.left &&
+          b.top === preferred.top &&
+          b.width === preferred.width &&
+          b.height === preferred.height,
+      ) ??
+      (preferred.width > 0 && preferred.height > 0 ? preferred : null);
+    if (prefMatch && Math.abs(pointRectDistance(cx, cy, prefMatch) - bestDist) <= 0.5) {
+      return prefMatch;
+    }
+  }
+  return best;
+}
+
+/** 贴纸在某点的活动限制框：只取所属那一块木板的内框，绝不把日期分隔缝包进去 */
+export function stickerBoardInnerClampBox(
+  boards: readonly RectBox[],
+  cx: number,
+  cy: number,
+  fallback: RectBox,
+  preferred?: RectBox | null,
+  inset = BOARD_STICKER_EDGE_INSET,
+): RectBox {
+  const b = resolveBoardBoxForPoint(boards, cx, cy, preferred);
+  return b ? innerBoardClampBox(b, inset) : fallback;
+}
+
+/** block: 锚点因当天分组变化而消失时，优先回退到同一随感仍在的第一张瓦片锚点 */
+export function findMomentFallbackAnchor(
+  anchors: ReadonlyMap<string, RectBox>,
+  momentId: string | null,
+): string | undefined {
+  if (!momentId) return undefined;
+  for (const name of anchors.keys()) {
+    if (name.startsWith('tile:') && stickerAnchorMomentId(name) === momentId) return name;
+  }
+  return undefined;
+}
+
+/**
+ * 一次性把遗留的 page 锚点贴纸迁移到离它原位置最近的稳定内容锚点（tile / block / board / search / header）。
+ * page 锚点按页面总高度比例定位，拆木板加高页面后会整体纵向漂移；转成具体锚点后就跟着锚点走。
+ * 若页面还没有任何内容锚点则保持原样（返回 changed=false 的对应项）。
+ */
+export interface LegacyBoardContentSlice {
+  /** 木板外框顶相对页面顶的偏移（px） */
+  outerTopInPage: number;
+  clientHeight: number;
+  paddingTop: number;
+  paddingBottom: number;
+}
+
+/**
+ * 估算「拆成按天多板之前」单块软木墙的完整页面高度（相对页顶）。
+ * 旧单墙内部各块按块间距紧挨着排；拆成 N 块按天木板后，每块多出上下 padding 与边框，块间还有日期分隔条。
+ * 因此旧墙内容净高 = Σ(各板 clientHeight - 上下 padding) + 板间接缝补回的块间距估算，再加回页头偏移与一套边距。
+ * 比直接累加新木板总高精确得多，避免越靠下的旧 page 贴纸被系统性往下推。
+ */
+export function estimateLegacyPageHeight(
+  slices: readonly LegacyBoardContentSlice[],
+  fallbackHeight: number,
+  interBlockGapPx = 16,
+): number {
+  if (slices.length === 0) return fallbackHeight;
+  let contentSum = 0;
+  for (const s of slices) {
+    contentSum += Math.max(0, s.clientHeight - s.paddingTop - s.paddingBottom);
+  }
+  const first = slices[0];
+  const last = slices[slices.length - 1];
+  const joins = Math.max(0, slices.length - 1);
+  const estimated =
+    first.outerTopInPage +
+    6 +
+    first.paddingTop +
+    contentSum +
+    joins * interBlockGapPx +
+    last.paddingBottom +
+    6 +
+    20;
+  return estimated > 200 ? estimated : fallbackHeight;
+}
+
+export function migratePageAnchoredStickers(
+  items: readonly PlacedSticker[],
+  anchors: ReadonlyMap<string, RectBox>,
+  pageBox: RectBox,
+): { next: PlacedSticker[]; changed: boolean } {
+  let changed = false;
+  const next = items.map((item) => {
+    if (item.anchor !== 'page') return item;
+    const cx = item.rx * pageBox.width;
+    const cy = item.ry * pageBox.height;
+    const picked = pickStickerAnchor(anchors, cx, cy, pageBox);
+    if (picked.name === 'page') return item;
+    const rx = (cx - picked.box.left) / Math.max(1, picked.box.width);
+    const ry = (cy - picked.box.top) / Math.max(1, picked.box.height);
+    changed = true;
+    return {
+      ...item,
+      anchor: picked.name,
+      rx: clampNumber(rx, -20, 20),
+      ry: clampNumber(ry, -20, 20),
+    };
+  });
+  return { next, changed };
 }
 
 /**
@@ -271,24 +491,57 @@ export function stickerCenterFromPlacement(
   baseHeight: number,
   fallbackToPageFraction: boolean,
   clampBox: RectBox = pageBox,
+  fallbackAnchorName?: string,
+  boards?: readonly RectBox[],
 ): Point | null {
   let cx = 0;
   let cy = 0;
+  let preferredBoard: RectBox | null = null;
   if (item.anchor === 'page') {
     cx = item.rx * pageBox.width;
     cy = item.ry * pageBox.height;
   } else {
     const anchor = anchors.get(item.anchor);
-    if (!anchor) {
-      if (!fallbackToPageFraction) return null;
-      cx = item.fx * pageBox.width;
-      cy = item.fy * pageBox.height;
-    } else {
+    if (anchor) {
       cx = anchor.left + item.rx * anchor.width;
       cy = anchor.top + item.ry * anchor.height;
+    } else {
+      // block 分组变了但随感还在：优先吸附到该随感的首张照片瓦片上
+      const fallbackBox =
+        item.anchor.startsWith('block:') && fallbackAnchorName
+          ? anchors.get(fallbackAnchorName)
+          : undefined;
+      if (fallbackBox) {
+        const rx = clampNumber(item.rx, 0, 1);
+        const ry = clampNumber(item.ry, 0, 1);
+        cx = fallbackBox.left + rx * fallbackBox.width;
+        cy = fallbackBox.top + ry * fallbackBox.height;
+      } else {
+        if (!fallbackToPageFraction) return null;
+        cx = item.fx * pageBox.width;
+        cy = item.fy * pageBox.height;
+      }
+    }
+    if (boards && boards.length > 0) {
+      const ab = anchor
+        ? { x: anchor.left + anchor.width / 2, y: anchor.top + anchor.height / 2 }
+        : null;
+      preferredBoard = ab ? resolveBoardBoxForPoint(boards, ab.x, ab.y) : null;
     }
   }
-  return clampStickerCenter(cx, cy, baseWidth, baseHeight, item.scale, clampBox, item.rotation ?? 0);
+  const effectiveClamp =
+    boards && boards.length > 0
+      ? stickerBoardInnerClampBox(boards, cx, cy, clampBox, preferredBoard)
+      : clampBox;
+  return clampStickerCenter(
+    cx,
+    cy,
+    baseWidth,
+    baseHeight,
+    item.scale,
+    effectiveClamp,
+    item.rotation ?? 0,
+  );
 }
 
 /** 由屏幕预览位姿生成要保存的 PlacedSticker */

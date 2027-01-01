@@ -20,6 +20,7 @@ import { describeReminder, reminderSlotOf } from '../lib/reminders';
 import { TimePicker } from './TimePicker';
 import { DatePicker } from './DatePicker';
 import { ScheduleDetailBody } from './ScheduleDetailBody';
+import { quickToggleLabel, canQuickToggle } from '../lib/schedule-quick';
 
 interface Draft {
   id: string | null;
@@ -52,6 +53,10 @@ interface Props {
   onRequestPermission?: () => Promise<boolean>;
   /** 从平板右侧预览栏点「编辑」进来时直接停在表单 */
   startInEdit?: boolean;
+  /** 详情快捷动作：今日打卡 / 完成（含取消），父级负责写入与撤销 Toast */
+  onQuickToggle?: (schedule: Schedule) => void;
+  /** 详情快捷动作：推到明天，父级负责写入与撤销 Toast */
+  onQuickPostpone?: (schedule: Schedule) => void;
 }
 
 function createDraft(today: string, raw = '', notify: { enabled: boolean; time: string }): Draft {
@@ -104,6 +109,8 @@ export function ScheduleSheet({
   onDelete,
   onRequestPermission,
   startInEdit = false,
+  onQuickToggle,
+  onQuickPostpone,
 }: Props) {
   const key = initial ? initial.id : 'create';
   const notify = useNotifyPrefs();
@@ -351,6 +358,9 @@ export function ScheduleSheet({
 
   // 详情：只读。要改再点「编辑」进编辑表单，避免点开一条日程就被塞进输入态
   if (viewing && initial) {
+    const showQuickToggle = Boolean(onQuickToggle && canQuickToggle(initial, today));
+    const showQuickBar = showQuickToggle || Boolean(onQuickPostpone);
+    const quickSingle = (showQuickToggle ? 1 : 0) + (onQuickPostpone ? 1 : 0) === 1;
     return (
       <>
         <div className="backdrop" onClick={onClose} />
@@ -379,6 +389,30 @@ export function ScheduleSheet({
           </div>
 
           <div className="save-bar detail-view-bar">
+            {showQuickBar ? (
+              <div className={`detail-quick-actions${quickSingle ? ' is-single' : ''}`}>
+                {showQuickToggle ? (
+                  <button
+                    type="button"
+                    className="detail-quick-btn is-check"
+                    onClick={() => onQuickToggle?.(initial)}
+                  >
+                    <span className="detail-quick-icon" aria-hidden="true">✓</span>
+                    {quickToggleLabel(initial, today)}
+                  </button>
+                ) : null}
+                {onQuickPostpone ? (
+                  <button
+                    type="button"
+                    className="detail-quick-btn is-tomorrow"
+                    onClick={() => onQuickPostpone(initial)}
+                  >
+                    <span className="detail-quick-icon" aria-hidden="true">→</span>
+                    推到明天
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
             <button
               ref={editButtonRef}
               type="button"

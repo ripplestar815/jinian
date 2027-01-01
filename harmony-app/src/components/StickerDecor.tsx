@@ -6,6 +6,7 @@ import type {
   RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { registerBackCloser } from '../lib/back';
 import {
   MAX_PLACED_STICKERS,
   STICKER_UPDATED_EVENT,
@@ -30,12 +31,20 @@ import { MOMENT_WALL_MOVED_EVENT } from '../lib/photo-layout';
 import {
   clampNumber,
   clampStickerCenter,
+  innerBoardClampBox,
   normalizeStickerRotation,
   pinchMetrics,
   placementFromStickerCenter,
   previewFromDrag,
   previewFromPinch,
+  readBoardBoxes,
   readWallBox,
+  findMomentFallbackAnchor,
+  estimateLegacyPageHeight,
+  migratePageAnchoredStickers,
+  resolveBoardBoxForPoint,
+  stickerAnchorMomentId,
+  stickerBoardInnerClampBox,
   stickerCenterFromPlacement,
   stickerTransformString,
 } from '../lib/wall-gesture';
@@ -48,7 +57,11 @@ interface Props {
   library: StickerLibraryState;
   /** 布局变化时触发重新测量（块 / 瓦片 / 宽屏 / 筛选变化） */
   layoutKey: string;
+  /** 随感列表加载中：此时木板 DOM 可能尚未渲染，绝不迁移旧 page 贴纸或写库 */
+  loading?: boolean;
   filtering: boolean;
+  /** 当前墙上可见随感 id：锚定到已删除 / 未显示随感的贴纸不回退到页面坐标 */
+  visibleMomentIds: ReadonlySet<string>;
   decorating: boolean;
   onExitDecorating: () => void;
   onManageStickers: () => void;
@@ -87,6 +100,8 @@ interface GestureState {
   startScale: number;
   startRotation: number;
   currentPose: StickerPose;
+  /** 本次手势锁定的木板活动内框：整段拖动 / 捏合只在所在那块木板内活动，不进日期分隔区 */
+  boardBox: RectBox;
   moved: boolean;
   ended: boolean;
   removeListeners: () => void;
@@ -147,7 +162,9 @@ export function StickerDecor({
   pageRef,
   library,
   layoutKey,
+  loading = false,
   filtering,
+  visibleMomentIds,
   decorating,
   onExitDecorating,
   onManageStickers,
@@ -178,6 +195,7 @@ export function StickerDecor({
       if (!page) return [];
       const pageBox = readPageBox(page);
       const wallBox = readWallBox(page);
+      const boards = readBoardBoxes(page);
       const anchors = measureAnchors(page);
       const next: MeasuredSticker[] = [];
       for (const item of items) {
@@ -195,14 +213,23 @@ export function StickerDecor({
           });
           continue;
         }
+        const anchorMomentId = stickerAnchorMomentId(item.anchor);
+        const allowPageFallback =
+          !filtering && (anchorMomentId === null || visibleMomentIds.has(anchorMomentId));
+        const fallbackAnchor =
+          item.anchor.startsWith('block:')
+            ? findMomentFallbackAnchor(anchors, anchorMomentId)
+            : undefined;
         const center = stickerCenterFromPlacement(
           item,
           anchors,
           pageBox,
           base.width,
           base.height,
-          !filtering,
+          allowPageFallback,
           wallBox,
+          fallbackAnchor,
+          boards,
         );
         if (!center) continue;
         next.push({
@@ -216,7 +243,7 @@ export function StickerDecor({
       }
       return next;
     },
-    [filtering, library, pageRef],
+    [filtering, library, pageRef, visibleMomentIds],
   );
 
   /** 同步把 placed 与 measured 一起提交，彻底消除「先回到旧位置一帧再跳回」的闪帧 */
@@ -251,6 +278,54 @@ export function StickerDecor({
   useLayoutEffect(() => {
     measureSync();
   }, [measureSync, layoutKey, placed, loaded, library]);
+
+  // 拆成多块按天木板后：旧版 anchor==='page' 的贴纸若继续按新页面总高度比例算会纵向漂移。
+  // 在「非加载中、非筛选的全量布局」且木板与真实内容锚点均已渲染时，按旧整墙净高估算迁移一次到最近 tile/block/board 锚点；
+  // 条件不满足时直接返回且不写 migrated 标记、不写库，留给下一轮 layoutKey 重试。
+  const pageAnchorMigratedRef = useRef(false);
+  useLayoutEffect(() => {
+    if (!loaded || loading || filtering || pageAnchorMigratedRef.current) return;
+    const page = pageRef.current;
+    if (!page) return;
+    const items = placedRef.current;
+    if (!items.some((item) => item.anchor === 'page')) {
+      pageAnchorMigratedRef.current = true;
+      return;
+    }
+    const boards = Array.from(page.querySelectorAll<HTMLElement>('.moment-wall'));
+    if (boards.length === 0) return;
+    const anchors = measureAnchors(page);
+    let hasContentAnchor = false;
+    for (const key of anchors.keys()) {
+      if (key.startsWith('tile:') || key.startsWith('block:')) {
+        hasContentAnchor = true;
+        break;
+      }
+    }
+    if (!hasContentAnchor) return; // 只有 header/search 锚点时不迁移
+    const pageBox = readPageBox(page);
+    const pageRect = page.getBoundingClientRect();
+    const legacyHeight = estimateLegacyPageHeight(
+      boards.map((b) => {
+        const bcs = getComputedStyle(b);
+        return {
+          outerTopInPage: b.getBoundingClientRect().top - pageRect.top,
+          clientHeight: b.clientHeight,
+          paddingTop: Number.parseFloat(bcs.paddingTop) || 0,
+          paddingBottom: Number.parseFloat(bcs.paddingBottom) || 0,
+        };
+      }),
+      pageBox.height,
+    );
+    const { next, changed } = migratePageAnchoredStickers(items, anchors, {
+      left: 0,
+      top: 0,
+      width: pageBox.width,
+      height: legacyHeight,
+    });
+    pageAnchorMigratedRef.current = true;
+    if (changed) applyPlaced(next);
+  }, [loaded, loading, filtering, layoutKey, pageRef, applyPlaced]);
 
   useEffect(() => {
     let alive = true;
@@ -332,7 +407,8 @@ export function StickerDecor({
     const page = pageRef.current;
     if (!page) return null;
     const pageBox = readPageBox(page);
-    const clampBox = readWallBox(page);
+    // 锁死在本次手势所属的那一块木板内框：绝不跨入日期分隔条或相邻木板
+    const clampBox = gesture.boardBox;
     if (gesture.mode === 'pinch' && gesture.pointers.size >= 2) {
       const points = Array.from(gesture.pointers.values());
       return previewFromPinch(
@@ -477,9 +553,19 @@ export function StickerDecor({
         placedRef.current.map((item) => (item.id === placedItem.id ? placedItem : item)),
       );
       const savedItem = cleanNext.find((item) => item.id === gesture.id) ?? placedItem;
+      // 用松手后的持久化数据反推一次精确中心（和后续 measureSync 完全同一公式），彻底消除松手微跳
+      const committedCenter = stickerCenterFromPlacement(
+        savedItem,
+        anchors,
+        pageBox,
+        gesture.baseWidth,
+        gesture.baseHeight,
+        true,
+        gesture.boardBox,
+      );
       const exactPose: StickerPose = {
-        left: pose.left,
-        top: pose.top,
+        left: committedCenter ? committedCenter.x : pose.left,
+        top: committedCenter ? committedCenter.y : pose.top,
         scale: savedItem.scale,
         rotation: savedItem.rotation,
       };
@@ -564,6 +650,14 @@ export function StickerDecor({
         scale: measuredItem.item.scale,
         rotation: measuredItem.item.rotation,
       };
+      const pageEl = pageRef.current;
+      const startBoards = pageEl ? readBoardBoxes(pageEl) : [];
+      const startBoard = resolveBoardBoxForPoint(startBoards, initialPose.left, initialPose.top);
+      const startBoardBox = startBoard
+        ? innerBoardClampBox(startBoard)
+        : pageEl
+          ? readWallBox(pageEl)
+          : { left: 0, top: 0, width: 360, height: 640 };
       const gesture: GestureState = {
         id,
         mode: 'drag',
@@ -581,6 +675,7 @@ export function StickerDecor({
         startScale: initialPose.scale,
         startRotation: initialPose.rotation,
         currentPose: initialPose,
+        boardBox: startBoardBox,
         moved: false,
         ended: false,
         removeListeners: () => {},
@@ -675,6 +770,7 @@ export function StickerDecor({
       }
       const pageRect = page.getBoundingClientRect();
       const wallBox = readWallBox(page);
+      const boards = readBoardBoxes(page);
       const scroller = page.closest('.main') as HTMLElement | null;
       const scrollerRect = scroller?.getBoundingClientRect();
       const visibleCenterX = scrollerRect
@@ -686,13 +782,16 @@ export function StickerDecor({
       const base = stickerBaseSize(def);
       const maxZ = placedRef.current.reduce((max, item) => Math.max(max, item.z), 0);
       const rotation = Math.round((Math.random() * 10 - 5) * 10) / 10;
+      const rawCx = visibleCenterX - pageRect.left;
+      const rawCy = visibleCenterY - pageRect.top;
+      const boardClampBox = stickerBoardInnerClampBox(boards, rawCx, rawCy, wallBox);
       const start = clampStickerCenter(
-        visibleCenterX - pageRect.left,
-        visibleCenterY - pageRect.top,
+        rawCx,
+        rawCy,
         base.width,
         base.height,
         1,
-        wallBox,
+        boardClampBox,
         rotation,
       );
       const baseItem: PlacedSticker = {
@@ -765,6 +864,7 @@ export function StickerDecor({
       const page = pageRef.current;
       const pageBox = page ? readPageBox(page) : null;
       const wallBox = page ? readWallBox(page) : null;
+      const boards = page ? readBoardBoxes(page) : [];
       const anchors = page ? measureAnchors(page) : null;
       const current = measuredRef.current.find((entry) => entry.item.id === selectedId);
       const next = placedRef.current.map((item) => {
@@ -773,13 +873,14 @@ export function StickerDecor({
         const rotation = normalizeStickerRotation(patch.rotation ?? item.rotation);
         const candidate: PlacedSticker = { ...item, ...patch, scale, rotation };
         if (!pageBox || !wallBox || !anchors || !current) return candidate;
+        const box = stickerBoardInnerClampBox(boards, current.left, current.top, wallBox);
         const center = clampStickerCenter(
           current.left,
           current.top,
           current.baseWidth,
           current.baseHeight,
           scale,
-          wallBox,
+          box,
           rotation,
         );
         return placementFromStickerCenter(
@@ -810,6 +911,19 @@ export function StickerDecor({
     ? placed.find((item) => item.id === selectedId) ?? null
     : null;
   const selectedDef = selectedItem ? resolveSticker(selectedItem.stickerId, library) : null;
+
+  // 系统返回 / 侧滑：装饰态下先取消选中贴纸，没有选中再退出装饰模式；抠图工坊打开时交给工坊自己处理
+  const selectedIdRef = useRef(selectedId);
+  selectedIdRef.current = selectedId;
+  const exitDecoratingRef = useRef(onExitDecorating);
+  exitDecoratingRef.current = onExitDecorating;
+  useEffect(() => {
+    if (!decorating || trayMakerFile) return;
+    return registerBackCloser(() => {
+      if (selectedIdRef.current !== null) setSelectedId(null);
+      else exitDecoratingRef.current();
+    });
+  }, [decorating, trayMakerFile]);
 
   const trayList = useMemo(() => library.custom.slice().reverse(), [library]);
 

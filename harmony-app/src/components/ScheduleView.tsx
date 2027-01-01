@@ -34,6 +34,10 @@ interface Props {
   onOpen: (schedule: Schedule) => void;
   onToggleOpen: (schedule: Schedule) => void;
   onToggleCompleted: (schedule: Schedule) => void;
+  /** 列表左滑「明天」：把该日程开始日推到明天 */
+  onPostponeTomorrow?: (schedule: Schedule) => void;
+  /** 列表左滑「删除」：进回收站并可撤销 */
+  onDeleteSchedule?: (schedule: Schedule) => void;
   onClearCompleted: (ids: readonly string[]) => Promise<void>;
   onNew: () => void;
   loading: boolean;
@@ -78,6 +82,8 @@ export function ScheduleView({
   onOpen,
   onToggleOpen,
   onToggleCompleted,
+  onPostponeTomorrow,
+  onDeleteSchedule,
   onClearCompleted,
   onNew,
   loading,
@@ -172,6 +178,12 @@ export function ScheduleView({
         onToggleComplete={() => runRowToggle(() => onToggleOpen(s))}
         toggleLabel={isDaily ? () => `今天打卡「${s.title}」` : undefined}
         onClick={() => runRowOpen(() => onOpen(s))}
+        swipe={{
+          onToggle: () => runRowToggle(() => onToggleOpen(s)),
+          toggleHint: isDaily ? '打卡' : '完成',
+          onTomorrow: onPostponeTomorrow ? () => onPostponeTomorrow(s) : undefined,
+          onDelete: onDeleteSchedule ? () => onDeleteSchedule(s) : undefined,
+        }}
       />
     );
   };
@@ -230,6 +242,12 @@ export function ScheduleView({
             : undefined
         }
         onClick={() => runRowOpen(() => onOpen(s))}
+        swipe={{
+          onToggle: canToggle ? () => runRowToggle(() => onToggleOpen(s)) : undefined,
+          toggleHint: isDaily ? (todayChecked ? '取消打卡' : '打卡') : '完成',
+          onTomorrow: onPostponeTomorrow ? () => onPostponeTomorrow(s) : undefined,
+          onDelete: onDeleteSchedule ? () => onDeleteSchedule(s) : undefined,
+        }}
       />
     );
   };

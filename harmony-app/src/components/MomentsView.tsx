@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
 import { formatMD, toISO } from '../lib/date';
+import { collectDayViewerPhotos, dayDividerLabel, localDayKey, planDayWalls } from '../lib/day-wall';
 import { momentPhotos, matchMomentSearch } from '../lib/moments';
-import { planMomentWall } from '../lib/moment-wall';
 import type { MomentWallBlock, MomentWallTile } from '../lib/moment-wall';
 import {
   MOMENT_WALL_MOVED_EVENT,
@@ -15,6 +15,7 @@ import {
 } from '../lib/photo-layout';
 import type { PhotoLayoutEntry } from '../lib/photo-layout';
 import { loadPhotoLayouts, savePhotoLayouts } from '../lib/photo-layout-store';
+import { photoSaveName } from '../lib/photo-save';
 import {
   PHOTO_CARD_HOLD_MS,
   baseCenterFromRect,
@@ -24,7 +25,10 @@ import {
   photoTransformString,
 } from '../lib/wall-gesture';
 import { useStickerLibrary } from '../hooks/useStickerLibrary';
+import { DayBoardExportSheet } from './DayBoardExportSheet';
+import { DayMomentsEditSheet } from './DayMomentsEditSheet';
 import { MomentsIcon } from './Icons';
+import { PhotoViewer } from './PhotoViewer';
 import { StickerDecor } from './StickerDecor';
 import { ThemeToggle } from './ThemeToggle';
 import type { Moment } from '../types';
@@ -38,6 +42,10 @@ interface Props {
   onNew: () => void;
   /** 从贴纸托盘跳到设置里的贴纸管理 */
   onManageStickers?: () => void;
+  /** 「编辑」这一天的随感：纯存储增删（不自动关闭外层弹层），保存面板统一一次提交 */
+  onSaveMoment?: (moment: Moment) => Promise<void>;
+  onDeleteMoment?: (id: string) => Promise<void>;
+  onMomentsEdited?: (result: { savedCount: number; deletedCount: number }) => void;
 }
 
 const BLANK_LONG_PRESS_MS = 430;
@@ -106,11 +114,32 @@ function releasePointerCapture(element: Element, pointerId: number): void {
   }
 }
 
-export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onManageStickers }: Props) {
+export function MomentsView({
+  moments,
+  loading,
+  wide = false,
+  onOpen,
+  onNew,
+  onManageStickers,
+  onSaveMoment,
+  onDeleteMoment,
+  onMomentsEdited,
+}: Props) {
   const photoCount = moments.reduce((sum, moment) => sum + momentPhotos(moment).length, 0);
   const library = useStickerLibrary();
   const [query, setQuery] = useState('');
   const [decorating, setDecorating] = useState(false);
+  const [wallViewer, setWallViewer] = useState<{
+    items: Array<{ src: string; name: string }>;
+    index: number;
+  } | null>(null);
+  const [exportBoard, setExportBoard] = useState<{ day: string; boardEl: HTMLElement } | null>(null);
+  const [editDay, setEditDay] = useState<string | null>(null);
+  /** 弹层（导出 / 大图 / 编辑这一天）打开期间，禁止外层木板长按贴纸或拖卡响应穿透冒泡 */
+  const overlayOpenRef = useRef(false);
+  overlayOpenRef.current = Boolean(exportBoard || wallViewer || editDay);
+  /** 手指落下时命中的点击分区；卡片 setPointerCapture 后 click 会派到外层，靠它判断分区 */
+  const pressedZoneRef = useRef<'photo' | 'caption' | 'note'>('photo');
   const [photoLayout, setPhotoLayout] = useState<PhotoLayoutEntry[]>([]);
   const [wallWidth, setWallWidth] = useState(0);
   const filtering = query.trim().length > 0;
@@ -129,14 +158,22 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
     [moments, query, filtering],
   );
   const searchEmptyText = `没有找到与「${query.trim()}」匹配的随感`;
-  const blocks = useMemo(() => planMomentWall(filtered, { wide }), [filtered, wide]);
+  const visibleMomentIds = useMemo(() => new Set(filtered.map((moment) => moment.id)), [filtered]);
+  const dayWalls = useMemo(() => planDayWalls(filtered, { wide }), [filtered, wide]);
+  const allBlocks = useMemo(() => dayWalls.flatMap((item) => item.blocks), [dayWalls]);
+  /** 「编辑这一天」始终取当天完整所有随感（不经过搜索关键词过滤），顺序与当天木板一致 */
+  const editDayMoments = useMemo(
+    () => (editDay ? moments.filter((m) => localDayKey(m.createdAt) === editDay) : []),
+    [moments, editDay],
+  );
+  const canEditDay = Boolean(onSaveMoment && onDeleteMoment);
   const layoutMap = useMemo(() => photoLayoutMap(photoLayout), [photoLayout]);
   const layoutKey = useMemo(
     () =>
-      `${wide ? 'w' : 'n'}:${filtering ? query.trim() : ''}:${loading ? '1' : '0'}:${blocks
-        .map((block) => `${block.id}[${block.tiles.map((tile) => tile.id).join(',')}]`)
-        .join('|')}`,
-    [blocks, filtering, loading, query, wide],
+      `${wide ? 'w' : 'n'}:${filtering ? query.trim() : ''}:${loading ? '1' : '0'}:${dayWalls
+        .map((d) => `${d.day}(${d.blocks.map((block) => `${block.id}[${block.tiles.map((tile) => tile.id).join(',')}]`).join('|')})`)
+        .join(';')}`,
+    [dayWalls, filtering, loading, query, wide],
   );
   useEffect(() => {
     let alive = true;
@@ -160,95 +197,108 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
   }, []);
 
   useLayoutEffect(() => {
-    const wall = wallRef.current;
-    if (!wall) {
+    const wrap = wallRef.current;
+    if (!wrap) {
       setWallWidth(0);
       return;
     }
     const measure = () => {
-      const next = wall.getBoundingClientRect().width;
+      const firstBoard = wrap.querySelector<HTMLElement>('.moment-wall');
+      const next = firstBoard ? firstBoard.getBoundingClientRect().width : 0;
       setWallWidth((prev) => (prev === next ? prev : next));
     };
     measure();
+    const boards = Array.from(wrap.querySelectorAll<HTMLElement>('.moment-wall'));
     const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
-    observer?.observe(wall);
+    boards.forEach((b) => observer?.observe(b));
     window.addEventListener('resize', measure);
     return () => {
       observer?.disconnect();
       window.removeEventListener('resize', measure);
     };
-  }, [loading, filtering, filtered.length, wide]);
+  }, [loading, filtering, filtered.length, wide, dayWalls.length]);
 
-  /** 版面变化 / 首次加载后，把已保存的手动摆位重新钳制在木板内（旋转后的真实包围盒也完整留在墙内） */
+  /** 版面变化 / 首次加载后，把已保存的手动摆位重新钳制在「它自己所在的那块当天木板」内 */
   useLayoutEffect(() => {
     if (loading) return;
     if (photoPressRef.current || activeVisualRef.current || photoCleanupsRef.current.size > 0) return;
-    const wall = wallRef.current;
-    if (!wall) return;
+    const wrap = wallRef.current;
+    if (!wrap) return;
     const entries = photoLayoutRef.current;
     if (entries.length === 0) return;
-    const wallRect = wall.getBoundingClientRect();
-    if (wallRect.width <= 0 || wallRect.height <= 0) return;
+    const boards = Array.from(wrap.querySelectorAll<HTMLElement>('.moment-wall'));
+    if (boards.length === 0) return;
     const nextEntries = entries.map((entry) => ({ ...entry }));
     let changed = false;
-    const tiles = Array.from(wall.querySelectorAll<HTMLElement>('.moment-tile[data-tile-id]'));
-    // 读取几何前关掉过渡，避免拿到动画中途的位置导致反复修正
-    tiles.forEach((el) => el.classList.add('is-clamping-photo'));
-    void wall.getBoundingClientRect();
-    tiles.forEach((el) => {
-      const id = el.dataset.tileId;
-      if (!id) return;
-      const index = nextEntries.findIndex((entry) => entry.id === id);
-      if (index < 0) return;
-      const entry = nextEntries[index];
-      const tileRect = el.getBoundingClientRect();
-      const tileWidth = el.offsetWidth || tileRect.width;
-      const tileHeight = el.offsetHeight || tileRect.height;
-      if (tileWidth <= 0 || tileHeight <= 0) return;
-      const tilt = parseFloat(el.style.getPropertyValue('--tilt')) || 0;
-      const pinX = parseFloat(el.style.getPropertyValue('--pin-x')) || 50;
-      const wallWidthNow = wallRect.width;
-      const current = photoOffsetPixels(entry, wallWidthNow);
-      const baseCenter = baseCenterFromRect({
-        rectLeft: tileRect.left,
-        rectTop: tileRect.top,
-        rectWidth: tileRect.width,
-        rectHeight: tileRect.height,
-        wallLeft: wallRect.left,
-        wallTop: wallRect.top,
-        offsetX: current.x,
-        offsetY: current.y,
-        width: tileWidth,
-        height: tileHeight,
-        pinXPct: pinX,
-        tiltDeg: tilt,
-      });
-      const clamped = clampPhotoOffset({
-        offsetX: current.x,
-        offsetY: current.y,
-        baseCenterX: baseCenter.x,
-        baseCenterY: baseCenter.y,
-        tileWidth,
-        tileHeight,
-        wallWidth: wallWidthNow,
-        wallHeight: wallRect.height,
-        tiltDeg: tilt,
-        pinXPct: pinX,
-        scale: 1,
-      });
-      if (Math.hypot(clamped.x - current.x, clamped.y - current.y) <= 0.5) return;
-      nextEntries[index] = {
-        ...entry,
-        x: clamped.x / wallWidthNow,
-        y: clamped.y / wallWidthNow,
-      };
-      changed = true;
-      el.style.transform = photoTransformString(clamped.x, clamped.y, tilt);
-      el.style.setProperty('--drag-x', `${clamped.x}px`);
-      el.style.setProperty('--drag-y', `${clamped.y}px`);
-    });
+    const allTiles: HTMLElement[] = [];
+    for (const board of boards) {
+      const wallRect = board.getBoundingClientRect();
+      if (wallRect.width <= 0 || wallRect.height <= 0) continue;
+      const tiles = Array.from(board.querySelectorAll<HTMLElement>('.moment-tile[data-tile-id]'));
+      allTiles.push(...tiles);
+      // 读取几何前关掉过渡，避免拿到动画中途的位置导致反复修正
+      tiles.forEach((el) => el.classList.add('is-clamping-photo'));
+    }
+    void wrap.getBoundingClientRect();
+    for (const board of boards) {
+      const wallRect = board.getBoundingClientRect();
+      if (wallRect.width <= 0 || wallRect.height <= 0) continue;
+      const tiles = Array.from(board.querySelectorAll<HTMLElement>('.moment-tile[data-tile-id]'));
+      for (const el of tiles) {
+        const id = el.dataset.tileId;
+        if (!id) continue;
+        const index = nextEntries.findIndex((entry) => entry.id === id);
+        if (index < 0) continue;
+        const entry = nextEntries[index];
+        const tileRect = el.getBoundingClientRect();
+        const tileWidth = el.offsetWidth || tileRect.width;
+        const tileHeight = el.offsetHeight || tileRect.height;
+        if (tileWidth <= 0 || tileHeight <= 0) continue;
+        const tilt = parseFloat(el.style.getPropertyValue('--tilt')) || 0;
+        const pinX = parseFloat(el.style.getPropertyValue('--pin-x')) || 50;
+        const wallWidthNow = wallRect.width;
+        const current = photoOffsetPixels(entry, wallWidthNow);
+        const baseCenter = baseCenterFromRect({
+          rectLeft: tileRect.left,
+          rectTop: tileRect.top,
+          rectWidth: tileRect.width,
+          rectHeight: tileRect.height,
+          wallLeft: wallRect.left,
+          wallTop: wallRect.top,
+          offsetX: current.x,
+          offsetY: current.y,
+          width: tileWidth,
+          height: tileHeight,
+          pinXPct: pinX,
+          tiltDeg: tilt,
+        });
+        const clamped = clampPhotoOffset({
+          offsetX: current.x,
+          offsetY: current.y,
+          baseCenterX: baseCenter.x,
+          baseCenterY: baseCenter.y,
+          tileWidth,
+          tileHeight,
+          wallWidth: wallWidthNow,
+          wallHeight: wallRect.height,
+          tiltDeg: tilt,
+          pinXPct: pinX,
+          scale: 1,
+        });
+        if (Math.hypot(clamped.x - current.x, clamped.y - current.y) <= 0.5) continue;
+        nextEntries[index] = {
+          ...entry,
+          x: clamped.x / wallWidthNow,
+          y: clamped.y / wallWidthNow,
+        };
+        changed = true;
+        el.style.transform = photoTransformString(clamped.x, clamped.y, tilt);
+        el.style.setProperty('--drag-x', `${clamped.x}px`);
+        el.style.setProperty('--drag-y', `${clamped.y}px`);
+      }
+    }
     window.requestAnimationFrame(() => {
-      tiles.forEach((el) => el.classList.remove('is-clamping-photo'));
+      allTiles.forEach((el) => el.classList.remove('is-clamping-photo'));
     });
     if (!changed) return;
     const clean = sanitizePhotoLayouts(nextEntries);
@@ -270,6 +320,15 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
     },
     [],
   );
+
+  // 打开导出 / 大图 / 编辑这一天时：取消未完成的空白长按和卡片按压，并退出贴纸装饰模式（收起贴纸托盘）
+  useEffect(() => {
+    if (!exportBoard && !wallViewer && !editDay) return;
+    cancelBlankPress();
+    const press = photoPressRef.current;
+    if (press && !press.ended) finishPhotoPress(press, true);
+    if (decorating) setDecorating(false);
+  }, [exportBoard, wallViewer, editDay, decorating]);
 
   function writePhotoOffset(session: PhotoPressSession, x: number, y: number) {
     activeVisualRef.current = { tileId: session.tileId, x, y };
@@ -519,9 +578,9 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
     pinX: number,
     tilt: number,
   ) {
-    if (decorating || (event.pointerType === 'mouse' && event.button !== 0) || photoPressRef.current) return;
+    if (decorating || overlayOpenRef.current || (event.pointerType === 'mouse' && event.button !== 0) || photoPressRef.current) return;
     const tileEl = event.currentTarget.closest<HTMLElement>('.moment-tile') ?? (event.currentTarget as HTMLElement);
-    const wallEl = wallRef.current;
+    const wallEl = tileEl ? tileEl.closest<HTMLElement>('.moment-wall') : null;
     if (!tileEl || !wallEl) return;
     event.stopPropagation();
     cancelBlankPress();
@@ -654,12 +713,13 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
   }
 
   function handlePagePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
-    if (decorating || loading || event.button !== 0 || blankPressRef.current) return;
+    if (decorating || loading || overlayOpenRef.current || event.button !== 0 || blankPressRef.current) return;
     const target = event.target as HTMLElement | null;
-    if (!target) return;
+    // React Portal 事件会沿组件树冒泡到 .moments-page：非 DOM 子节点的浮层一律不启动空白长按
+    if (!target || !pageRef.current?.contains(target)) return;
     if (
       target.closest(
-        'button, input, textarea, select, a, label, .moment-tile, .sticker-node, .sticker-scrim, .sticker-tray, .head, .search-bar',
+        'button, input, textarea, select, a, label, .moment-tile, .moment-day-divider, .sticker-node, .sticker-scrim, .sticker-tray, .head, .search-bar, [role="dialog"], .sheet, .backdrop, .day-export-overlay, .photo-viewer',
       )
     ) {
       return;
@@ -671,8 +731,9 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
       timer: 0,
     };
     session.timer = window.setTimeout(() => {
-      if (blankPressRef.current !== session) return;
+      const current = blankPressRef.current;
       blankPressRef.current = null;
+      if (current !== session || overlayOpenRef.current) return;
       setDecorating(true);
     }, BLANK_LONG_PRESS_MS);
     blankPressRef.current = session;
@@ -692,6 +753,29 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
     cancelBlankPress();
   }
 
+  /** 点照片主体：打开同一块天木板上的全部照片（同一天跨批次导入可连看，不串其它天、跳过纯文字纸片） */
+  const openTilePhoto = (moment: Moment, tile: MomentWallTile<Moment>) => {
+    const dayPlan = dayWalls.find((w) => w.day === localDayKey(moment.createdAt));
+    const { photos, index } = collectDayViewerPhotos(dayPlan?.blocks, tile.id);
+    if (photos.length > 0) {
+      setWallViewer({
+        items: photos.map((p) => ({ src: p.src, name: photoSaveName(p.createdAt, p.photoIndex, p.src) })),
+        index,
+      });
+      return;
+    }
+    const srcs = momentPhotos(moment);
+    if (srcs.length === 0) {
+      onOpen(moment);
+      return;
+    }
+    const idx = Math.min(srcs.length - 1, Math.max(0, tile.photoIndex));
+    setWallViewer({
+      items: srcs.map((src, i) => ({ src, name: photoSaveName(moment.createdAt, i, src) })),
+      index: idx,
+    });
+  };
+
   const renderTile = (tile: MomentWallTile<Moment>) => {
     const { moment, kind, size, width, aspect, tilt, pin, pinX, drop, showCaption } = tile;
     const date = formatMD(toISO(new Date(moment.createdAt)));
@@ -700,11 +784,18 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
     const saved = layoutMap.get(tile.id);
     const visual = activeVisualRef.current?.tileId === tile.id ? activeVisualRef.current : null;
     const offset = visual ? { x: visual.x, y: visual.y } : photoOffsetPixels(saved, wallWidth);
+    const label = `${note || (isNote ? '随感文字' : '随感照片')}，${date}，长按卡片移动`;
+    const clickGuarded = () => performance.now() < suppressClickUntilRef.current;
+    const openZone = (zone: 'photo' | 'caption' | 'note') => {
+      if (clickGuarded()) return;
+      if (zone === 'photo') openTilePhoto(moment, tile);
+      else onOpen(moment);
+    };
     return (
-      <button
+      <div
         key={tile.id}
-        type="button"
         className="moment-tile"
+        role="group"
         data-tile-id={tile.id}
         data-moment-id={tile.momentId}
         data-kind={kind}
@@ -724,46 +815,84 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
             transform: photoTransformString(offset.x, offset.y, tilt),
           } as CSSProperties
         }
-        aria-label={`${note || (isNote ? '随感文字' : '随感照片')}，${date}，长按卡片移动`}
-        onPointerDown={(event) => beginPhotoPress(event, tile.id, pinX, tilt)}
+        aria-label={label}
+        onPointerDown={(event) => {
+          const zoneEl = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-moment-zone]');
+          const z = zoneEl?.dataset.momentZone;
+          pressedZoneRef.current = z === 'caption' || z === 'note' || z === 'photo' ? z : isNote ? 'note' : 'photo';
+          beginPhotoPress(event, tile.id, pinX, tilt);
+        }}
         onContextMenu={(event) => {
           if (photoPressRef.current?.tileId === tile.id) event.preventDefault();
         }}
         onClick={(event) => {
-          if (performance.now() < suppressClickUntilRef.current) {
+          if (clickGuarded()) {
             event.preventDefault();
             event.stopPropagation();
             return;
           }
-          onOpen(moment);
+          openZone(pressedZoneRef.current);
         }}
       >
         <span className="moment-pin" aria-hidden="true">
           <span className="moment-pin-dot" />
         </span>
         {isNote ? (
-          <span className="moment-note-card">
-            <span className="moment-note-card-text">{note}</span>
-            <span className="moment-note-card-date">{date}</span>
-          </span>
+          <button
+            type="button"
+            className="moment-tile-zone is-note"
+            data-moment-zone="note"
+            aria-label={`查看随感详情：${note || date}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              openZone('note');
+            }}
+          >
+            <span className="moment-note-card">
+              <span className="moment-note-card-text">{note}</span>
+              <span className="moment-note-card-date">{date}</span>
+            </span>
+          </button>
         ) : (
           <>
-            <span className="moment-tile-photo">
-              {tile.photo ? (
-                <img src={tile.photo} alt="" draggable={false} loading="lazy" decoding="async" />
-              ) : (
-                <MomentsIcon className="moment-photo-fallback" />
-              )}
-            </span>
-            {showCaption ? (
-              <span className="moment-tile-caption">
-                {note ? <span className="moment-tile-note">{note}</span> : null}
-                <span className="moment-tile-date">{date}</span>
+            <button
+              type="button"
+              className="moment-tile-zone is-photo"
+              data-moment-zone="photo"
+              aria-label={`看大图：第 ${tile.photoIndex + 1} 张照片，${date}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                openZone('photo');
+              }}
+            >
+              <span className="moment-tile-photo">
+                {tile.photo ? (
+                  <img src={tile.photo} alt="" draggable={false} loading="lazy" decoding="async" />
+                ) : (
+                  <MomentsIcon className="moment-photo-fallback" />
+                )}
               </span>
+            </button>
+            {showCaption ? (
+              <button
+                type="button"
+                className="moment-tile-zone is-caption"
+                data-moment-zone="caption"
+                aria-label={`打开随感详情，${note ? note : date}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  openZone('caption');
+                }}
+              >
+                <span className="moment-tile-caption">
+                  {note ? <span className="moment-tile-note">{note}</span> : null}
+                  <span className="moment-tile-date">{date}</span>
+                </span>
+              </button>
             ) : null}
           </>
         )}
-      </button>
+      </div>
     );
   };
 
@@ -909,12 +1038,64 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
           </button>
         </div>
       ) : (
-        <div
-          ref={wallRef}
-          className={`moment-wall${filtered.length <= 2 ? ' is-sparse' : ''}`}
-          data-count={filtered.length}
-        >
-          {blocks.map(renderBlock)}
+        <div ref={wallRef} className="moment-walls">
+          {dayWalls.map(({ day, moments: dayMoments, blocks: dayBlocks }) => {
+            const label = dayDividerLabel(day);
+            const sparse = dayMoments.length <= 2;
+            const boardAnchor = `board:${day}`;
+            return (
+              <section key={day} className="moment-day" data-day={day}>
+                <div className="moment-day-divider">
+                  <div className="moment-day-tape">
+                    <span className="moment-day-tape-rib" aria-hidden="true" />
+                    <span className="moment-day-date">{label.dateText}</span>
+                  </div>
+                  <span className="moment-day-pencil" aria-hidden="true" />
+                  <div className="moment-day-actions">
+                    {canEditDay ? (
+                      <button
+                        type="button"
+                        className="moment-day-edit"
+                        aria-label={`编辑 ${label.dateText} 的所有随感`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          cancelBlankPress();
+                          setDecorating(false);
+                          setEditDay(day);
+                        }}
+                      >
+                        编辑
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="moment-day-export"
+                      aria-label={`导出 ${label.dateText} 的照片墙`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        cancelBlankPress();
+                        setDecorating(false);
+                        const sectionEl = event.currentTarget.closest<HTMLElement>('.moment-day');
+                        const boardEl = sectionEl?.querySelector<HTMLElement>('.moment-wall');
+                        if (boardEl) setExportBoard({ day, boardEl });
+                      }}
+                    >
+                      导出
+                    </button>
+                  </div>
+                </div>
+                <div
+                  className={`moment-wall moment-wall-day${sparse ? ' is-sparse' : ''}`}
+                  data-count={dayMoments.length}
+                  data-board-day={day}
+                  data-sticker-anchor={boardAnchor}
+                >
+                  {dayBlocks.map(renderBlock)}
+                </div>
+              </section>
+            );
+          })}
+          {allBlocks.length === 0 ? <div className="moment-wall is-sparse" data-count={0} /> : null}
         </div>
       )}
 
@@ -922,11 +1103,40 @@ export function MomentsView({ moments, loading, wide = false, onOpen, onNew, onM
         pageRef={pageRef}
         library={library}
         layoutKey={layoutKey}
+        loading={loading}
         filtering={filtering}
+        visibleMomentIds={visibleMomentIds}
         decorating={decorating}
         onExitDecorating={() => setDecorating(false)}
         onManageStickers={() => onManageStickers?.()}
       />
+      {wallViewer ? (
+        <PhotoViewer
+          items={wallViewer.items}
+          initialIndex={wallViewer.index}
+          onClose={() => setWallViewer(null)}
+        />
+      ) : null}
+      {exportBoard && pageRef.current ? (
+        <DayBoardExportSheet
+          day={exportBoard.day}
+          boardEl={exportBoard.boardEl}
+          pageEl={pageRef.current}
+          library={library}
+          onClose={() => setExportBoard(null)}
+        />
+      ) : null}
+      {editDay && onSaveMoment && onDeleteMoment ? (
+        <DayMomentsEditSheet
+          key={editDay}
+          day={editDay}
+          moments={editDayMoments}
+          onSave={onSaveMoment}
+          onDelete={onDeleteMoment}
+          onClose={() => setEditDay(null)}
+          onDone={(result) => onMomentsEdited?.(result)}
+        />
+      ) : null}
     </div>
   );
 }

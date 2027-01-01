@@ -28,6 +28,7 @@ import {
   isPendingOn,
 } from './lib/completion';
 import { addDays, endDateOf, isActiveOn, startOfWeek, toISO } from './lib/date';
+import { canQuickToggle, postponeScheduleToDate, tomorrowStartOf } from './lib/schedule-quick';
 import { isNativePlatform } from './lib/platform/env';
 import {
   bindNativeAnniversaryForm,
@@ -195,6 +196,8 @@ export default function App() {
   const [melodyHint, setMelodyHint] = useState<MelodyHintRequest | null>(null);
   const viewRef = useRef<View>(view);
   const catCheerTimerRef = useRef<number | null>(null);
+  /** 日程详情快捷动作/推到明天防抖：上一次写入未完成时忽略重复点击 */
+  const quickActionBusyRef = useRef(false);
   /** 点通知进来时这条日程该落在日程页的哪个子标签：今天有就今天，否则去待办 */
   const launchTabRef = useRef<(id: string) => ScheduleTab>(() => 'today');
   launchTabRef.current = (id: string): ScheduleTab => {
@@ -641,6 +644,16 @@ export default function App() {
    */
   useEffect(() => {
     const openFromLaunch = (payload: LaunchIntentPayload) => {
+      if (payload.openFocus) {
+        setSheet(null);
+        setSectionId(null);
+        setSelectedScheduleId(null);
+        setOverviewOpen(false);
+        scrolls.current.focus = 0;
+        if (viewRef.current !== 'focus') setView('focus');
+        if (mainRef.current) mainRef.current.scrollTop = 0;
+        return;
+      }
       if (payload.openSettings) {
         setSheet(null);
         setSectionId(null);
@@ -1080,7 +1093,7 @@ export default function App() {
         deviceId: await getDeviceId(),
         deviceName: getDeviceName(),
         settings: readBackupSettings(),
-        extras: { ...readBackupExtras(), stickers, photoLayout },
+        extras: { ...readBackupExtras(), stickers, photoLayout, photoLayoutBoardV2: true },
       });
       const totalSize = chunks.reduce((sum, chunk) => sum + chunk.size, 0);
 
@@ -1212,7 +1225,10 @@ export default function App() {
       }
       if (sheet.payload.extras?.photoLayout !== undefined) {
         try {
-          await restorePhotoLayoutBackup(sheet.payload.extras.photoLayout);
+          await restorePhotoLayoutBackup(
+            sheet.payload.extras.photoLayout,
+            sheet.payload.extras.photoLayoutBoardV2 === true,
+          );
         } catch {
           stateWarnings.push('随感照片摆位恢复失败');
         }
@@ -1285,7 +1301,10 @@ export default function App() {
       }
       if (summary.extras?.photoLayout !== undefined) {
         try {
-          await restorePhotoLayoutBackup(summary.extras.photoLayout);
+          await restorePhotoLayoutBackup(
+            summary.extras.photoLayout,
+            summary.extras.photoLayoutBoardV2 === true,
+          );
         } catch {
           stateWarnings.push('随感照片摆位恢复失败');
         }
@@ -1371,7 +1390,7 @@ export default function App() {
   }
 
   /** 勾选完成 / 取消完成；勾错时给一次撤销机会 */
-  async function toggleDone(schedule: Schedule, done: boolean, allowUndo = true) {
+  async function toggleDone(schedule: Schedule, done: boolean, allowUndo = true): Promise<boolean> {
     const next: Schedule = {
       ...schedule,
       completedAt: done ? Date.now() : null,
@@ -1381,7 +1400,7 @@ export default function App() {
       await saveSchedule(next);
     } catch {
       showToast('操作失败，请重试');
-      return;
+      return false;
     }
     if (done && !schedule.completedAt) triggerCatCheer();
     if (allowUndo) {
@@ -1389,10 +1408,11 @@ export default function App() {
         void toggleDone(next, !done, false);
       });
     }
+    return true;
   }
 
   /** 每天打卡：勾/取消某一天 */
-  async function toggleDay(schedule: Schedule, date: string, allowUndo = true) {
+  async function toggleDay(schedule: Schedule, date: string, allowUndo = true): Promise<boolean> {
     const days = dailyDoneDays(schedule);
     const has = days.includes(date);
     const next: Schedule = {
@@ -1404,7 +1424,7 @@ export default function App() {
       await saveSchedule(next);
     } catch {
       showToast('操作失败，请重试');
-      return;
+      return false;
     }
     if (!has) triggerCatCheer();
     if (allowUndo) {
@@ -1412,6 +1432,67 @@ export default function App() {
         void toggleDay(next, date, false);
       });
     }
+    return true;
+  }
+
+  /** 详情快捷动作：今日打卡 / 标记完成（或取消），完全复用现有撤销 Toast 与完成逻辑，不与专注联动 */
+  async function toggleScheduleQuick(schedule: Schedule, closeDetail: boolean) {
+    if (quickActionBusyRef.current) return;
+    if (!canQuickToggle(schedule, today)) {
+      showToast('今天不在打卡范围内');
+      return;
+    }
+    quickActionBusyRef.current = true;
+    try {
+      const ok =
+        schedule.completionMode === 'daily'
+          ? await toggleDay(schedule, today)
+          : await toggleDone(schedule, schedule.completedAt === null);
+      if (closeDetail && ok) closeSheet();
+    } finally {
+      quickActionBusyRef.current = false;
+    }
+  }
+
+  /** 详情快捷动作与左滑「明天」：开始日推到明天、持续天数不变，给撤销 Toast */
+  async function postponeScheduleToTomorrow(schedule: Schedule, closeDetail: boolean) {
+    if (quickActionBusyRef.current) return;
+    quickActionBusyRef.current = true;
+    try {
+      const next = postponeScheduleToDate(schedule, tomorrowStartOf(today));
+      try {
+        await saveSchedule(next);
+      } catch {
+        showToast('操作失败，请重试');
+        return;
+      }
+      showToast('已推到明天', '撤销', () => {
+        void saveSchedule(schedule).catch(() => showToast('撤销失败，请重试'));
+      });
+      if (closeDetail) closeSheet();
+    } finally {
+      quickActionBusyRef.current = false;
+    }
+  }
+
+  /** 列表左滑删除：进回收站，并提供真正的「撤销」一键恢复 */
+  async function swipeDeleteSchedule(schedule: Schedule) {
+    try {
+      await removeSchedule(schedule.id);
+    } catch {
+      showToast('删除失败，请重试');
+      return;
+    }
+    showToast(
+      '已移入回收站',
+      '撤销',
+      () => {
+        void saveSchedule({ ...schedule, deletedAt: null, updatedAt: Date.now() }).catch(() =>
+          showToast('恢复失败，请到回收站找回', '回收站', () => openSheet({ kind: 'trash' })),
+        );
+      },
+      6000,
+    );
   }
 
   async function handleClearCompleted(ids: readonly string[]) {
@@ -1470,6 +1551,8 @@ export default function App() {
                 else void toggleDone(s, true);
               }}
               onToggleCompleted={(s) => void toggleDone(s, false)}
+              onPostponeTomorrow={(s) => void postponeScheduleToTomorrow(s, false)}
+              onDeleteSchedule={(s) => void swipeDeleteSchedule(s)}
               onClearCompleted={(ids) => handleClearCompleted(ids)}
               onNew={openNew}
               flashId={flashId}
@@ -1495,6 +1578,15 @@ export default function App() {
               wide={layout !== 'compact'}
               onOpen={(m) => openSheet({ kind: 'moment', initial: m })}
               onNew={openNew}
+              onSaveMoment={saveMoment}
+              onDeleteMoment={removeMoment}
+              onMomentsEdited={({ deletedCount }) => {
+                if (deletedCount > 0) {
+                  showToast('已保存这一天，删除的随感在回收站', '回收站', () => openSheet({ kind: 'trash' }), 6000);
+                } else {
+                  showToast('已保存这一天');
+                }
+              }}
               onManageStickers={() => {
                 changeView('settings');
                 openSettingsGroupAndScroll('stickers', 'settings-stickers', 160);
@@ -1592,6 +1684,8 @@ export default function App() {
               onEdit={() =>
                 openSheet({ kind: 'schedule', initial: selectedSchedule, edit: true })
               }
+              onQuickToggle={(s) => void toggleScheduleQuick(s, false)}
+              onQuickPostpone={(s) => void postponeScheduleToTomorrow(s, false)}
             />
           ) : (
             renderOverview(false)
@@ -1621,6 +1715,8 @@ export default function App() {
           onSaved={handleScheduleSaved}
           onDelete={handleScheduleDelete}
           onRequestPermission={requestNotificationPermission}
+          onQuickToggle={(s) => void toggleScheduleQuick(s, true)}
+          onQuickPostpone={(s) => void postponeScheduleToTomorrow(s, true)}
         />
       ) : null}
 

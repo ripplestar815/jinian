@@ -25,6 +25,11 @@ export interface QuickDoNativeBridge {
   takeLaunchIntent?: (callbackId: string) => void;
   /** 把随感照片（JSON 数组 { name, dataUrl }）批量存进系统相册；回调 message 为 JSON { saved } */
   savePhotos?: (itemsJson: string, callbackId: string) => void;
+  /**
+   * 高清海报多页会话保存（JSON { action: 'append' | 'commit' | 'abort', sessionId, items? }）：
+   * append 把当前页落原生临时文件后立刻回调（前端即可释放 data URL），commit 只弹一次系统相册确认框保存全部，abort 静默清理临时文件
+   */
+  saveExportSession?: (payloadJson: string, callbackId: string) => void;
   /** 给某槽位（tall / wide）选动态照片并导出短视频；回调 message 为 JSON { tall, wide } 或空串（取消） */
   pickMovingPhoto?: (slot: string, callbackId: string) => void;
   /** 读取已保存的动态壁纸；回调 message 为 JSON { tall, wide }，没有则空串 */
@@ -43,6 +48,12 @@ export interface QuickDoNativeBridge {
   openAnniversaryWidgetManager?: (itemId: string, callbackId: string) => void;
   /** 专注计时期间保持屏幕常亮；无回调 */
   setKeepScreenOn?: (keep: boolean) => void;
+  /** 登记一条独立的专注/休息结束定时通知（JSON { at, title, content }），不被日程提醒全量重排清掉 */
+  setFocusTimerEnd?: (payloadJson: string, callbackId: string) => void;
+  /** 撤销当前登记的专注结束定时通知 */
+  clearFocusTimerEnd?: (callbackId: string) => void;
+  /** 弹出系统分享面板分享一张 PNG/JPEG 图片（JSON { name, dataUrl }），不需要相册或网络权限 */
+  shareImage?: (payloadJson: string, callbackId: string) => void;
   /** 结束应用进程（首启隐私提示里「不同意并退出」用）；无回调 */
   exitApp?: () => void;
 }

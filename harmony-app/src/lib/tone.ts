@@ -230,8 +230,10 @@ export function playMelodyPhrase(
   });
 }
 
-/** 对局期间保持一个极低音量的循环源，避免系统把空闲的音频上下文挂起 */
-export function startAudioKeepAlive(): void {
+const keepAliveTokens = new Set<string>();
+
+/** 对局/专注期间保持一个极低音量的循环源，避免系统把空闲的音频上下文挂起（引用计数防互相误停） */
+function ensureKeepAliveRunning(): void {
   const io = ensureOutput();
   if (!io) return;
   const { ctx, out } = io;
@@ -255,7 +257,7 @@ export function startAudioKeepAlive(): void {
   void resumeAudio(ctx);
 }
 
-export function stopAudioKeepAlive(): void {
+function stopKeepAliveNode(): void {
   if (!keepAlive) return;
   const { source, gain } = keepAlive;
   keepAlive = null;
@@ -270,4 +272,23 @@ export function stopAudioKeepAlive(): void {
   } catch {
     /* 已断开 */
   }
+}
+
+/** 按持有者申请保活：不同模块可同时持有，只有全部释放才真正停掉循环源 */
+export function acquireAudioKeepAlive(owner: string): void {
+  keepAliveTokens.add(owner);
+  ensureKeepAliveRunning();
+}
+
+export function releaseAudioKeepAlive(owner: string): void {
+  keepAliveTokens.delete(owner);
+  if (keepAliveTokens.size === 0) stopKeepAliveNode();
+}
+
+export function startAudioKeepAlive(): void {
+  acquireAudioKeepAlive('shared');
+}
+
+export function stopAudioKeepAlive(): void {
+  releaseAudioKeepAlive('shared');
 }

@@ -83,6 +83,8 @@ export interface BackupExtras {
   stickers?: StickerBackupState;
   /** 随感照片手动摆位（相对默认排布的偏移与拖动顺序） */
   photoLayout?: PhotoLayoutEntry[];
+  /** 随感手动摆位是否为按天木板 V2 坐标系；无此字段的旧备份恢复时清零旧偏移只保留层级 */
+  photoLayoutBoardV2?: boolean;
 }
 
 const THEME_VALUES = new Set(['system', 'light', 'dark']);
@@ -219,6 +221,9 @@ function sanitizeExtras(value: unknown): BackupExtras | undefined {
   }
   if (value.photoLayout !== undefined) {
     out.photoLayout = sanitizePhotoLayouts(value.photoLayout);
+  }
+  if (value.photoLayoutBoardV2 === true) {
+    out.photoLayoutBoardV2 = true;
   }
   return Object.keys(out).length > 0 ? out : undefined;
 }

@@ -5,6 +5,7 @@ import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { dataSharePredicates } from '@kit.ArkData';
 import { util } from '@kit.ArkTS';
 import { window } from '@kit.ArkUI';
+import { systemShare } from '@kit.ShareKit';
 import { webview } from '@kit.ArkWeb';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -41,6 +42,17 @@ const SAVE_BATCH: number = 100;
 interface PhotoExportItem {
   name: string;
   dataUrl: string;
+}
+
+interface ExportSessionPayload {
+  action: string;
+  sessionId: string;
+  items?: Array<PhotoExportItem>;
+}
+
+interface StagedExportFile {
+  path: string;
+  name: string;
 }
 
 interface PhotoSaveResult {
@@ -85,6 +97,7 @@ export class QuickDoBridge {
   private context: common.UIAbilityContext | null = null;
   private controller: webview.WebviewController | null = null;
   private widgetQueue: Array<WidgetSyncJob> = [];
+  private exportSessions: Map<string, Array<StagedExportFile>> = new Map();
   private widgetSyncBusy: boolean = false;
   private anniversaryQueue: Array<AnniversarySyncJob> = [];
   private anniversarySyncBusy: boolean = false;
@@ -180,6 +193,16 @@ export class QuickDoBridge {
     this.applyTestReminder(callbackId);
   }
 
+  /** 网页调用：QuickDoNative.setFocusTimerEnd(json, callbackId) */
+  setFocusTimerEnd(json: string, callbackId: string): void {
+    this.applyFocusTimerEnd(json, callbackId);
+  }
+
+  /** 网页调用：QuickDoNative.clearFocusTimerEnd(callbackId) */
+  clearFocusTimerEnd(callbackId: string): void {
+    this.applyClearFocusTimerEnd(callbackId);
+  }
+
   /**
    * 网页调用：QuickDoNative.takeLaunchIntent(callbackId)
    * 回调 message 是 JSON（{ scheduleId, date }），没有就返回空串。
@@ -200,6 +223,33 @@ export class QuickDoBridge {
       return;
     }
     this.applySavePhotos(context, itemsJson, callbackId);
+  }
+
+  /**
+   * 网页调用：QuickDoNative.saveExportSession(payloadJson, callbackId)
+   * 高清多页海报会话保存：append 每次只把当页写入原生缓存临时文件就回执（前端随即释放 data URL），
+   * commit 对整份会话只弹一次系统「保存到相册」确认框并拷贝原字节（PNG 圆角 alpha 不丢），abort 不弹框清理临时文件。
+   */
+  saveExportSession(payloadJson: string, callbackId: string): void {
+    const context = this.context;
+    if (context === null) {
+      this.resolve(callbackId, false, '应用还没准备好，请重试');
+      return;
+    }
+    this.applySaveExportSession(context, payloadJson, callbackId);
+  }
+  /**
+   * 网页调用：QuickDoNative.shareImage(payloadJson, callbackId)
+   * payloadJson: { name, dataUrl }（PNG/JPEG data URL）。写缓存文件后只把 file uri 交给系统分享面板，
+   * 不走大图 base64 IPC；不需要相册或网络权限。面板 dismiss 后延迟清理临时文件，并清扫 24 小时孤儿缓存。
+   */
+  shareImage(payloadJson: string, callbackId: string): void {
+    const context = this.context;
+    if (context === null) {
+      this.resolve(callbackId, false, '应用还没准备好，请重试');
+      return;
+    }
+    this.applyShareImage(context, payloadJson, callbackId);
   }
 
   /**
@@ -632,7 +682,8 @@ export class QuickDoBridge {
         if (comma < 0) {
           continue;
         }
-        const path: string = `${context.cacheDir}/qd-photo-${Date.now()}-${i}.jpg`;
+        const itemIsPng: boolean = item.dataUrl.indexOf('data:image/png') === 0 || (typeof item.name === 'string' && item.name.toLowerCase().endsWith('.png'));
+        const path: string = `${context.cacheDir}/qd-photo-${Date.now()}-${i}${itemIsPng ? '.png' : '.jpg'}`;
         const bytes: Uint8Array = helper.decodeSync(item.dataUrl.substring(comma + 1));
         const file = fs.openSync(path, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
         fs.writeSync(file.fd, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
@@ -652,11 +703,12 @@ export class QuickDoBridge {
         const configs: Array<photoAccessHelper.PhotoCreationConfig> = uriBatch.map(
           (uri: string, index: number) => {
             const source = items[start + index];
+            const isPng: boolean = source.dataUrl.indexOf('data:image/png') === 0 || (typeof source.name === 'string' && source.name.toLowerCase().endsWith('.png'));
             const dot: number = source.name.lastIndexOf('.');
             const title: string = dot > 0 ? source.name.substring(0, dot) : source.name;
             const config: photoAccessHelper.PhotoCreationConfig = {
               title: title,
-              fileNameExtension: 'jpg',
+              fileNameExtension: isPng ? 'png' : 'jpg',
               photoType: photoAccessHelper.PhotoType.IMAGE
             };
             return config;
@@ -701,6 +753,299 @@ export class QuickDoBridge {
     }
   }
 
+  private async applySaveExportSession(
+    context: common.UIAbilityContext,
+    payloadJson: string,
+    callbackId: string
+  ): Promise<void> {
+    const createdPaths: Array<string> = [];
+    let appendList: Array<StagedExportFile> | null = null;
+    let appendPrevLen: number = -1;
+    let appendKey: string = '';
+    try {
+      const payload: ExportSessionPayload = JSON.parse(payloadJson) as ExportSessionPayload;
+      const safeId: string = payload.sessionId.replace(/[^a-zA-Z0-9_-]/g, '').substring(0, 40);
+      if (safeId.length === 0) {
+        this.resolve(callbackId, false, '会话参数无效，请重试');
+        return;
+      }
+      if (payload.action === 'abort') {
+        const oldList = this.exportSessions.get(safeId);
+        this.exportSessions.delete(safeId);
+        if (oldList !== undefined) {
+          for (let i = 0; i < oldList.length; i++) {
+            this.removeIfExists(oldList[i].path);
+          }
+        }
+        this.resolve(callbackId, true, JSON.stringify({ staged: 0 }));
+        return;
+      }
+      if (payload.action === 'append') {
+        this.sweepOrphanExportSessionFiles(context);
+        const items: Array<PhotoExportItem> = payload.items !== undefined ? payload.items : [];
+        const existing = this.exportSessions.get(safeId);
+        const list: Array<StagedExportFile> = existing !== undefined ? existing : [];
+        if (items.length === 0 || list.length + items.length > SAVE_BATCH) {
+          this.resolve(callbackId, false, '单次暂存页数不合法或超出上限');
+          return;
+        }
+        appendList = list;
+        appendPrevLen = list.length;
+        appendKey = safeId;
+        const helper = new util.Base64Helper();
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i];
+          const comma: number = item.dataUrl.indexOf(',');
+          if (comma < 0) {
+            continue;
+          }
+          const isPngItem: boolean = item.dataUrl.indexOf('data:image/png') === 0 || (typeof item.name === 'string' && item.name.toLowerCase().endsWith('.png'));
+          const path: string = `${context.cacheDir}/qd-psession-${safeId}-${Date.now()}-${list.length}-${i}${isPngItem ? '.png' : '.jpg'}`;
+          const bytes: Uint8Array = helper.decodeSync(item.dataUrl.substring(comma + 1));
+          const file = fs.openSync(path, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+          fs.writeSync(file.fd, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+          fs.closeSync(file);
+          const entry: StagedExportFile = { path: path, name: item.name };
+          list.push(entry);
+          createdPaths.push(path);
+        }
+        this.exportSessions.set(safeId, list);
+        this.resolve(callbackId, true, JSON.stringify({ staged: list.length }));
+        return;
+      }
+      if (payload.action === 'commit') {
+        const staged = this.exportSessions.get(safeId);
+        this.exportSessions.delete(safeId);
+        if (staged === undefined || staged.length === 0) {
+          this.resolve(callbackId, false, '还没有可保存的页面，请先重试');
+          return;
+        }
+        await this.saveStagedFilesToAlbum(context, staged, callbackId);
+        return;
+      }
+      this.resolve(callbackId, false, '未知的保存指令');
+    } catch (error) {
+      for (let i = 0; i < createdPaths.length; i++) {
+        this.removeIfExists(createdPaths[i]);
+      }
+      // 同步回滚会话内存列表里本次已 push 的条目，避免文件已删但路径还留在会话里
+      const rollbackList: Array<StagedExportFile> | null = appendList;
+      if (rollbackList !== null && appendPrevLen >= 0) {
+        rollbackList.splice(appendPrevLen);
+        if (rollbackList.length === 0) {
+          this.exportSessions.delete(appendKey);
+        } else {
+          this.exportSessions.set(appendKey, rollbackList);
+        }
+      }
+      const err = error as BusinessError;
+      const message: string = err.message === undefined ? '保存图片失败，请重试' : err.message;
+      this.resolve(callbackId, false, message);
+    }
+  }
+
+  /** 把已暂存的原生临时文件原字节批量写入相册：只弹一次系统确认框（单会话上限 100 页），结束后清理全部临时文件 */
+  private async saveStagedFilesToAlbum(
+    context: common.UIAbilityContext,
+    staged: Array<StagedExportFile>,
+    callbackId: string
+  ): Promise<void> {
+    const tempPaths: Array<string> = [];
+    for (let i = 0; i < staged.length; i++) {
+      tempPaths.push(staged[i].path);
+    }
+    let resolved = false;
+    try {
+      const srcUris: Array<string> = [];
+      for (let i = 0; i < tempPaths.length; i++) {
+        srcUris.push(fileUri.getUriFromPath(tempPaths[i]));
+      }
+      const helperForAlbum = photoAccessHelper.getPhotoAccessHelper(context);
+      let saved: number = 0;
+      for (let start = 0; start < srcUris.length; start += SAVE_BATCH) {
+        const uriBatch: Array<string> = srcUris.slice(start, start + SAVE_BATCH);
+        const configs: Array<photoAccessHelper.PhotoCreationConfig> = uriBatch.map(
+          (uri: string, index: number) => {
+            const source: StagedExportFile = staged[start + index];
+            const sourceName: string = source.name;
+            const isPng: boolean = sourceName.toLowerCase().endsWith('.png');
+            const dot: number = sourceName.lastIndexOf('.');
+            const title: string = dot > 0 ? sourceName.substring(0, dot) : sourceName;
+            const config: photoAccessHelper.PhotoCreationConfig = {
+              title: title,
+              fileNameExtension: isPng ? 'png' : 'jpg',
+              photoType: photoAccessHelper.PhotoType.IMAGE
+            };
+            return config;
+          }
+        );
+        const destUris: Array<string> = await helperForAlbum.showAssetsCreationDialog(uriBatch, configs);
+        if (destUris.length === 0) {
+          break; // 用户取消
+        }
+        for (let i = 0; i < uriBatch.length && i < destUris.length; i++) {
+          try {
+            const src = fs.openSync(uriBatch[i], fs.OpenMode.READ_ONLY);
+            const dst = fs.openSync(destUris[i], fs.OpenMode.WRITE_ONLY);
+            fs.copyFileSync(src.fd, dst.fd);
+            fs.closeSync(src);
+            fs.closeSync(dst);
+            saved += 1;
+          } catch (error) {
+            // 单张失败不影响其它张
+          }
+        }
+        if (destUris.length < uriBatch.length) {
+          break;
+        }
+      }
+      const result: PhotoSaveResult = { saved: saved };
+      resolved = true;
+      this.resolve(callbackId, true, JSON.stringify(result));
+    } catch (error) {
+      resolved = true;
+      const err = error as BusinessError;
+      const message: string = err.message === undefined ? '保存图片失败，请重试' : err.message;
+      this.resolve(callbackId, false, message);
+    } finally {
+      for (let i = 0; i < tempPaths.length; i++) {
+        this.removeIfExists(tempPaths[i]);
+      }
+      if (!resolved) {
+        this.resolve(callbackId, false, '保存中断，请重试');
+      }
+    }
+  }
+
+  /** 清扫超过 24 小时未被清理的会话暂存临时文件（防中途切后台或进程被杀残留占空间） */
+  private sweepOrphanExportSessionFiles(context: common.UIAbilityContext): void {
+    try {
+      const names = fs.listFileSync(context.cacheDir);
+      const now = Date.now();
+      for (let i = 0; i < names.length; i++) {
+        const name = names[i];
+        if (!name.startsWith('qd-psession-') || (!name.endsWith('.png') && !name.endsWith('.jpg'))) {
+          continue;
+        }
+        const full = `${context.cacheDir}/${name}`;
+        try {
+          const stat = fs.statSync(full);
+          if (now - stat.mtime * 1000 > 24 * 3600 * 1000) {
+            this.removeIfExists(full);
+          }
+        } catch (error) {
+          // 忽略单个文件 stat 失败
+        }
+      }
+    } catch (error) {
+      // 忽略目录列举失败
+    }
+  }
+
+  private sweepOrphanShareFiles(context: common.UIAbilityContext): void {
+    try {
+      const dir = context.cacheDir;
+      const names = fs.listFileSync(dir);
+      const now = Date.now();
+      for (let i = 0; i < names.length; i++) {
+        const name = names[i];
+        if (!name.startsWith('qd-share-') || (!name.endsWith('.jpg') && !name.endsWith('.png'))) {
+          continue;
+        }
+        const full = `${dir}/${name}`;
+        try {
+          const stat = fs.statSync(full);
+          if (now - stat.mtime * 1000 > 24 * 3600 * 1000) {
+            this.removeIfExists(full);
+          }
+        } catch (error) {
+          // 单个文件读取失败跳过
+        }
+      }
+    } catch (error) {
+      // 清扫孤儿缓存失败不影响分享
+    }
+  }
+
+  private async applyShareImage(
+    context: common.UIAbilityContext,
+    payloadJson: string,
+    callbackId: string
+  ): Promise<void> {
+    let path: string = '';
+    let isPng: boolean = false;
+    try {
+      this.sweepOrphanShareFiles(context);
+      const item = JSON.parse(payloadJson) as PhotoExportItem;
+      if (item === null || typeof item.dataUrl !== 'string' || item.dataUrl.length === 0) {
+        this.resolve(callbackId, false, '图片数据为空，请重试');
+        return;
+      }
+      const comma: number = item.dataUrl.indexOf(',');
+      if (comma < 0) {
+        this.resolve(callbackId, false, '图片格式不正确');
+        return;
+      }
+      isPng = item.dataUrl.indexOf('data:image/png') === 0 || (typeof item.name === 'string' && item.name.toLowerCase().endsWith('.png'));
+      path = `${context.cacheDir}/qd-share-${Date.now()}-${Math.floor(Math.random() * 1000000)}${isPng ? '.png' : '.jpg'}`;
+      const helper = new util.Base64Helper();
+      const bytes: Uint8Array = helper.decodeSync(item.dataUrl.substring(comma + 1));
+      const file = fs.openSync(path, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+      fs.writeSync(file.fd, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+      fs.closeSync(file);
+
+      const uri: string = fileUri.getUriFromPath(path);
+      const title: string = typeof item.name === 'string' && item.name.length > 0
+        ? item.name
+        : (isPng ? 'jinian-moment.png' : 'jinian-moment.jpg');
+      const record: systemShare.SharedRecord = {
+        utd: 'general.image',
+        uri: uri,
+        title: title
+      };
+      const data: systemShare.SharedData = new systemShare.SharedData(record);
+      const controller: systemShare.ShareController = new systemShare.ShareController(data);
+      const tempPath: string = path;
+      controller.on('dismiss', () => {
+        // 面板关闭后给接收方留读取缓冲再删临时文件；24h 孤儿清扫兜底
+        setTimeout(() => {
+          this.removeIfExists(tempPath);
+        }, 60 * 1000);
+      });
+      const options: systemShare.ShareControllerOptions = {
+        previewMode: systemShare.SharePreviewMode.DETAIL
+      };
+      await controller.show(context, options);
+      this.resolve(callbackId, true, JSON.stringify({ shared: true }));
+    } catch (error) {
+      const err = error as BusinessError;
+      try {
+        if (path.length > 0) {
+          const fallbackUri: string = fileUri.getUriFromPath(path);
+          const fallbackWant: Want = {
+            action: 'ohos.want.action.sendData',
+            type: isPng ? 'image/png' : 'image/jpeg',
+            uri: fallbackUri,
+            parameters: {
+              'ability.params.stream': [fallbackUri]
+            }
+          };
+          const cleanPath: string = path;
+          setTimeout(() => {
+            this.removeIfExists(cleanPath);
+          }, 5 * 60 * 1000);
+          await context.startAbility(fallbackWant);
+          this.resolve(callbackId, true, JSON.stringify({ shared: true }));
+          return;
+        }
+      } catch (fallbackError) {
+        // 落入统一报错并清理
+      }
+      this.removeIfExists(path);
+      const message: string = err.message === undefined ? '打开分享面板失败，请重试' : err.message;
+      this.resolve(callbackId, false, message);
+    }
+  }
   private async applyReminders(planJson: string, callbackId: string): Promise<void> {
     try {
       const allowed: boolean = await ReminderBridge.allowed();
@@ -733,6 +1078,24 @@ export class QuickDoBridge {
   private async applyTestReminder(callbackId: string): Promise<void> {
     const ok: boolean = await ReminderBridge.publishTest();
     this.resolve(callbackId, ok, ok ? '' : '测试提醒发送失败，检查通知权限');
+  }
+
+  private async applyFocusTimerEnd(json: string, callbackId: string): Promise<void> {
+    try {
+      const ok: boolean = await ReminderBridge.setFocusEnd(json);
+      this.resolve(callbackId, ok, ok ? '' : '专注提醒未开启或登记失败');
+    } catch (error) {
+      this.resolve(callbackId, false, '专注提醒登记异常');
+    }
+  }
+
+  private async applyClearFocusTimerEnd(callbackId: string): Promise<void> {
+    try {
+      await ReminderBridge.clearFocusEnd();
+      this.resolve(callbackId, true, '');
+    } catch (error) {
+      this.resolve(callbackId, false, '清除专注提醒失败');
+    }
   }
 
   private async writeToDocument(

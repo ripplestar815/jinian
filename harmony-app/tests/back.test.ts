@@ -141,6 +141,21 @@ check('关完以后返回 false', runBackCloser(), false);
 off2();
 off3();
 
+// 保存/渲染 busy 守卫：closer 返回 false 表示「已消费本次返回但不关闭」，绝不能弹出 closer 栈
+let guardRuns = 0;
+let guardBlocking = true;
+const offGuard = registerBackCloser(() => {
+  guardRuns += 1;
+  if (guardBlocking) return false;
+  return undefined;
+});
+check('busy 时 closer 返回 false 仍视为已拦截', runBackCloser(), true);
+check('busy 期间连续两次返回仍拦截且 closer 不出栈', [runBackCloser(), runBackCloser(), guardRuns], [true, true, 3]);
+guardBlocking = false;
+check('解除 busy 后下一次返回关闭浮层并出栈', runBackCloser(), true);
+check('出栈后再次返回交还底层（栈已清空）', runBackCloser(), false);
+offGuard();
+
 if (failed > 0) {
   throw new Error(`${failed} 项未通过`);
 }

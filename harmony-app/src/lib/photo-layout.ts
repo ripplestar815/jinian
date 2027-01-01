@@ -13,6 +13,8 @@ export interface PhotoLayoutEntry {
 }
 
 export const PHOTO_LAYOUT_KEY = 'momentWall.photoLayouts';
+/** 按天拆成独立软木板后的摆位版本标记：存 1 表示偏移已按「每块木板各自宽度/边界」记录 */
+export const PHOTO_LAYOUT_BOARD_V2_KEY = 'momentWall.photoLayouts.boardV2';
 export const PHOTO_LAYOUT_UPDATED_EVENT = 'quick-do:photo-layout-updated';
 /** 照片在墙上被拖动或复位（尚未落库也可触发）：贴纸层据此跟随照片，不触发读库覆盖 */
 export const MOMENT_WALL_MOVED_EVENT = 'quick-do:moment-wall-moved';
@@ -20,6 +22,15 @@ export const MAX_PHOTO_LAYOUTS = 300;
 const MAX_OFFSET = 100;
 const MAX_ORDER = 1_000_000;
 const MAX_Z = 90_000;
+
+/**
+ * 备份恢复摆位的纯规则：带 V2 按天木板标记的备份原样恢复；
+ * 旧版无标记备份中的 x/y 是「整面单墙」坐标系偏移，拆板后复用会错位，故清零偏移并保留遮挡顺序 order。
+ */
+export function prepareRestoredPhotoLayouts(value: unknown, isBoardV2: boolean): PhotoLayoutEntry[] {
+  const clean = sanitizePhotoLayouts(value);
+  return isBoardV2 ? clean : migrateLegacyBoardOffsets(clean);
+}
 
 export function sanitizePhotoLayouts(value: unknown): PhotoLayoutEntry[] {
   if (!Array.isArray(value)) return [];
@@ -68,4 +79,19 @@ export function photoOffsetPixels(
 ): { x: number; y: number } {
   if (!entry || wallWidth <= 0) return { x: 0, y: 0 };
   return { x: entry.x * wallWidth, y: entry.y * wallWidth };
+}
+
+/**
+ * 整墙拆成每天独立软木板时的一次性迁移：
+ * 旧偏移相对原先整面墙，原点与行高都变了，直接套用到某天的木板会错位甚至被硬钳跳位。
+ * 因此只清零一次 x/y 偏移（回到每天的整齐默认排布），保留手动调过的遮挡顺序 order。
+ */
+export function migrateLegacyBoardOffsets(
+  entries: readonly PhotoLayoutEntry[],
+): PhotoLayoutEntry[] {
+  return entries.map((entry) => ({ ...entry, x: 0, y: 0 }));
+}
+
+export function shouldMigrateBoardOffsets(boardVersionFlag: unknown): boolean {
+  return boardVersionFlag !== 1;
 }
