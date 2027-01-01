@@ -501,6 +501,8 @@ assert.ok(midBox.top + midBox.height <= 400 || midBox.top >= 476, '内框整体�
 
   const editSheetSrc = readFileSync(new URL('../src/components/DayMomentsEditSheet.tsx', import.meta.url), 'utf8');
   assert.ok(!sheetSrc.includes('weekText') && !editSheetSrc.includes('weekText'), '导出与编辑弹层也不显示星期');
+  assert.ok(!editSheetSrc.includes('timeOfDayLabel') && !editSheetSrc.includes('待删除 ·'), '编辑弹层条目不再标注时间，避免补记后时间顺序看起来错乱');
+  assert.ok(editSheetSrc.includes('confirmDiscardRef.current') && editSheetSrc.includes('setConfirmDiscard(false)'), '连续返回/取消只退出放弃确认，不直接丢弃草稿');
   for (const token of ['保存这一天', '给这一天补一条随感', '撤销删除', 'registerBackCloser', 'planDayEditCommit', 'fileToPhoto', '回收站']) {
     assert.ok(editSheetSrc.includes(token), `DayMomentsEditSheet 应包含 ${token}`);
   }

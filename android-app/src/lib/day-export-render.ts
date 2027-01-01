@@ -1203,8 +1203,8 @@ export async function prepareDayBoardExport(opts: DayExportOptions): Promise<Day
         // 一次性切到设计坐标系：后面全部按 1200 设计宽度 / layout.height 画，位图实际为 2000 宽超采样
         ctx.scale(layout.pixelRatio, layout.pixelRatio);
 
-        // 外轮廓圆角 clip：圆角外像素全部 100% 透明（PNG alpha），四边不留尖角
-        const boardOuterR = Math.min(layout.width / 2, Math.max(2, measured.radius * scale));
+        // 外轮廓圆角 clip：圆角外像素全部 100% 透明（PNG alpha），四边不留尖角；顶部跟随木板实际圆角
+        const boardOuterR = Math.min(layout.width / 2, Math.max(0, measured.radius * scale));
         const rBottom = includeWatermark ? layout.cornerRadius : boardOuterR;
         ctx.save();
         roundedRectPathRadii(ctx, 0, 0, layout.width, layout.height, boardOuterR, boardOuterR, rBottom, rBottom);

@@ -351,7 +351,7 @@ assert.ok(jsBridgeSrc.includes('"append".equals(action)') && jsBridgeSrc.include
 assert.ok(jsBridgeSrc.includes('item.isPng ? "image/png" : "image/jpeg"') && jsBridgeSrc.includes('savePhotoBytes(bytes, name, isPng ? "image/png" : "image/jpeg")'), '相册保存与分享按真实格式写 PNG / JPEG MIME');
 assert.ok(renderSrc.includes('stickerPages') && renderSrc.includes('findMomentFallbackAnchor(boardAnchors'), '导出贴纸按页归属并只在本板内回退失锚锚点');
 assert.ok(renderSrc.includes("item.anchor.startsWith('tile:')"), '导出失锚回退同时覆盖 tile 与 block 锚点');
-assert.ok(renderSrc.includes('Math.max(2, measured.radius * scale)'), '顶部圆角使用木板实际圆角映射');
+assert.ok(renderSrc.includes('Math.max(0, measured.radius * scale)'), '顶部圆角使用木板实际圆角映射，不强制最小圆角');
 assert.ok(renderSrc.includes('BASE_URL}icon-512.png'), '品牌图标复用 public/icon-512.png 单一来源');
 assert.ok(jsBridgeSrc.includes('qd-psession-') && jsBridgeSrc.includes('qd-share-'), '临时文件命名与孤儿清扫前缀保持一致');
 assert.ok(jsBridgeSrc.includes('while (list.size() > appendPrevLen) list.remove(list.size() - 1);'), 'append 中途失败回滚已 push 进会话列表的路径，保持文件与内存一致');
