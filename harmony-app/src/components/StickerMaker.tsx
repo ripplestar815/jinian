@@ -232,10 +232,20 @@ export function StickerMaker({ editing, initialFile = null, saveLabel, onClose, 
 
   useDialogFocus(sheetRef);
 
-  // 系统返回 / 侧滑：只关抠图工坊，不穿透关掉设置页 / 随感或退出装饰态
+  // 系统返回 / 侧滑：只关抠图工坊，不穿透关掉设置页 / 随感或退出装饰态；保存中拦截返回
   const onCloseBackRef = useRef(onClose);
   onCloseBackRef.current = onClose;
-  useEffect(() => registerBackCloser(() => onCloseBackRef.current()), []);
+  const savingRef = useRef(saving);
+  savingRef.current = saving;
+  useEffect(
+    () =>
+      registerBackCloser(() => {
+        if (savingRef.current) return false;
+        onCloseBackRef.current();
+        return true;
+      }),
+    [],
+  );
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

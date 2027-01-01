@@ -307,6 +307,9 @@ assert.ok(renderSrc.includes('canvas.width = 1;') && renderSrc.includes('canvas.
 assert.ok(!renderSrc.includes('image/jpeg'), '不再残留 JPEG 输出');
 assert.ok(!renderSrc.includes('drawPlainPageMarker') && !renderSrc.includes('exportPlainPageMarker'), '无水印纯木板不再在图上画任何页码文字');
 assert.ok(renderSrc.includes('roundedRectPathRadii(') && renderSrc.includes('boardOuterR'), '外轮廓用支持上角随橡木板圆角、下角圆润的圆角路径裁切');
+assert.ok(renderSrc.includes('Math.min(layout.width / 2, Math.max(0, measured.radius * scale))'), '顶部圆角跟随木板实际圆角，不再强制最小 40 导致大板露楔形');
+assert.ok(!renderSrc.includes('Math.max(40, measured.radius * scale)'), '已移除固定 40px 顶部圆角下限');
+assert.ok(!renderSrc.includes('app-icon-512.png'), '导出图标复用 public/icon-512.png 单一来源');
 assert.ok(renderSrc.includes('if (includeWatermark) {\n          ctx.fillStyle = EXPORT_FRAME_PAPER_COLOR;'), '只有带水印时才铺底部奶黄纸底，无水印不画纸底');
 assert.ok(!renderSrc.includes('setLineDash([9, 8])') && !renderSrc.includes('setLineDash('), '水印交界不再画铅笔虚线');
 assert.ok(renderSrc.includes('const straightBottom = layout.includeWatermark;') && renderSrc.includes('const rBR = straightBottom ? 0 : r;') && renderSrc.includes('const rBL = straightBottom ? 0 : r;'), '带水印时木板底部左右两角 0 圆角直切，分隔交界无倒角');
@@ -336,5 +339,19 @@ assert.ok(shareSrc.includes('const shared = await shareNativeImage(') && shareSr
 const nativeBridgeSrc = readFileSync(new URL('../harmony/entry/src/main/ets/bridge/QuickDoBridge.ets', import.meta.url), 'utf8');
 assert.ok(nativeBridgeSrc.includes('const source: StagedExportFile = staged[start + index];') && !nativeBridgeSrc.includes('title: `quickdo-${Date.now()}-${start + index}`'), '多页会话保存相册时使用前端给定文件名而非 quickdo 时间戳');
 assert.ok(nativeBridgeSrc.includes('rollbackList.splice(appendPrevLen)'), 'append 中途失败回滚已 push 进会话列表的路径，保持文件与内存一致');
+
+// 15. PR #53 P1 复核修复契约：专注跨天归属/通知总开关/独立通知 id、路由与快捷动作
+const focusViewSrc = readFileSync(new URL('../src/components/FocusView.tsx', import.meta.url), 'utf8');
+assert.ok(focusViewSrc.includes('useNotifyPrefs()') && focusViewSrc.includes('readNotifyPrefs().enabled'), '专注通知登记与总开关联动');
+assert.ok(focusViewSrc.includes('if (!notifyPrefs.enabled)') && focusViewSrc.includes('syncFocusTimerEndNotification(null)'), '关闭通知总开关时撤销专注结束通知');
+assert.ok(focusViewSrc.includes('focusSessionCompletedDate(stored, today)'), '跨天恢复专注按 endAt 归属日期');
+const reminderBridgeSrc = readFileSync(new URL('../harmony/entry/src/main/ets/bridge/ReminderBridge.ets', import.meta.url), 'utf8');
+assert.ok(reminderBridgeSrc.includes('const FOCUS_NOTIFICATION_ID: number = 300001;'), '专注通知使用独立 id 段');
+assert.ok(reminderBridgeSrc.includes('const id: number = FOCUS_NOTIFICATION_ID;'), '专注通知登记不再使用日程自增 id');
+const appSrc = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+assert.ok(appSrc.includes('quickActionBusyRef.current') && appSrc.includes('if (closeDetail && ok) closeSheet()'), '日程快捷动作支持防抖且失败不关闭详情');
+assert.ok(appSrc.includes('scrolls.current.focus = 0;'), '点专注通知跳专注页同步重置滚动记忆');
+const lockSrc = readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8');
+assert.ok(lockSrc.includes('https://registry.npmjs.org/qrcode-generator/-/qrcode-generator-2.0.4.tgz') && !lockSrc.includes('registry.npmmirror.com/qrcode-generator'), 'qrcode-generator 锁定回官方 npm 源');
 
 console.log('day-export.test.ts: OK');

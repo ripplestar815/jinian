@@ -10,7 +10,6 @@
  * - 超采样输出 2000px 宽（设计坐标仍为 1200，ctx.scale(pixelRatio, pixelRatio) 一次后全按设计坐标画）；
  * - 会话式按页懒渲染：预览只画当前页；每次只解码本页用到的照片与贴纸，画完释放位图并回收临时 canvas。
  */
-import appIconUrl from '../assets/app-icon-512.png';
 import { formatYMD } from './date.ts';
 import {
   APP_BRAND_NAME,
@@ -473,6 +472,11 @@ function measureBoard(opts: DayExportOptions): BoardMeasurement {
 }
 
 /* ---------- 图片顺序/小并发加载，控制内存峰值 ---------- */
+
+/** 复用 public/icon-512.png 单一图标来源（网页与原生 rawfile 根目录均有此文件） */
+function projectIconUrl(): string {
+  return new URL('icon-512.png', document.baseURI).href;
+}
 
 function loadImageOnce(src: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
@@ -1096,7 +1100,7 @@ export async function prepareDayBoardExport(opts: DayExportOptions): Promise<Day
   const families = readProjectFontFamilies();
   const includeWatermark = opts.includeWatermark;
   const qr = includeWatermark ? buildQrMatrix(APP_HARMONY_DOWNLOAD_URL) : null;
-  const iconImg = includeWatermark ? await loadImageOnce(appIconUrl) : null;
+  const iconImg = includeWatermark ? await loadImageOnce(projectIconUrl()) : null;
 
   // 软木颗粒 pattern 与纸张纹理各建一次（复用到多页会话，尺寸极小几乎不占内存）
   const patternCanvas = document.createElement('canvas');
@@ -1169,8 +1173,8 @@ export async function prepareDayBoardExport(opts: DayExportOptions): Promise<Day
         // 一次性切到设计坐标系：后面全部按 1200 设计宽度 / layout.height 画，位图实际为 2000 宽超采样
         ctx.scale(layout.pixelRatio, layout.pixelRatio);
 
-        // 外轮廓圆角 clip：圆角外像素全部 100% 透明（PNG alpha），四边不留尖角
-        const boardOuterR = Math.min(layout.width / 2, Math.max(40, measured.radius * scale));
+        // 外轮廓圆角 clip：圆角外像素全部 100% 透明（PNG alpha），四边不留尖角；顶部跟随木板实际圆角
+        const boardOuterR = Math.min(layout.width / 2, Math.max(0, measured.radius * scale));
         const rBottom = includeWatermark ? layout.cornerRadius : boardOuterR;
         ctx.save();
         roundedRectPathRadii(ctx, 0, 0, layout.width, layout.height, boardOuterR, boardOuterR, rBottom, rBottom);

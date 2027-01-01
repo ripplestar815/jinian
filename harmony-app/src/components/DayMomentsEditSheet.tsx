@@ -30,13 +30,6 @@ interface Props {
   onDone?: (result: { savedCount: number; deletedCount: number }) => void;
 }
 
-function timeOfDayLabel(timestamp: number): string {
-  const d = new Date(timestamp);
-  const hh = String(d.getHours()).padStart(2, '0');
-  const mm = String(d.getMinutes()).padStart(2, '0');
-  return `${hh}:${mm}`;
-}
-
 /**
  * 「这一天 · 编辑随感」底部纸张抽屉：
  * - 一次编辑当天全部随感（含纯照片无文字的单图日，以及搜索过滤中未显示的批次），一次「保存这一天」提交；
@@ -87,9 +80,13 @@ export function DayMomentsEditSheet({ day, moments, onSave, onDelete, onClose, o
       setZoom(null);
       return;
     }
-    if (dayDraftHasChanges(rowsRef.current) && !confirmDiscardRef.current) {
-      setConfirmDiscard(true);
-      setError(null);
+    if (dayDraftHasChanges(rowsRef.current)) {
+      if (!confirmDiscardRef.current) {
+        setConfirmDiscard(true);
+        setError(null);
+      } else {
+        setConfirmDiscard(false);
+      }
       return;
     }
     closeNow();
@@ -105,8 +102,14 @@ export function DayMomentsEditSheet({ day, moments, onSave, onDelete, onClose, o
         setZoom(null);
         return true;
       }
-      if (dayDraftHasChanges(rowsRef.current) && !confirmDiscardRef.current) {
-        setConfirmDiscard(true);
+      if (dayDraftHasChanges(rowsRef.current)) {
+        if (!confirmDiscardRef.current) {
+          setConfirmDiscard(true);
+          setError(null);
+        } else {
+          setConfirmDiscard(false);
+        }
+        // 已进入放弃确认时再次返回只取消确认并继续编辑，只有显式点「放弃修改」才关闭
         return false;
       }
       onCloseRef.current();
@@ -340,13 +343,11 @@ export function DayMomentsEditSheet({ day, moments, onSave, onDelete, onClose, o
             ) : null}
             {rows.map((row) => {
               if (!row.markedDelete) visibleSeq += 1;
-              const seqLabel = row.isNew
-                ? '新补一条'
-                : `第 ${visibleSeq} 条 · ${timeOfDayLabel(row.createdAt)}`;
+              const seqLabel = row.isNew ? '新补一条' : `第 ${visibleSeq} 条`;
               const titleLabel = row.markedDelete
                 ? row.isNew
                   ? '新补一条（待移除）'
-                  : `待删除 · ${timeOfDayLabel(row.createdAt)}`
+                  : '待删除'
                 : seqLabel;
               return (
                 <section

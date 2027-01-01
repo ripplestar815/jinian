@@ -5,6 +5,7 @@ import {
   clearFocusSession,
   createPausedSession,
   createRunningSession,
+  focusSessionCompletedDate,
   focusTimerEndNotification,
   markFocusSessionDone,
   readFocusKeepScreenOn,
@@ -14,7 +15,7 @@ import {
   writeFocusKeepScreenOn,
   writeFocusSession,
 } from '../src/lib/focus-session.ts';
-import type { FocusSessionStore } from '../src/lib/focus-session.ts';
+import type { FocusSessionStore, FocusTimerSession } from '../src/lib/focus-session.ts';
 
 function memoryStore(): FocusSessionStore & { data: Map<string, string> } {
   const data = new Map<string, string>();
@@ -98,5 +99,22 @@ assert.match(payload.title, /休息结束/);
 assert.equal(readFocusKeepScreenOn(memoryStore()), true);
 writeFocusKeepScreenOn(false, store);
 assert.equal(readFocusKeepScreenOn(store), false);
+
+// 7. 跨天补记归属：running 会话按实际 endAt 的本地日期记账，而不是打开 App 的 today
+const lateNightEnd = new Date(2026, 11, 31, 23, 25, 0, 0).getTime();
+const crossDay: FocusTimerSession = {
+  ...createRunningSession({
+    id: 'cross-day',
+    mode: 'focus',
+    seconds: 25 * 60,
+    totalSeconds: 25 * 60,
+    plannedMinutes: 25,
+    now: lateNightEnd - 25 * 60 * 1000,
+  }),
+  endAt: lateNightEnd,
+};
+assert.equal(focusSessionCompletedDate(crossDay, '2027-01-01'), '2026-12-31');
+assert.equal(focusSessionCompletedDate({ ...crossDay, status: 'paused', endAt: null }, '2027-01-01'), '2027-01-01');
+assert.equal(focusSessionCompletedDate({ ...crossDay, endAt: null }, '2027-01-01'), '2027-01-01');
 
 console.log('focus-session.test.ts: OK');

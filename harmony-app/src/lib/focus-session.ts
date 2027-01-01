@@ -1,4 +1,5 @@
 /** 专注计时运行会话的本地持久化与防重复记账（纯数据逻辑，可注入 storage 测试） */
+import { toISO } from './date.ts';
 
 export const FOCUS_SESSION_KEY = 'quick-do-focus-session';
 export const FOCUS_DONE_SESSIONS_KEY = 'quick-do-focus-done-sessions';
@@ -141,6 +142,14 @@ export function remainingSecondsFor(session: FocusTimerSession, now: number = Da
     return Math.max(0, Math.ceil((session.endAt - now) / 1000));
   }
   return Math.max(0, Math.round(session.remainingSeconds));
+}
+
+/** 已到点会话的补记归属日期：running 按实际结束时刻 endAt 算，暂停或异常数据回退 today */
+export function focusSessionCompletedDate(session: FocusTimerSession, fallbackToday: string): string {
+  if (session.status === 'running' && isFiniteNumber(session.endAt)) {
+    return toISO(new Date(session.endAt));
+  }
+  return fallbackToday;
 }
 
 export function readFocusSession(

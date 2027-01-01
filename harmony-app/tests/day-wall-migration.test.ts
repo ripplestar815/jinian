@@ -500,6 +500,14 @@ assert.ok(midBox.top + midBox.height <= 400 || midBox.top >= 476, '内框整体�
 
   const editSheetSrc = readFileSync(new URL('../src/components/DayMomentsEditSheet.tsx', import.meta.url), 'utf8');
   assert.ok(!sheetSrc.includes('weekText') && !editSheetSrc.includes('weekText'), '导出与编辑弹层也不显示星期');
+  assert.ok(editSheetSrc.includes('return false;'), '编辑弹层返回守卫在确认放弃态继续拦截而不是穿透关闭');
+  assert.ok(!editSheetSrc.includes('timeOfDayLabel') && !editSheetSrc.includes('待删除 ·'), '编辑弹层条目不再标注时间，避免补记后时间顺序看起来错乱');
+  assert.ok(editSheetSrc.includes('confirmDiscardRef.current') && editSheetSrc.includes('setConfirmDiscard(false)'), '连续返回/取消只退出放弃确认，不直接丢弃草稿');
+  const makerSrc = readFileSync(new URL('../src/components/StickerMaker.tsx', import.meta.url), 'utf8');
+  assert.ok(makerSrc.includes('savingRef.current') && makerSrc.includes('if (savingRef.current) return false;'), '贴纸工坊保存中拦截系统返回');
+  const storeSrc = readFileSync(new URL('../src/lib/photo-layout-store.ts', import.meta.url), 'utf8');
+  assert.ok(storeSrc.includes('runTx([STORE_META]') && storeSrc.includes('store.put({ key: PHOTO_LAYOUT_KEY, value: entries })') && storeSrc.includes('store.put({ key: PHOTO_LAYOUT_BOARD_V2_KEY, value: 1 })'), '摆位与 boardV2 标记放同一事务写入');
+  assert.ok(storeSrc.includes('版本标记瞬时读失败不能当作旧版'), '读版本标记失败时不迁移清零');
   for (const token of ['保存这一天', '给这一天补一条随感', '撤销删除', 'registerBackCloser', 'planDayEditCommit', 'fileToPhoto', '回收站']) {
     assert.ok(editSheetSrc.includes(token), `DayMomentsEditSheet 应包含 ${token}`);
   }

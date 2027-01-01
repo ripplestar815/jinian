@@ -85,6 +85,8 @@ const PREFS_NAME: string = 'quick-do-reminders';
 const SCHEDULED_IDS_KEY: string = 'scheduledNotificationIds';
 /** 专注结束通知的独立持久化键：绝不放进 scheduledIds，日程提醒全量重排时不会误撤它 */
 const FOCUS_NOTIFICATION_KEY: string = 'focusTimerNotificationId';
+/** 专注结束通知固定使用独立 id 段（日程通知占用 100001–200000），避免跨进程重启后与日程通知互撤 */
+const FOCUS_NOTIFICATION_ID: number = 300001;
 
 function toDateTime(date: PlanDate, hour: number, minute: number): reminderAgentManager.LocalDateTime {
   const value: reminderAgentManager.LocalDateTime = {
@@ -333,7 +335,7 @@ export class ReminderBridge {
         notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
         normal: normal
       };
-      const id: number = ReminderBridge.nextNotificationId();
+      const id: number = FOCUS_NOTIFICATION_ID;
       const request: notificationManager.NotificationRequest = {
         id: id,
         content: notificationContent,

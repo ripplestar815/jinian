@@ -50,6 +50,7 @@ import {
   clearFocusSession,
   createPausedSession,
   createRunningSession,
+  focusSessionCompletedDate,
   focusTimerEndNotification,
   markFocusSessionDone,
   readFocusKeepScreenOn,
@@ -59,6 +60,7 @@ import {
   writeFocusSession,
 } from '../lib/focus-session';
 import type { FocusTimerSession } from '../lib/focus-session';
+import { readNotifyPrefs, useNotifyPrefs } from '../lib/notify-prefs';
 import { readWhackSettings, readWhackSound, writeWhackSound } from '../lib/whack';
 import type { WhackSettings } from '../lib/whack';
 import { PauseIcon } from './Icons';
@@ -98,6 +100,7 @@ export function FocusView({ active, today, startSignal = 0, whackStartSignal = 0
   const [whackSoundOn, setWhackSoundOn] = useState(readWhackSound);
   const [whackSettings, setWhackSettings] = useState<WhackSettings>(readWhackSettings);
   const [keepScreenOn, setKeepScreenOn] = useState(() => readFocusKeepScreenOn());
+  const notifyPrefs = useNotifyPrefs();
   const endAtRef = useRef<number | null>(null);
   const sessionRef = useRef<FocusTimerSession | null>(null);
   const restoredSessionRef = useRef(false);
@@ -191,6 +194,17 @@ export function FocusView({ active, today, startSignal = 0, whackStartSignal = 0
     void syncFocusTimerEndNotification(null);
   }
 
+  /** 专注结束通知同步：应用内通知总开关关闭时撤销，开启时按会话登记 */
+  function syncFocusEndNotificationFor(session: FocusTimerSession | null) {
+    if (!session || !readNotifyPrefs().enabled) {
+      void syncFocusTimerEndNotification(null);
+      return;
+    }
+    const payload = focusTimerEndNotification(session);
+    if (payload) void syncFocusTimerEndNotification(payload);
+    else void syncFocusTimerEndNotification(null);
+  }
+
   /** 开始 / 继续一轮计时时：写入本地会话，并登记独立的系统到点通知 */
   function persistRunningRound(modeArg: FocusMode, seconds: number, totalSec: number) {
     const existingId = sessionRef.current && sessionRef.current.mode === modeArg ? sessionRef.current.id : undefined;
@@ -203,8 +217,7 @@ export function FocusView({ active, today, startSignal = 0, whackStartSignal = 0
     });
     sessionRef.current = session;
     writeFocusSession(session);
-    const payload = focusTimerEndNotification(session);
-    if (payload) void syncFocusTimerEndNotification(payload);
+    syncFocusEndNotificationFor(session);
   }
 
   /** 计时结束时用最新一轮的时长 / 模式 / today；放在 ref 里给 interval 读取 */
@@ -218,7 +231,10 @@ export function FocusView({ active, today, startSignal = 0, whackStartSignal = 0
       // 只有第一次标记成功的 sessionId 才入账，防止重启恢复和 tick 重复计数
       const firstRecord = finished ? markFocusSessionDone(finished.id) : true;
       if (firstRecord) {
-        completeFocusSession(today, finished ? finished.plannedMinutes : focusMinutes);
+        completeFocusSession(
+          finished ? focusSessionCompletedDate(finished, today) : today,
+          finished ? finished.plannedMinutes : focusMinutes,
+        );
         playFocusChime();
         scheduleCatCelebration();
       }
@@ -263,14 +279,13 @@ export function FocusView({ active, today, startSignal = 0, whackStartSignal = 0
       setNow(new Date());
       setRunning(true);
       setImmersive(false);
-      const payload = focusTimerEndNotification(stored);
-      if (payload) void syncFocusTimerEndNotification(payload);
+      syncFocusEndNotificationFor(stored);
       return;
     }
-    // 进程不在时已到点：补记番茄（去重），切到休息 / 下一轮就绪态
+    // 进程不在时已到点：补记番茄（去重，按实际结束日归属），切到休息 / 下一轮就绪态
     clearStoredRound();
     if (stored.mode === 'focus' && markFocusSessionDone(stored.id)) {
-      completeFocusSession(today, stored.plannedMinutes);
+      completeFocusSession(focusSessionCompletedDate(stored, today), stored.plannedMinutes);
       setHistory(readFocusHistory());
       playFocusChime();
     }
@@ -278,6 +293,21 @@ export function FocusView({ active, today, startSignal = 0, whackStartSignal = 0
     setRemaining(stored.mode === 'focus' ? restMinutes * 60 : focusMinutes * 60);
     setNotice(stored.mode === 'focus' ? '专注完成' : '休息结束');
   }, []);
+
+  // 应用内通知总开关变化：关闭时撤销已登记的专注结束通知；重新打开且会话仍在运行时补登记
+  const prevNotifyEnabledRef = useRef(notifyPrefs.enabled);
+  useEffect(() => {
+    if (prevNotifyEnabledRef.current === notifyPrefs.enabled) return;
+    prevNotifyEnabledRef.current = notifyPrefs.enabled;
+    if (!notifyPrefs.enabled) {
+      void syncFocusTimerEndNotification(null);
+      return;
+    }
+    const currentSession = sessionRef.current;
+    if (currentSession && currentSession.status === 'running') {
+      syncFocusEndNotificationFor(currentSession);
+    }
+  }, [notifyPrefs.enabled]);
 
   // 计时运行期间保持音频上下文不被系统挂起；暂停/结束/卸载时释放（引用计数，不误停打地鼠）
   useEffect(() => {
