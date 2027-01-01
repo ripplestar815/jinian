@@ -232,13 +232,18 @@ export function StickerMaker({ editing, initialFile = null, saveLabel, onClose, 
 
   useDialogFocus(sheetRef);
 
-  // 安卓系统返回键 / 侧滑 = 关闭贴纸工坊（保存中不响应），与 Esc 一致
+  // 系统返回 / 侧滑：只关抠图工坊，不穿透关掉设置页 / 随感或退出装饰态；保存中消费返回但不关闭
+  const onCloseBackRef = useRef(onClose);
+  onCloseBackRef.current = onClose;
+  const savingRef = useRef(saving);
+  savingRef.current = saving;
   useEffect(
     () =>
       registerBackCloser(() => {
-        if (!saving) onClose();
+        if (savingRef.current) return false;
+        onCloseBackRef.current();
       }),
-    [onClose, saving],
+    [],
   );
 
   useEffect(() => {

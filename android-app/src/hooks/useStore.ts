@@ -31,6 +31,15 @@ import {
 } from '../lib/trash';
 import type { TrashEntry } from '../lib/trash';
 import type { Anniversary, Memo, Moment, RecordEntry, RecordSection, Schedule } from '../types';
+import { momentPhotos } from '../lib/moments';
+import {
+  mapMomentPhotoIndices,
+  momentPhotosChanged,
+  remapPhotoLayoutEntries,
+  remapPlacedStickerAnchors,
+} from '../lib/moment-photo-remap';
+import { loadPhotoLayouts, savePhotoLayouts } from '../lib/photo-layout-store';
+import { loadPlacedStickers, savePlacedStickers } from '../lib/sticker-store';
 
 interface Tracked {
   id: string;
@@ -239,8 +248,25 @@ export function useAppData() {
 
   const saveMoment = useCallback(
     async (value: Moment) => {
+      const previous = dataRef.current.moments.find((item) => item.id === value.id);
       await putRecord(STORE_MOMENTS, value);
       commit((prev) => ({ ...prev, moments: upsertActive(prev.moments, value) }));
+      if (!previous) return;
+      const oldPhotos = momentPhotos(previous);
+      const newPhotos = momentPhotos(value);
+      if (!momentPhotosChanged(oldPhotos, newPhotos)) return;
+      // 已有随感删/加/调了照片：贴纸瓦片锚点与照片摆位按新下标重映射，避免错贴到另一张或从导出消失
+      try {
+        const remap = mapMomentPhotoIndices(oldPhotos, newPhotos);
+        const layouts = await loadPhotoLayouts();
+        const layoutResult = remapPhotoLayoutEntries(layouts, value.id, remap);
+        if (layoutResult.changed) await savePhotoLayouts(layoutResult.entries);
+        const placed = await loadPlacedStickers();
+        const stickerResult = remapPlacedStickerAnchors(placed, value.id, remap);
+        if (stickerResult.changed) await savePlacedStickers(stickerResult.stickers);
+      } catch {
+        // 锚点重映射失败不影响随感本身保存；残留旧锚点渲染/导出时仍会按同随感瓦片回退
+      }
     },
     [commit],
   );

@@ -12,6 +12,10 @@ public class ReminderReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         if (intent == null) return;
+        if (ReminderScheduler.ACTION_FOCUS_TIMER_END.equals(intent.getAction())) {
+            ReminderScheduler.onFocusTimerAlarm(context, intent);
+            return;
+        }
         String scheduleId = intent.getStringExtra(ReminderScheduler.EXTRA_SCHEDULE_ID);
         String title = intent.getStringExtra(ReminderScheduler.EXTRA_TITLE);
         String content = intent.getStringExtra(ReminderScheduler.EXTRA_CONTENT);

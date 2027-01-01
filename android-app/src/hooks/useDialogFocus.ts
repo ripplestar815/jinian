@@ -61,9 +61,15 @@ export function useDialogFocus(
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Tab') return;
       const active = document.activeElement;
-      // 带自己的 Tab 循环的子浮层（如封面裁剪）打开时，把焦点交给它自己管
-      if (active instanceof Element && active.closest('[data-focus-trap="own"]')) return;
-      if (!container.contains(active) && document.querySelector('[data-focus-trap="own"]')) return;
+      // 带自己的 Tab 循环 / 自身就是 own 浮层容器时正常圈定；只有焦点在「别的」own 浮层里才让位
+      const ownTrap = active instanceof Element ? active.closest('[data-focus-trap="own"]') : null;
+      if (ownTrap && ownTrap !== container) return;
+      if (!container.contains(active)) {
+        const hasOtherOwn = Array.from(document.querySelectorAll('[data-focus-trap="own"]')).some(
+          (el) => el !== container,
+        );
+        if (hasOtherOwn) return;
+      }
       const items = focusables();
       if (items.length === 0) return;
       const first = items[0];
