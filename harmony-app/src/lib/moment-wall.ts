@@ -44,7 +44,7 @@ export interface MomentWallTile<T extends MomentWallMoment = MomentWallMoment> {
   pinX: number;
   /** 相对所在行顶部的下沉距离（px） */
   drop: number;
-  /** 只有一条随感第一张照片且是主图时才在照片下显示文字 */
+  /** planMomentWall 标记主图是否在照片下显示文字；按天木板 planDayWalls 会统一关掉 caption 并拆成独立文字纸片 */
   showCaption: boolean;
 }
 
@@ -335,12 +335,20 @@ function clusterBlock<T extends MomentWallMoment>(
   };
 }
 
-function noteBlock<T extends MomentWallMoment>(
+/** 单张独立文字纸片块（与纯文字随感共用同一套 id / 宽度 / 倾斜 / 图钉算法） */
+export function notePaperBlock<T extends MomentWallMoment>(
   moment: T,
   wide: boolean,
-  first: boolean,
+  marginTop = 0,
+  compact = false,
 ): MomentWallBlock<T> {
-  const width = wide ? 32 + randOf(moment.id, 'nw', 5) : 58 + randOf(moment.id, 'nw', 9);
+  const width = compact
+    ? wide
+      ? 27 + randOf(moment.id, 'nw', 5)
+      : 47 + randOf(moment.id, 'nw', 8)
+    : wide
+      ? 32 + randOf(moment.id, 'nw', 5)
+      : 58 + randOf(moment.id, 'nw', 9);
   const tile = makeTile(moment, {
     momentId: moment.id,
     photoIndex: -1,
@@ -359,10 +367,18 @@ function noteBlock<T extends MomentWallMoment>(
     sideGap: 0,
     rowGap: 0,
     sideColumns: 0,
-    marginTop: first ? 0 : (wide ? 18 : 15) + randOf(moment.id, 'gy', 8),
+    marginTop,
     tiles: [tile],
     rows: [],
   };
+}
+
+function noteBlock<T extends MomentWallMoment>(
+  moment: T,
+  wide: boolean,
+  first: boolean,
+): MomentWallBlock<T> {
+  return notePaperBlock(moment, wide, first ? 0 : (wide ? 18 : 15) + randOf(moment.id, 'gy', 8));
 }
 
 function heroLooseBlock<T extends MomentWallMoment>(

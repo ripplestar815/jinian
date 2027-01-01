@@ -236,8 +236,8 @@ export function MomentSheet({ initial, onClose, onSaved, onDelete }: Props) {
 
         {zoom !== null && photos[zoom] ? (
           <PhotoViewer
-            src={photos[zoom]}
-            name={photoSaveName(initial.createdAt, zoom, photos[zoom])}
+            items={photos.map((src, i) => ({ src, name: photoSaveName(initial.createdAt, i, src) }))}
+            initialIndex={zoom}
             onClose={() => setZoom(null)}
           />
         ) : null}
@@ -393,8 +393,8 @@ export function MomentSheet({ initial, onClose, onSaved, onDelete }: Props) {
 
       {zoom !== null && photos[zoom] ? (
         <PhotoViewer
-          src={photos[zoom]}
-          name={photoSaveName(initial?.createdAt ?? Date.now(), zoom, photos[zoom])}
+          items={photos.map((src, i) => ({ src, name: photoSaveName(initial?.createdAt ?? Date.now(), i, src) }))}
+          initialIndex={zoom}
           onClose={() => setZoom(null)}
         />
       ) : null}

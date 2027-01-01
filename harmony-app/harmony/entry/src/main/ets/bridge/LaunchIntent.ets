@@ -23,6 +23,8 @@ export interface LaunchPayload {
   anniversaryId?: string;
   /** 点备份提醒进来：打开设置页的备份区域 */
   openSettings?: boolean;
+  /** 点专注结束通知进来：切到专注页 */
+  openFocus?: boolean;
 }
 
 export class LaunchIntent {

@@ -50,6 +50,13 @@ interface PlanItem {
   backup?: boolean;
 }
 
+/** 专注 / 休息结束定时通知载荷 */
+interface FocusEndPayload {
+  at: number;
+  title: string;
+  content: string;
+}
+
 export interface ReminderSyncResult {
   /** 本次成功登记的代理提醒条数 */
   published: number;
@@ -76,6 +83,8 @@ const LOCAL_MAX_AHEAD_MS: number = 24 * 60 * 60 * 1000;
 /** 定时通知 id 的持久化位置：跨进程存活，重启后才有得撤 */
 const PREFS_NAME: string = 'quick-do-reminders';
 const SCHEDULED_IDS_KEY: string = 'scheduledNotificationIds';
+/** 专注结束通知的独立持久化键：绝不放进 scheduledIds，日程提醒全量重排时不会误撤它 */
+const FOCUS_NOTIFICATION_KEY: string = 'focusTimerNotificationId';
 
 function toDateTime(date: PlanDate, hour: number, minute: number): reminderAgentManager.LocalDateTime {
   const value: reminderAgentManager.LocalDateTime = {
@@ -100,6 +109,7 @@ export class ReminderBridge {
   /** 系统拒绝过「后台代理提醒」后置为 true，之后只走本地通知 */
   private static agentBlocked: boolean = false;
   private static scheduledIds: number[] = [];
+  private static focusNotificationId: number = 0;
   /** 通知槽是否已确保创建；同一进程只做一次 */
   private static slotReady: boolean = false;
   /** 应用上下文，用来开偏好存储；由 QuickDoBridge.bind 注入，没绑上时持久化降级为纯内存 */
@@ -287,6 +297,117 @@ export class ReminderBridge {
     );
   }
 
+  /**
+   * 专注计时到点的系统定时通知：独立存 id，不走代理提醒、不进 scheduledIds，
+   * 因此 ReminderBridge.sync 全量重排日程提醒时不会清掉它；App 被杀/冻结也由通知服务发出。
+   * 点通知通过 qdOpenFocus 拉起专注页。
+   */
+  static async setFocusEnd(payloadJson: string): Promise<boolean> {
+    let payload: FocusEndPayload;
+    try {
+      payload = JSON.parse(payloadJson) as FocusEndPayload;
+    } catch (error) {
+      return false;
+    }
+    if (payload === null || typeof payload.at !== 'number' || !(payload.at > 0) || payload.at !== payload.at) {
+      return false;
+    }
+    const at: number = Math.round(payload.at);
+    await ReminderBridge.clearFocusEnd();
+    if (at <= Date.now() + 800) {
+      return false;
+    }
+    if (!(await ReminderBridge.allowed())) {
+      hilog.warn(LOG_DOMAIN, LOG_TAG, 'focus end notification skipped: permission disabled');
+      return false;
+    }
+    await ReminderBridge.ensureSlot();
+    try {
+      const title: string = typeof payload.title === 'string' && payload.title.length > 0 ? payload.title : '专注完成';
+      const body: string = typeof payload.content === 'string' ? payload.content : '';
+      const normal: notificationManager.NotificationBasicContent = {
+        title: title,
+        text: body
+      };
+      const notificationContent: notificationManager.NotificationContent = {
+        notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
+        normal: normal
+      };
+      const id: number = ReminderBridge.nextNotificationId();
+      const request: notificationManager.NotificationRequest = {
+        id: id,
+        content: notificationContent,
+        deliveryTime: at,
+        notificationSlotType: notificationManager.SlotType.SERVICE_INFORMATION,
+        tapDismissed: true
+      };
+      const agent: object | undefined = await ReminderBridge.wantAgentOf('', false, false, true);
+      if (agent !== undefined) {
+        request.wantAgent = agent;
+      }
+      await notificationManager.publish(request);
+      ReminderBridge.focusNotificationId = id;
+      await ReminderBridge.saveFocusNotificationId(id);
+      hilog.info(LOG_DOMAIN, LOG_TAG, 'focus timer notification scheduled: %{public}d at %{public}d', id, at);
+      return true;
+    } catch (error) {
+      const err = error as BusinessError;
+      hilog.error(
+        LOG_DOMAIN,
+        LOG_TAG,
+        'setFocusEnd failed: %{public}s %{public}s',
+        `${err.code}`,
+        `${err.message}`
+      );
+      return false;
+    }
+  }
+
+  /** 撤销当前登记的专注结束通知（暂停/重置/已完成时调用）；不影响任何日程提醒 */
+  static async clearFocusEnd(): Promise<void> {
+    const ids: number[] = [];
+    if (ReminderBridge.focusNotificationId > 0) {
+      ids.push(ReminderBridge.focusNotificationId);
+      ReminderBridge.focusNotificationId = 0;
+    }
+    try {
+      const store = await ReminderBridge.prefs();
+      if (store !== null) {
+        const raw: preferences.ValueType = await store.get(FOCUS_NOTIFICATION_KEY, 0);
+        const storedId: number = typeof raw === 'number' ? raw : 0;
+        if (storedId > 0 && !ids.includes(storedId)) {
+          ids.push(storedId);
+        }
+        if (storedId !== 0) {
+          await store.put(FOCUS_NOTIFICATION_KEY, 0);
+          await store.flush();
+        }
+      }
+    } catch (error) {
+      // 偏好读取失败时按内存 id 撤回即可
+    }
+    for (const id of ids) {
+      try {
+        await notificationManager.cancel(id);
+      } catch (error) {
+        // 已经弹过或已被系统清掉，忽略
+      }
+    }
+  }
+
+  private static async saveFocusNotificationId(id: number): Promise<void> {
+    try {
+      const store = await ReminderBridge.prefs();
+      if (store === null) {
+        return;
+      }
+      await store.put(FOCUS_NOTIFICATION_KEY, id);
+      await store.flush();
+    } catch (error) {
+      hilog.warn(LOG_DOMAIN, LOG_TAG, 'persist focus notification id failed');
+    }
+  }
+
   /** 当前生效的提醒条数（给界面显示） */
   static localCount(): number {
     return ReminderBridge.scheduledIds.length;
@@ -367,7 +488,8 @@ export class ReminderBridge {
       const agent: object | undefined = await ReminderBridge.wantAgentOf(
         targetId,
         anniversary,
-        openSettings
+        openSettings,
+        false
       );
       if (agent !== undefined) {
         request.wantAgent = agent;
@@ -468,11 +590,14 @@ export class ReminderBridge {
   private static async wantAgentOf(
     targetId: string,
     anniversary: boolean,
-    openSettings: boolean
+    openSettings: boolean,
+    openFocus: boolean
   ): Promise<object | undefined> {
     try {
       const params: Record<string, Object> = {};
-      if (openSettings) {
+      if (openFocus) {
+        params['qdOpenFocus'] = '1';
+      } else if (openSettings) {
         params['qdOpenSettings'] = '1';
       } else if (targetId.length > 0) {
         if (anniversary) {

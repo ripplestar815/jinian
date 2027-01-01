@@ -40,9 +40,12 @@ export default class EntryAbility extends UIAbility {
     const rawOpenToday: Object | undefined = params['qdOpenToday'];
     const rawOpenAnniversary: Object | undefined = params['qdOpenAnniversary'];
     const rawOpenSettings: Object | undefined = params['qdOpenSettings'];
+    const rawOpenFocus: Object | undefined = params['qdOpenFocus'];
     const rawId: Object | undefined = params['qdScheduleId'];
     let payload: LaunchPayload | null = null;
-    if (rawOpenSettings !== undefined && typeof rawOpenSettings === 'string' && (rawOpenSettings as string).length > 0) {
+    if (rawOpenFocus !== undefined && typeof rawOpenFocus === 'string' && (rawOpenFocus as string).length > 0) {
+      payload = { scheduleId: '', date: '', openFocus: true };
+    } else if (rawOpenSettings !== undefined && typeof rawOpenSettings === 'string' && (rawOpenSettings as string).length > 0) {
       payload = { scheduleId: '', date: '', openSettings: true };
     } else if (rawOpenAnniversary !== undefined && typeof rawOpenAnniversary === 'string') {
       payload = {

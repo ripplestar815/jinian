@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ChangeEvent, PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useDialogFocus } from '../hooks/useDialogFocus';
+import { registerBackCloser } from '../lib/back';
 import { fileToPhoto } from '../lib/photo';
 import { newImageStickerId } from '../lib/sticker-store';
 import type { CustomImageSticker } from '../lib/stickers';
@@ -230,6 +231,11 @@ export function StickerMaker({ editing, initialFile = null, saveLabel, onClose, 
   const frameRef = useRef(0);
 
   useDialogFocus(sheetRef);
+
+  // 系统返回 / 侧滑：只关抠图工坊，不穿透关掉设置页 / 随感或退出装饰态
+  const onCloseBackRef = useRef(onClose);
+  onCloseBackRef.current = onClose;
+  useEffect(() => registerBackCloser(() => onCloseBackRef.current()), []);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

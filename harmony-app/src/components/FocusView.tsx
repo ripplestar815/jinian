@@ -43,9 +43,22 @@ import {
   catWhackStart,
   isCatCelebrating,
 } from '../lib/cat-companion';
-import { setNativeKeepScreenOn } from '../lib/platform/native';
+import { setNativeKeepScreenOn, syncFocusTimerEndNotification } from '../lib/platform/native';
 import { heatmapCellsInOrder, heatmapGridOf, streakOf } from '../lib/stats';
-import { playFocusChime, unlockAudio } from '../lib/tone';
+import { acquireAudioKeepAlive, playFocusChime, releaseAudioKeepAlive, unlockAudio } from '../lib/tone';
+import {
+  clearFocusSession,
+  createPausedSession,
+  createRunningSession,
+  focusTimerEndNotification,
+  markFocusSessionDone,
+  readFocusKeepScreenOn,
+  readFocusSession,
+  remainingSecondsFor,
+  writeFocusKeepScreenOn,
+  writeFocusSession,
+} from '../lib/focus-session';
+import type { FocusTimerSession } from '../lib/focus-session';
 import { readWhackSettings, readWhackSound, writeWhackSound } from '../lib/whack';
 import type { WhackSettings } from '../lib/whack';
 import { PauseIcon } from './Icons';
@@ -84,7 +97,10 @@ export function FocusView({ active, today, startSignal = 0, whackStartSignal = 0
   const [immersive, setImmersive] = useState(false);
   const [whackSoundOn, setWhackSoundOn] = useState(readWhackSound);
   const [whackSettings, setWhackSettings] = useState<WhackSettings>(readWhackSettings);
+  const [keepScreenOn, setKeepScreenOn] = useState(() => readFocusKeepScreenOn());
   const endAtRef = useRef<number | null>(null);
+  const sessionRef = useRef<FocusTimerSession | null>(null);
+  const restoredSessionRef = useRef(false);
   const skipGridClickRef = useRef(false);
   const catTimerRef = useRef<number | undefined>(undefined);
   const lastStartSignalRef = useRef(startSignal);
@@ -168,26 +184,107 @@ export function FocusView({ active, today, startSignal = 0, whackStartSignal = 0
     }, CAT_CHEER_MS);
   }
 
+  /** 清掉持久化计时与系统专注通知（暂停另存 paused 会话，只有彻底结束/重置才走这里） */
+  function clearStoredRound() {
+    sessionRef.current = null;
+    clearFocusSession();
+    void syncFocusTimerEndNotification(null);
+  }
+
+  /** 开始 / 继续一轮计时时：写入本地会话，并登记独立的系统到点通知 */
+  function persistRunningRound(modeArg: FocusMode, seconds: number, totalSec: number) {
+    const existingId = sessionRef.current && sessionRef.current.mode === modeArg ? sessionRef.current.id : undefined;
+    const session = createRunningSession({
+      id: existingId,
+      mode: modeArg,
+      seconds,
+      totalSeconds: totalSec,
+      plannedMinutes: focusMinutes,
+    });
+    sessionRef.current = session;
+    writeFocusSession(session);
+    const payload = focusTimerEndNotification(session);
+    if (payload) void syncFocusTimerEndNotification(payload);
+  }
+
   /** 计时结束时用最新一轮的时长 / 模式 / today；放在 ref 里给 interval 读取 */
   const completeRef = useRef<() => void>(() => {});
   completeRef.current = () => {
+    const finished = sessionRef.current;
+    clearStoredRound();
     setRunning(false);
     setImmersive(false);
-    playFocusChime();
     if (mode === 'focus') {
-      completeFocusSession(today, focusMinutes);
+      // 只有第一次标记成功的 sessionId 才入账，防止重启恢复和 tick 重复计数
+      const firstRecord = finished ? markFocusSessionDone(finished.id) : true;
+      if (firstRecord) {
+        completeFocusSession(today, finished ? finished.plannedMinutes : focusMinutes);
+        playFocusChime();
+        scheduleCatCelebration();
+      }
       setMode('rest');
       setRemaining(restMinutes * 60);
       setNotice('专注完成');
       setHistory(readFocusHistory());
-      scheduleCatCelebration();
     } else {
+      playFocusChime();
       catRestEnd();
       setMode('focus');
       setRemaining(focusMinutes * 60);
       setNotice('休息结束');
     }
   };
+
+  // 冷启动 / WebView 重载恢复本地会话：进行中的按 endAt 接着走，已到点的补记且只记一次
+  useEffect(() => {
+    if (restoredSessionRef.current) return;
+    restoredSessionRef.current = true;
+    const stored = readFocusSession();
+    if (!stored) {
+      void syncFocusTimerEndNotification(null);
+      return;
+    }
+    sessionRef.current = stored;
+    if (stored.status === 'paused') {
+      endAtRef.current = null;
+      setMode(stored.mode);
+      setRemaining(stored.remainingSeconds);
+      setRunning(false);
+      setImmersive(false);
+      setNotice(stored.mode === 'focus' ? '已恢复上次计时' : '已恢复上次休息');
+      void syncFocusTimerEndNotification(null);
+      return;
+    }
+    const left = remainingSecondsFor(stored, Date.now());
+    if (left > 0 && stored.endAt !== null) {
+      endAtRef.current = stored.endAt;
+      setMode(stored.mode);
+      setRemaining(left);
+      setNow(new Date());
+      setRunning(true);
+      setImmersive(false);
+      const payload = focusTimerEndNotification(stored);
+      if (payload) void syncFocusTimerEndNotification(payload);
+      return;
+    }
+    // 进程不在时已到点：补记番茄（去重），切到休息 / 下一轮就绪态
+    clearStoredRound();
+    if (stored.mode === 'focus' && markFocusSessionDone(stored.id)) {
+      completeFocusSession(today, stored.plannedMinutes);
+      setHistory(readFocusHistory());
+      playFocusChime();
+    }
+    setMode(stored.mode === 'focus' ? 'rest' : 'focus');
+    setRemaining(stored.mode === 'focus' ? restMinutes * 60 : focusMinutes * 60);
+    setNotice(stored.mode === 'focus' ? '专注完成' : '休息结束');
+  }, []);
+
+  // 计时运行期间保持音频上下文不被系统挂起；暂停/结束/卸载时释放（引用计数，不误停打地鼠）
+  useEffect(() => {
+    if (!running) return;
+    acquireAudioKeepAlive('focus-timer');
+    return () => releaseAudioKeepAlive('focus-timer');
+  }, [running]);
 
   useEffect(() => {
     setHistory(readFocusHistory());
@@ -240,6 +337,7 @@ export function FocusView({ active, today, startSignal = 0, whackStartSignal = 0
     setMode('focus');
     setRemaining(resume);
     endAtRef.current = Date.now() + resume * 1000;
+    persistRunningRound('focus', resume, focusMinutes * 60);
     setNow(new Date());
     setRunning(true);
     setImmersive(true);
@@ -313,12 +411,12 @@ export function FocusView({ active, today, startSignal = 0, whackStartSignal = 0
   );
 
   useEffect(() => {
-    const keep = active && running;
+    const keep = active && running && keepScreenOn;
     setNativeKeepScreenOn(keep);
     return () => {
       if (keep) setNativeKeepScreenOn(false);
     };
-  }, [active, running]);
+  }, [active, running, keepScreenOn]);
 
   // 沉浸时把导航、日历框都藏起来，只留壁纸和很淡的计时 / 暂停键
   useEffect(() => {
@@ -396,6 +494,7 @@ export function FocusView({ active, today, startSignal = 0, whackStartSignal = 0
   function applyDurations(next: FocusDurations) {
     if (running) return;
     stopCatSession();
+    clearStoredRound();
     endAtRef.current = null;
     setMode('focus');
     setDurations(next);
@@ -418,6 +517,15 @@ export function FocusView({ active, today, startSignal = 0, whackStartSignal = 0
         ? remaining
         : Math.max(0, Math.ceil((endAtRef.current - Date.now()) / 1000));
     endAtRef.current = null;
+    const paused = createPausedSession(sessionRef.current, {
+      mode,
+      remainingSeconds: left,
+      totalSeconds,
+      plannedMinutes: focusMinutes,
+    });
+    sessionRef.current = paused;
+    writeFocusSession(paused);
+    void syncFocusTimerEndNotification(null);
     setRemaining(left);
     setRunning(false);
     setImmersive(false);
@@ -435,6 +543,7 @@ export function FocusView({ active, today, startSignal = 0, whackStartSignal = 0
     const seconds = remaining > 0 ? remaining : totalSeconds;
     unlockAudio();
     endAtRef.current = Date.now() + seconds * 1000;
+    persistRunningRound(mode, seconds, totalSeconds);
     setNow(new Date());
     setRunning(true);
     setImmersive(true);
@@ -450,6 +559,7 @@ export function FocusView({ active, today, startSignal = 0, whackStartSignal = 0
 
   function resetTimer() {
     stopCatSession();
+    clearStoredRound();
     endAtRef.current = null;
     setRunning(false);
     setRemaining(totalSeconds);
@@ -460,6 +570,7 @@ export function FocusView({ active, today, startSignal = 0, whackStartSignal = 0
   function skipRest() {
     if (mode !== 'rest') return;
     stopCatSession();
+    clearStoredRound();
     endAtRef.current = null;
     setRunning(false);
     setMode('focus');
@@ -648,6 +759,22 @@ export function FocusView({ active, today, startSignal = 0, whackStartSignal = 0
 
         <div className="focus-stats">
           今日完成 <b>{todayStats.sessions}</b> 个番茄 · 共 <b>{todayStats.minutes}</b> 分钟
+        </div>
+        <div className="focus-keep-row">
+          <span className="focus-keep-label">专注时常亮屏幕</span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={keepScreenOn}
+            className={`focus-keep-switch${keepScreenOn ? ' is-on' : ''}`}
+            onClick={() => {
+              const next = !keepScreenOn;
+              setKeepScreenOn(next);
+              writeFocusKeepScreenOn(next);
+            }}
+          >
+            {keepScreenOn ? '已开启' : '已关闭'}
+          </button>
         </div>
         </section>
 

@@ -313,8 +313,8 @@ export function RecordEntrySheet({ section, initial, today, onClose, onSaved, on
 
       {zoom !== null && photos[zoom] ? (
         <PhotoViewer
-          src={photos[zoom]}
-          name={photoSaveName(fromISO(date).getTime(), zoom, photos[zoom])}
+          items={photos.map((src, i) => ({ src, name: photoSaveName(fromISO(date).getTime(), i, src) }))}
+          initialIndex={zoom}
           onClose={() => setZoom(null)}
         />
       ) : null}
